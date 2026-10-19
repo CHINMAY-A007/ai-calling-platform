@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: aicall-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: aicall
+    restart: unless-stopped
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    container_name: aicall-bridge
+    ports:
+      - "8010:8000"
+    env_file:
+      - .env.production
+    environment:
+      DATABASE_URL: postgresql://postgres:CHANGE_ME@db:5432/aicall
+      HOST: 0.0.0.0
+      PORT: 8000
+    volumes:
+      - ./call_recordings:/app/backend/data/call_recordings
+      - ./backend:/app/backend
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  openwa:
+    image: rmyndharis/openwa:latest
+    container_name: aicall-openwa
+    ports:
+      - "127.0.0.1:2785:2785"
+    environment:
+      - OPENWA_API_KEY=REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+      - OPENWA_SESSION_ID=00000000-0000-0000-0000-000000000001
+    volumes:
+      - openwa_data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:2785/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  pgdata:
+  openwa_data:

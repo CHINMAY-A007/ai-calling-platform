@@ -1,0 +1,37 @@
+# ── Runtime media (not source) ──────────────────────────────────────────────
+call_recordings/
+backend/campaign/
+backend/data/conversation_logs/
+backend/data/greetings/
+backend/data/call_recordings/
+backend/data/*.db
+backend/data/*.db-*
+backend/data/.jwt_secret
+
+# ── Secrets (never commit live keys) ────────────────────────────────────────
+.env
+.env.production
+.env.production.bak*
+*.pem
+*.key
+id_ed25519
+known_hosts
+
+# ── Python ──────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# ── Editors / OS ────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Local ops scratch ───────────────────────────────────────────────────────
+_create_agents.ps1
+*.log
