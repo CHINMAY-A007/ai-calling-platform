@@ -1,12 +1,17 @@
-# AICall Bridge — Complete Structural Map
+# AICall — Complete Structural Map
 
-Single source of truth for the entire application. Any engineer or agent can read this file and
-understand the system end to end without reading the source.
+Single source of truth for the current implementation. Any engineer or agent can read this file
+and understand the system end to end without reading the source.
+
+> **Scope authority:** `docs/DESIGN_BRIEF.md` (v2) defines the target product. Where it disagrees
+> with this map, the brief wins and this map is updated to match. This map describes **what the
+> code does today**, so it is the baseline for every phase.
 
 - Repo root: `C:\Users\dev\aicall\ai_agent`
 - Git: `https://github.com/CHINMAY-A007/ai-calling-platform` (private, branch `master`)
 - Runtime: Docker Compose, project name `ai_agent`, network `ai_agent_default`
 - Local entry: `http://localhost:8010` (public tunnel in "Public access" below)
+- Target product: **AICall**, Palette B, Gemini-only LLM, Vobiz telephony, multi-tenant
 
 ---
 
@@ -516,9 +521,14 @@ OPEN_ACCESS_EMAIL=operator@aicall.local
 ```
 
 **Currently blanked on purpose (no calls can be placed or received):**
-`GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN`, `VOBIZ_FROM_NUMBER`,
-`VOBIZ_PUBLIC_BASE_URL`, `VOBIZ_STREAM_PUBLIC_BASE_URL`, and every `VOBIZ_SALES_N_PHONE_*`.
-`.env.example` holds the full key list with empty values.
+`VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN`, `VOBIZ_FROM_NUMBER`, `VOBIZ_PUBLIC_BASE_URL`,
+`VOBIZ_STREAM_PUBLIC_BASE_URL`, and every `VOBIZ_SALES_N_PHONE_*`.
+
+`GEMINI_API_KEY` is present and live (the startup probe logs "Gemini credits probe OK").
+`DEEPSEEK_API_KEY` is removed. `.env.example` holds the full key list with empty values.
+
+> **Phase 4 target (brief §6.9):** the Vobiz credentials move into the encrypted, masked
+> Telephony section. `VOBIZ_*` env keys become a legacy fallback only.
 
 ---
 
@@ -533,6 +543,12 @@ OPEN_ACCESS_EMAIL=operator@aicall.local
 
 The JWT machinery (HS256, 24 h, `JWT_SECRET_KEY`) is fully intact and is re-enabled by flipping
 the one env var. Nothing else changes.
+
+> **Phase 2 target (brief §7):** this switch is *extended*, not replaced. `true` becomes the
+> production default with real sign up, sign in, forgot password, `tenant_id` in the JWT and
+> `tenant_id` on every table. `false` stays available for local demos and for running the one-off
+> migration of the existing `role_state` sandboxes into the first tenant. The current hard coded
+> `_VALID_USERS` store becomes the seed for the first tenant owner.
 
 ---
 

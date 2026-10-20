@@ -1,70 +1,73 @@
-# AICall — Design Brief
+# AICall — Design Brief v2
 
 Status: **awaiting approval.** No code is written until this brief is signed off.
+Authority: this document wins over `docs/SYSTEM_MAP.md` where they disagree, and SYSTEM_MAP is
+updated to match.
 
-Context that shapes everything below: this is **our own product**. The existing AICall/AICall
-codebase in this repo is a **decision reference** (what a real AI voice console must do), not
-something we ship. Per the standing constraint, **AICall must not depend on any third-party
-server or hosted API.** No Gemini, no Vobiz, no WhatsApp Cloud API, no OpenWA, no DeepSeek, no
-hosted SMTP, no hosted vector DB, no cloud TTS/STT. Everything runs on infrastructure we control.
+Scope in one line: **new AICall UI on the same working engine, plus tenant sign up and sign in,
+multiple campaigns, a Telephony section (connect a Vobiz account from the browser), an LLM and
+Language section (Gemini key, multilingual mirroring), cloud recordings, correct dashboard data,
+and a real mobile layout.**
+
+The backend, call pipeline, prompt engine and RAG already work and pitch correctly. They are not
+rewritten or retuned. Before and after the rebuild, the same stored test calls are replayed and
+the agent responses are shown to be equivalent. The only runtime addition to the agent is the
+language instruction block, and it sits behind a flag.
 
 ---
 
-## 1. Product definition
+## 1. Current state of this repo (what Phase 2 starts from)
 
-**AICall** is a self-hosted, multi-tenant AI voice agent platform. A company signs up, connects
-its own telephony and model stack, uploads leads into a campaign, and runs AI agents that place
-outbound calls with live monitoring, transcripts, recordings and analytics, all on our own
-servers.
-
-Two decisions follow from self-hosting, and they are the backbone of this brief:
-
-1. **Every external capability becomes an adapter.** LLM, speech-to-text, text-to-speech,
-   telephony, messaging, email and object storage each sit behind a provider interface with a
-   self-hosted default implementation. The UI never names a vendor. Swapping a provider is a
-   config change, not a code change.
-2. **The product is the console, not the model.** The model is a component. The value is the
-   campaign pipeline, the operator control surface, and the audit trail.
+| Item | State today |
+|---|---|
+| Engine | FastAPI + Uvicorn, Postgres 16 (`aicall`), OpenWA, Vobiz bridge, Gemini Live. Working. |
+| Containers | `aicall-bridge` (8010), `aicall-postgres` (5433), `aicall-openwa` (2785) |
+| Auth | `AUTH_REQUIRED=false` open-access mode. Real signup/signin does not exist yet. |
+| Telephony | Vobiz credentials **blanked** on purpose. No call can be placed or received. |
+| LLM | `GEMINI_API_KEY` restored and live (probe passes). `DEEPSEEK_API_KEY` removed, Gemini only. |
+| Data | Call records, leads, notifications **intentionally wiped** by request. 0 rows. |
+| Agent sandboxes | `role_state` has 14 rows, `sales_1` to `sales_14`, with prompts, RAG and greetings intact. **This is the dataset to migrate into the first tenant.** |
+| Branding | Old names remain in ~20 files. Full checklist in SYSTEM_MAP section 13. |
+| Frontend | One 1724 line `console.html` plus 9 JS files. Five different button styles. |
 
 ---
 
 ## 2. Concept
 
 **Concept.** A calm, dense operator console for running phone campaigns: every screen answers
-"what is happening right now, and what should I do next" in under five seconds, with a single
-visual language so muscle memory carries from screen to screen.
+"what is happening right now, and what should I do next" in under five seconds, in one visual
+language, so muscle memory carries from screen to screen.
 
-**Signature element.** The **Call Pulse strip**: a persistent 3px vertical bar on the left edge
-of every live call row, campaign row and notification row, whose colour and animation state
-encode the call state machine at a glance (grey idle, primary ringing, success answered,
-warning in progress, danger failed). One element, one meaning, everywhere. It is the only place
-in the product where motion is allowed, and it is decorative-free: it carries state, never
-ambience.
+**Signature element (one only).** The **Call Rail**: a 3px vertical bar on the left edge of every
+live call row, campaign lead row and notification row, whose colour and animation state encode
+the call state machine. Grey idle, primary ringing, success answered, warning in progress,
+danger failed. It is the only motion in the product and it always carries state, never ambience.
+Everything else is still.
 
 ---
 
-## 3. Design tokens (Palette A, pending your switch to B or C)
+## 3. Tokens (Palette B, Enterprise Blue)
 
 ### Colour
 
 | Token | Value | Use |
 |---|---|---|
-| `bg` | `#F6F8F9` | App background |
-| `surface` | `#FFFFFF` | Cards, tables, popovers, modals |
-| `border` | `#DDE3E7` | 1px card and table borders, input borders |
-| `text` | `#12181D` | Headings, body, table primary |
-| `muted` | `#55616B` | Secondary text, labels, empty copy |
-| `primary` | `#0F766E` | Primary buttons, active nav, links, call pulse (ringing) |
-| `primary-hover` | `#0B5E58` | Primary button hover |
-| `primary-subtle` | `#E6F2F1` | Selected rows, active tab, subtle badge fills |
+| `bg` | `#F4F6FA` | App background |
+| `surface` | `#FFFFFF` | Cards, tables, popovers, modals, drawers |
+| `border` | `#DAE0EA` | 1px card and table borders, input borders |
+| `text` | `#0E1626` | Headings, body, table primary |
+| `muted` | `#526074` | Secondary text, labels, empty copy |
+| `primary` | `#1D4ED8` | Primary buttons, active nav, links, Call Rail ringing |
+| `primary-hover` | `#1739A6` | Primary button hover |
+| `primary-subtle` | `#E8EEFC` | Selected rows, active tab, subtle badge fills |
 | `success` | `#15803D` | Completed, answered, Online badge, satisfied sentiment |
 | `warning` | `#B45309` | Missed, in progress, callback due |
-| `danger` | `#B91C1C` | Failed, dissatisfied, destructive actions |
-| `info` | `#1D4ED8` | Informational badges, scheduled state |
+| `danger` | `#B42318` | Failed, dissatisfied, destructive actions |
+| `info` | `#0E7490` | Informational badges, scheduled state |
 | `chart-neutral` | `#8A94A0` | No answer, neutral sentiment, empty series |
 
-Rules: no gradients anywhere including chart fills, no glassmorphism, no glow, no shadows on
-cards, no ad-hoc colours. Chart series draw only from the tokens above.
+Only these values. No gradients anywhere including chart fills, no glassmorphism, no glow, no
+shadows on cards, no ad-hoc colours. Chart series draw only from the tokens above.
 
 ### Typography
 
@@ -79,18 +82,19 @@ cards, no ad-hoc colours. Chart series draw only from the tokens above.
 | KPI value | 28 / 36 | 600 | Metric values, tabular numerals |
 | Mono | 13 / 20 | 400 | Phone numbers, IDs, durations, transcripts |
 
-- Fonts: **Inter** (UI) and **JetBrains Mono** (mono). Self-hosted as woff2, no external font CDN.
-- Nothing below 12px. No 10 to 11px uppercase grey labels, ever.
-- Mono is reserved for phone numbers, IDs, durations and transcripts, nothing else.
-- Prose max line length **72 characters**. Transcript max line length **80 characters**.
-- Tabular numerals on all KPI values and any column of numbers.
+- **IBM Plex Sans** for UI, **IBM Plex Mono** for mono. Self-hosted woff2 in `frontend/static/fonts`,
+  no external font CDN, no Google Fonts request.
+- Nothing below 12px. No 10 to 11px uppercase grey labels.
+- Mono is reserved for phone numbers, IDs, durations and transcripts.
+- Prose max line length **72 characters**, transcripts **80 characters**.
+- Tabular numerals on all KPI values and numeric columns.
 
-### Spacing, radius, borders
+### Spacing, radius, border
 
 - Spacing scale: **4, 8, 12, 16, 24, 32, 48** only.
 - Cards: 1px `border`, **8px** radius, **20px** padding, no shadow.
-- Buttons and inputs: **6px** radius, **36px** high on desktop, **44px** on mobile.
-- Icon stroke 1.5px, Lucide icons only, no emoji anywhere in the product.
+- Buttons and inputs: **6px** radius, **36px** high desktop, **44px** mobile.
+- Lucide icons only, 1.5px stroke. No emoji. No stock images or illustrations.
 
 ---
 
@@ -101,12 +105,12 @@ One app shell on every page.
 ```
 +--------------------------------------------------------------------------+
 | TOP BAR 56px                                                               |
-| [AICall logo] | [divider] | [Company name - muted]   [search][bell][admin]| 56
+| [AICall] | [divider] | [Company name - muted]      [search][bell][admin]| 56
 +--------------------------------------------------------------------------+
 | SIDEBAR 248px | CONTENT                                                    |
 |               | +------------------------------------------------------+ |
 | Main          | | PAGE HEADER                                          | |
-|  Dashboard    | | Title 24/32  + subtitle 14/22      [primary action] | |
+|  Dashboard    | | Title 24/32 + subtitle 14/22      [primary action] | |
 |  Call History | +------------------------------------------------------+ |
 |  Conversations| | 12-column grid, 24px gutters, max width 1440        | |
 |  Live Monitor | |                                                      | |
@@ -122,311 +126,396 @@ One app shell on every page.
 | System        | |                                                      | |
 |  Notifications| |                                                      | |
 |               | |                                                      | |
-| [status pill] | |                                                      | |
-| [Log Out]     | |  footer: Powered by AICall                            | |
+| [status pill] | | footer: Powered by AICall                            | |
+| [Log Out]     | |                                                      | |
 +---------------+------------------------------------------------------+
 ```
 
-- Content max width **1440px**, gutters **24px** desktop / **16px** mobile.
-- 12-column grid, 24px column gap.
-- Every page uses the identical page header: title, one line subtitle, one primary action on the
-  right. No page invents its own header layout.
+- Content max width **1440px**, gutters **24px** desktop / **16px** mobile, 12 columns, 24px gap.
+- Every page header: title, one line subtitle, one primary action on the right. No exceptions.
 
-### Shell anatomy
-
-**Top bar.** Left: AICall logo, thin 1px divider, then the tenant company name in `muted`. The
-strapline "AI Voice Agent" appears only under the company name, never as a second brand. Document
-title is `{Company} | AICall`. Right: search, notifications bell with unread count, admin menu.
+**Top bar.** Left: AICall wordmark, thin 1px divider, tenant company name in `muted`. Strapline
+"AI Voice Agent" appears only under the company name. Document title `{Company} | AICall`. Right:
+search, notifications bell with unread count, admin menu.
 
 **Admin menu.** Dropdown with Profile, Company settings, Log out. **Log out must not destroy the
-session in open-access mode.** In open-access mode the item is hidden and the menu shows only
-Profile and Company settings, because there is no session to end. This is the fix for the current
-behaviour where clicking Log out immediately drops the operator out of the console.
+session.** Today it logs out on click, which is the bug. In a real session it ends the session and
+returns to sign in. The menu never navigates away on open.
 
-**Sidebar.** Grouped exactly as Main, Configuration, System. The AI agent status pill sits in the
-same place on every page, directly above Log Out. Footer reads "Powered by AICall".
+**Sidebar.** Grouped Main, Configuration, System, exactly as listed above. The agent status pill
+sits in the same place on every page, directly above Log Out. Footer reads "Powered by AICall".
+Below **1024px** the sidebar becomes an off-canvas **drawer** with a hamburger in the top bar.
 
-**Status pill.** One shared health source. Voice backend, telephony and model key are all healthy
-means Online. Any one down means the pill shows the failing component and its reason on hover,
-and the dashboard header badge shows the same reason. One source, two surfaces.
+**Status pill.** One health source, two surfaces. Voice backend, telephony account and Gemini key
+all healthy means Online. Otherwise the pill shows the failing component and its reason, and the
+dashboard header badge shows the same reason. This is the fix for Online in the sidebar and
+Offline on the dashboard.
 
 ---
 
-## 5. Component inventory
+## 5. Components (11, built once, reused everywhere)
 
-Nine components, built once, reused everywhere. No page-local variants.
+The current UI has five button styles. All are replaced by this one system.
 
 | Component | Spec |
 |---|---|
-| **Button** | 6px radius, 36px height (44px mobile), 14/22, weight 600. Variants: primary (bg `primary`, text white), secondary (surface bg, 1px `border`), ghost (transparent, `muted` text), danger (`danger` bg). One primary per view. Disabled is visibly disabled: 40% opacity, `not-allowed` cursor, and the reason in the tooltip. Never a pill. |
-| **Input** | 6px radius, 36px height (44px mobile), 1px `border`, 14/22, placeholder in `muted`. Focus: 3px `primary-subtle` ring. Error: 1px `danger` border plus 12/16 message below. Types: text, phone (mono, live E.164 format), password, select, textarea. |
-| **Select** | Same metrics as Input, custom chevron (Lucide `chevron-down`), 1px `border`, 8px radius, options list on `surface` with 1px `border`, selected option highlighted with `primary-subtle`. |
-| **Badge** | Height 22px, 6px radius, 12/16 weight 500, padding 0 8px. Tones: success, warning, danger, info, neutral, primary. Never a pill shape, never uppercase, never below 12px. |
-| **Table** | 1px `border`, 8px radius, no shadow. Header row: `muted` 12/16 weight 500, `bg` fill. Body rows 14/22, 1px row separators in `border`. Row height 48px. Numbers right-aligned, tabular. Empty state replaces the body, never a blank area. Sortable columns show a Lucide arrow, sorted state marked with `primary`. On mobile each row becomes a stacked card. |
-| **Modal** | Overlay `rgba(18,24,29,0.4)`, panel `surface`, 8px radius, 20px padding, 24px title area, footer actions right aligned. Desktop max width 640px. Mobile becomes a full-screen sheet with a sticky header and a close button. Escape closes, focus is trapped, focus returns to the trigger. |
-| **Tab** | Horizontal, 1px bottom border, active tab `primary` 2px underline, inactive `muted`. Content scrolls independently. Tab count shown in 12/16 `muted` after the label. |
-| **Toast** | Bottom right on desktop, top on mobile. `surface`, 1px `border`, 8px radius, 14/22, 4px left border in the tone colour. Types: success, warning, danger, info. Auto-dismiss 6s, dismiss button always present. Errors stay until dismissed. |
-| **Empty state** | Real empty copy, never lorem, never a fake number. One primary action, maximum. Icon in `muted` at 24px, title 15/24, body 14/22 `muted`, action below. |
+| **Button** | 6px radius, 36px high (44px mobile), 14/22 weight 600. Variants: primary (`primary` bg, white text), secondary (`surface` bg, 1px `border`), ghost (transparent, `muted`), danger (`danger` bg). One primary per view. Disabled: 40% opacity, `not-allowed` cursor, reason in tooltip. Never a pill, never a gradient. |
+| **Input** | 6px radius, 36px high (44px mobile), 1px `border`, 14/22, placeholder `muted`. Focus 3px `primary-subtle` ring. Error 1px `danger` plus 12/16 message below. Types: text, phone (mono, E.164 validated), password, url, number, textarea. |
+| **Select** | Same metrics, Lucide `chevron-down`, 8px radius, options on `surface` with 1px `border`, selected option on `primary-subtle`. |
+| **Badge** | 22px high, 6px radius, 12/16 weight 500, padding 0 8px. Tones: success, warning, danger, info, neutral, primary. Never pill shaped, never uppercase, never below 12px. |
+| **Table** | 1px `border`, 8px radius, no shadow. Header 12/16 weight 500 on `bg`. Body 14/22, 1px row separators, 48px row height, numbers right aligned with tabular numerals, sortable columns show a Lucide arrow and the sorted column is marked `primary`. Empty state replaces the body, never a blank area. Mobile: each row becomes a stacked card. |
+| **Modal** | Overlay `rgba(14,22,38,0.4)`, panel `surface`, 8px radius, 20px padding, footer actions right aligned, desktop max width 640px. Mobile: full screen sheet with sticky header and close button. Escape closes, focus trapped, focus returns to trigger. |
+| **Drawer** | Off-canvas panel, 320px wide (100% on mobile), `surface`, 1px `border` on the trailing edge, 20px padding, 8px radius on the visible edge, no shadow. Used for sidebar below 1024px and for filter panels. |
+| **Tab** | Horizontal, 1px bottom border, active `primary` 2px underline, inactive `muted`, content scrolls independently, count shown after the label in 12/16 `muted`. |
+| **Toast** | Bottom right desktop, top mobile. `surface`, 1px `border`, 8px radius, 14/22, 4px left border in the tone colour. Auto dismiss 6s, dismiss button always present, errors stay until dismissed. |
+| **Empty state** | Real empty copy, no lorem, no fake numbers. Lucide icon 24px in `muted`, title 15/24, body 14/22 `muted`, one primary action maximum. |
+| **Chart card** | `surface`, 1px `border`, 8px radius, 20px padding, no shadow. Header row: card title 15/24 left, controls right, legend or "updated" caption 12/16 `muted` below. Chart body: real axes, integer ticks, value labels, no gradient fills, zero days shown as zero, and the empty state component when there is no data. Fixed height per chart type so the grid never jumps. |
 
 ---
 
 ## 6. Page by page
 
-Every page states its purpose, its sections, and where each piece of data comes from.
+### 6.1 Dashboard (rebuild)
+**Purpose.** "How are my calls doing right now" in five seconds, then "what needs my attention".
 
-### 6.1 Dashboard
-**Purpose.** Answer "how are my calls doing right now" in under five seconds, then "what needs
-my attention".
+**Removed.** Navy welcome banner, quick action buttons (View Call History, Live Monitor, Manage
+Prompts), Check Alerts tile, AI Status card, AI success rate card, and every duplicated number.
 
-**Removals.** Navy welcome banner, quick action buttons, Check Alerts tile, AI Status card, AI
-success rate card, and every duplicated number that appears in more than one place.
-
-**Header.** Company name (from the tenant). Subtitle "AI Voice Agent overview". Date range
-control: Today, 7 days, 30 days. Agent status badge from the shared health source, showing the
-reason when not Online.
+**Header.** Company name, subtitle "AI Voice Agent overview", date range (Today, 7 days, 30 days),
+agent status badge from the shared health source with the reason when not Online.
 
 **Row 1, live.** Active Calls, In Queue, Answered, Callbacks.
 **Row 2, performance.** Total Calls, Today's Calls, Bookings, Interested Leads, Average Call
 Duration, Satisfaction, Success Rate.
 
-**Metric formulas (shown in a tooltip on every tile).**
+**Formulas (to be approved).** Every tile shows its formula in a tooltip.
 
 | Metric | Formula |
 |---|---|
-| Active Calls | Rows in `manual_calls` and `incoming_calls` with status in `dialing`, `ringing`, `answered` right now |
-| In Queue | Leads with status `pending` plus scheduled callbacks with status `scheduled` due within the next hour |
-| Answered | Calls in the range with status `answered` |
+| Active Calls | Rows in `manual_calls` and `incoming_calls` currently in `dialing`, `ringing` or `answered` |
+| In Queue | Leads in `pending` plus scheduled callbacks in `scheduled` due within the next hour |
+| Answered | Calls in range with status `answered` |
 | Callbacks | Rows in `scheduled_callbacks` with status `scheduled` |
-| Total Calls | Every lead uploaded in the range plus every manual call in the range, counted once (manual calls live under the Manual campaign) |
+| Total Calls | Every lead uploaded in range plus every manual call in range, counted once, manual calls living under the Manual campaign |
 | Today's Calls | Calls whose start time falls on today in the tenant timezone |
 | Bookings | Calls whose analysis disposition is `demo_booked` |
-| Interested Leads | Leads whose analysis disposition is in `interested`, `pricing_inquiry`, `callback_requested` |
+| Interested Leads | Leads whose analysis disposition is `interested`, `pricing_inquiry` or `callback_requested` |
 | Average Call Duration | Total duration of **answered** calls divided by the number of answered calls, in seconds |
-| Satisfaction | Share of analysed calls whose sentiment is `Satisfied` |
-| Success Rate | Completed calls divided by total dialled attempts, where Completed counts as success and Missed, Failed, No answer and Busy do not |
+| Satisfaction | Share of **analysed** calls whose sentiment is `Satisfied` |
+| Success Rate | Calls with a **positive outcome** divided by **answered** calls |
 
-**Charts.** All charts get real axes, integer ticks, value labels, tenant-timezone dates, zero days
-shown as zero, and a proper empty state.
+Success rate denominator is flagged as open question 1, because "positive outcome divided by
+answered" and "completed divided by dialled" answer different questions.
+
+**Charts.** Real axes, integer ticks, value labels, tenant timezone dates, zero days shown as zero,
+no gradient fills, empty state when there is no data.
 
 | Chart | Type | Rules |
 |---|---|---|
-| Call Timeline | Column chart | 7 day and 30 day toggle, x labels like "Mon 19 Oct" |
-| Call Outcomes | One donut | Centre shows the total, legend lists each outcome with count and percent. Completed = success, Missed = warning, Failed = danger, No answer = chart-neutral |
+| Call Timeline | Columns | 7 and 30 day toggle, labels like "Mon 19 Oct" |
+| Call Outcomes | One donut | Centre total, legend with count and percent. Completed = success, Missed = warning, Failed = danger, No answer = chart-neutral |
 | Sentiment | One donut | Satisfied = success, Neutral = chart-neutral, Dissatisfied = danger |
-| Hourly Distribution | Flat bar chart | Bars by hour in the tenant timezone |
+| Hourly Distribution | Flat bars | Bars by hour in the tenant timezone |
 
-**Below the charts.** Recent Activity: name, outcome, status badge, date and time, no stray
-separators, Completed renders green. Callback Queue: real queued callbacks with their due time and
-a Call action.
+**Below.** Recent Activity: name, outcome, status badge, date and time, no stray separators,
+Completed in green. Callback Queue: real queued callbacks with due time and a Call action.
 
 ### 6.2 Call History
 **Purpose.** Find a call, read it, judge it.
-Sections: filter bar (campaign, outcome, sentiment, date range), call table, call detail.
-The detail opens in a modal on desktop and a full-screen sheet on mobile, and shows the summary,
-outcome and sentiment at the top, the transcript as chat bubbles, and a single audio player that
-seeks to the selected turn.
+Filter bar (campaign, outcome, sentiment, date range), call table, call detail in a modal on
+desktop and a full screen sheet on mobile. Content and behaviour unchanged, restyled only.
 
 ### 6.3 Conversations
-**Purpose.** Read the actual conversation, not just the summary.
-Transcript as chat bubbles, Agent on the left, Caller on the right, per-turn timestamps, no
-wrapping quote characters. Summary, outcome and sentiment pinned at the top. Search box plus
-filters for outcome, sentiment, campaign and date. Clicking a turn seeks the audio to that moment.
-Only one audio player may play at a time across the whole page, enforced in one place.
+**Purpose.** Read the actual conversation, not only the summary.
+Transcript as chat bubbles, Agent left, Caller right, per-turn timestamp, **detected language**
+per turn, no wrapping quote characters. Summary, outcome and sentiment pinned at the top.
+Search plus filters for outcome, sentiment, campaign, language and date. Clicking a turn seeks the
+audio to that moment. **One audio player at a time** across the whole page, enforced in one place.
 
 ### 6.4 Live Monitoring
-**Purpose.** Watch active calls in real time.
-Sections: active call list (Call Pulse strip shows the state), selected call detail with live
-transcript, live duration, and a Hang up action. Behaviour is preserved, only restyled.
+**Purpose.** Watch active calls.
+Active call list with the Call Rail, selected call detail with live transcript, live duration,
+Hang up action. Behaviour preserved, restyled only.
 
 ### 6.5 Campaigns
 **Purpose.** Build, run and judge a campaign.
-Existing layout and controls stay as they are. Added on top: a **Create Campaign** button and a
-**campaign switcher** in the page header. Each campaign is an isolated workspace inside the
-tenant with its own leads and column schema, prompt set, language, numbers, schedule and stats.
+**Current layout and controls stay as they are.** Added on top:
+- **Create Campaign** button in the page header.
+- **Campaign switcher** in the page header, showing the active campaign.
+Each campaign is an isolated workspace inside the tenant: own leads and column schema, prompt set,
+language settings, numbers, calling window and stats. Switching campaigns re-scopes every panel on
+the page to that workspace.
 
 ### 6.6 Make a Call
 **Purpose.** Place a one-off outbound call and watch it.
-Sections: target number (mono input, E.164 validated), campaign selector (defaults to the Manual
-campaign), caller ID selector, agent selector, a Call button, and the live call panel. The form
-renders from the selected campaign's lead schema, so no field is hard coded.
+Target number (mono input, E.164 validated), campaign selector (defaults to the Manual
+campaign), caller ID selector, agent selector, Call button, live call panel. **Fields render from
+the selected campaign's column schema**, so the current hard coded vehicle fields and the "HR
+list only" upload hint are removed. Salutation is optional and defaults to none, never "Mr.".
 
 ### 6.7 Prompts
-**Purpose.** Author and publish the agent's behaviour.
-Tabs: System, Greeting, Fallback, Escalation, Closing, Compliance, Variables, History.
-Editor is at least 60vh tall and user-resizable, with a live character count and a token count.
-The header holds **one Save draft and one Publish**. The duplicate bottom buttons are removed.
-Each tab shows its state, Draft or Published, and warns on unsaved changes before leaving.
-The version number increases on publish only. History shows diffs against any prior version and
-offers Restore. Prompt sets are assigned per campaign. Starter templates ship per vertical
-(real estate, vehicle renewal, blank) so no tenant inherits another business's prompt.
+**Purpose.** Author and publish agent behaviour.
+Tabs kept: System, Greeting, Fallback, Escalation, Closing, Compliance, Variables, History.
+Editor at least **60vh** and user resizable, with live character count and token count.
+**One Save draft and one Publish in the header.** The duplicate bottom buttons are removed.
+Each tab shows Draft or Published state and warns on unsaved changes before leaving. The version
+number increments **on publish only**. History shows diffs against any prior version with Restore.
+Prompt sets are assigned per campaign. Starter templates per vertical (real estate, vehicle
+renewal, blank) so no tenant inherits another business's prompt.
+
+**Language rules (auto)**: the runtime language instruction block from §8.5 is shown here
+**read-only**, under a clearly separated heading, so operators can see it but not edit it.
 
 ### 6.8 Knowledge Base
 **Purpose.** Control what the agent knows.
-Sections: role-linked source editor, upload, reindex, query preview. RAG query results are scoped
-to the selected role, and the page states that scope in the UI.
+Restyle only, same behaviour: document list with status, upload, reindex, query preview, empty
+state.
 
 ### 6.9 Telephony (new, under Configuration)
-**Purpose.** Connect the phone system and manage caller IDs.
-Provider cards. Our self-hosted SIP provider is listed first. The provider adapter interface
-defines: `connect`, `list_numbers`, `place_call`, `enable_recording`, `get_recording`,
-`parse_webhook`. The same interface admits Plivo, Twilio, Exotel, Telnyx or a custom SIP trunk
-later, but the shipped default is our own.
+**Purpose.** Connect the phone system, manage caller IDs.
+Provider cards on a small provider interface: `connect`, `list_numbers`, `place_call`,
+`enable_recording`, `get_recording`, `parse_webhook`. **Vobiz ships now** (Auth ID, Auth Token).
+Other providers are shown only if they are really built, so the page shows one working card, not
+a roadmap.
 
-Flow: choose provider, enter credentials, **Test and connect**, show status. On success the
-system automatically enables recording at the provider. The account's phone numbers are then
-fetched from the provider and listed, each with an **Add** button that becomes **Added**, plus
-**Remove**. Added numbers appear as caller IDs in Campaigns and calls go out from them.
-Parallel agent count is derived from the number of selected lines. The "Both Numbers" and
-parallel-mode wording appears only when two or more lines are added.
+Flow: choose provider, enter credentials, **Test and connect**, show status. **On connect, enable
+recording at the provider automatically.** Then the account's phone numbers are fetched from the
+provider and listed, each with **Add**, which becomes **Added** with **Remove**. Added numbers
+appear as caller IDs in Campaigns and calls go out from them. Parallel agent count is derived from
+the number of selected lines, so "Parallel (2 Agents)" and "Both Numbers" only appear when two or
+more lines are added.
 
-Credentials are encrypted at rest, shown masked with the last four characters only, never sent
-back to the browser, and offer **Rotate** and **Disconnect**.
+Credentials are **encrypted at rest**, shown **masked (last 4 only)**, **never returned to the
+browser**, with **Rotate** and **Disconnect**.
 
-Audio is never stored in our database. We keep only the provider recording id, the URL and
-metadata, and play audio through an authenticated backend proxy.
+**Cloud recordings.** Audio is never stored in our database. We keep only the provider recording
+id, the URL and metadata, and play audio through an **authenticated backend proxy**. Only one
+audio player plays at a time.
 
 ### 6.10 LLM and Language (new, under Configuration)
 **Purpose.** Choose the model and the language the agent speaks.
-Model key field with **Test key**, encrypted and masked. Model dropdown populated from the
-provider's model list API. Default language per tenant with a per-campaign override, listing
-only the languages the selected model supports.
+**Gemini only.** One service module, no model adapters, no self hosting.
 
-The selected language sets four things at once: the STT language hint, the voice, the greeting
-text, and an instruction to speak only that language. The STT hint is locked so a Hindi caller
-is never transcribed as Spanish. A voice preview control and a test call button sit at the
-bottom.
+- **Gemini API key** field with **Test key**, encrypted and masked (last 4 only).
+- **Model dropdown populated from the API**, not a hard coded list.
+- **Language mode per tenant with a per campaign override.** Two modes:
+  1. **Mirror the caller** (default). The agent replies in the language the caller is using and
+     switches when the caller switches, including mid-sentence and code-mixed speech, without
+     asking the caller to repeat.
+  2. **Fixed language.** The agent always uses the chosen language.
+- **Allowed languages**: multi select, limited to the languages the configured Gemini model
+  actually supports. Mirroring and speech detection only choose among the allowed set, so
+  background noise or an unclear word is never labelled as an unrelated language. The current
+  build once transcribed an English or Indian-language caller as Spanish, and the allowed set is
+  the structural fix.
+- **Opening language per campaign** for the greeting, or taken from a language column in the lead
+  file when one is present.
+- **Language handling is a runtime addition**: one instruction block, behind a flag, shown
+  read-only on the Prompts page as "Language rules (auto)". It must not change the pitch from the
+  prompt and RAG.
+- **Detected language is stored per transcript turn** and shown in Conversations.
+- **Voice preview** and a **Test call** button.
+- No language is claimed as supported until it passes a test on real recordings. We report
+  **pass or fail per language**.
 
 ### 6.11 Notifications
 **Purpose.** Catch up on what happened.
-Items are grouped by Today, Yesterday, then by date, each showing date and time. Tabs: All,
-Calls, Campaigns, System. Mark all read. The bell badge and the page read from one unread count.
-Every item has a title and a detail line. Repeated events are deduplicated. Prompt save events go
-to an audit log, not the notification feed.
+Grouped by Today, Yesterday, then by date, each item showing date and time. Tabs: All, Calls,
+Campaigns, System. Mark all read. The bell badge and the page read from **one unread count**.
+Every item has a title and a detail line. Repeated events are deduplicated. **Prompt save events
+go to an audit log, not the notification feed.**
 
 ### 6.12 Company settings
 **Purpose.** The tenant's own configuration.
-Company name (which drives the top bar and the dashboard heading), default timezone, default
-language, and account management. No tenant name is hard coded anywhere in the codebase.
+Company name (drives the top bar and the dashboard heading), default timezone, default language,
+account management. No tenant name is hard coded anywhere in the codebase.
+
+### 6.13 Legal pages
+Privacy Policy and Terms and Conditions, both linked at sign up behind a **required agree
+checkbox**.
 
 ---
 
 ## 7. Auth and tenancy
 
-**Sign up** takes name, work email, password and company name. **Sign in** and **forgot
-password** exist. Company name is stored on the tenant and shown in the top bar and the
-dashboard heading.
+**Extend the existing auth switch** rather than replacing it. `AUTH_REQUIRED` keeps working:
+- `true` (target default for production): real sign up, sign in, forgot password, JWT required.
+- `false`: the current open-access mode, kept for local demos and for the Phase 2 migration.
 
-**Isolation.** Every table carries `tenant_id`. Every query is scoped in middleware, never in
-hand-written SQL scattered across handlers. The JWT carries `tenant_id`. Recordings, leads,
-prompts, campaigns, numbers and keys are all tenant scoped. Automated tests prove tenant A
-cannot read or write tenant B data. Logical isolation, not a container per tenant.
+**Sign up** takes name, work email, password, company name, and a required checkbox for Terms and
+Privacy. **Sign in** and **forgot password** exist. Company name is stored on the tenant and
+shown in the top bar and the dashboard heading.
+
+**Isolation.** `tenant_id` on every table. Every query scoped in middleware, never in scattered
+hand written SQL. The JWT carries `tenant_id`. Leads, campaigns, prompts, knowledge base, numbers,
+keys, recording metadata and notifications are all tenant scoped. **Logical isolation, not a
+container per tenant.**
+
+**Automated tests** prove tenant A cannot read or write tenant B data, including recordings
+metadata and provider keys.
+
+**Migration.** The existing 14 `role_state` sandboxes (prompts, RAG, greetings) plus any
+remaining rows are migrated into the **first tenant** without loss. The migration runs once,
+is idempotent, and is verified by row counts and prompt lengths before and after.
 
 **Campaigns** are isolated workspaces inside a tenant: own leads and column schema, prompt set,
-language, numbers, schedule and stats.
+language settings, numbers, calling window and stats.
 
 ---
 
-## 8. Call pipeline and data correctness
+## 8. Data bugs to trace and fix
 
-**One status machine**, used everywhere:
+Every one of these is **traced to its cause first**. The pipeline is not rewritten.
+
+| # | Symptom | Root cause to find | Target behaviour |
+|---|---|---|---|
+| 1 | Sidebar says Online, dashboard says Offline | Two independent health checks | One health source, two surfaces |
+| 2 | Average duration shows 9s for minute-long calls | Answered calls excluded or divided by wrong set, or seconds parsed as minutes | Total answered duration / answered calls |
+| 3 | Hourly chart peaks 9 to 10 AM for calls made at 15:00 | Timestamps stored in local time, or rendered without conversion | Store UTC, render in tenant timezone (default Asia/Kolkata) |
+| 4 | `callback_requested` never reaches the Callback Queue | Transition not writing the event row, or the queue reading a different source | One event row per transition, queue reads events |
+| 5 | Campaign progress shows 0 leads while calls happened | Manual calls stored outside the campaign namespace | Manual calls stored under a Manual campaign |
+| 6 | Upload, dial, webhook, status, dashboard and history disagree | Multiple sources of truth for status | One status machine, one event row per transition, all readers read events |
+| 7 | Notification badge counts 10, 21, 19 | Three different count queries | One unread count source |
+| 8 | "Parallel (2 Agents)" and "Both Numbers" with one line | Count hard coded or read from the wrong field | Derived from the number of selected lines |
+| 9 | "HR list only" hint and hard coded vehicle fields | Fields hard coded in the frontend | Fields and hints come from the campaign column schema (Variables tab) |
+
+### 8.1 One status machine
 
 ```
 pending -> dialing -> ringing -> answered -> completed
-                                     |             |
-                                     |             +-> no_answer
-                                     |             +-> busy
-                                     |             +-> failed
+                                     |            |
+                                     |            +-> no_answer
+                                     |            +-> busy
+                                     |            +-> failed
                                      +-> busy
 completed -> callback_requested
 any -> do_not_call
 ```
 
-- Driven by provider webhooks (signature verified, idempotent) plus a reconciliation job that
-  sweeps calls stuck in `dialing`.
-- Every transition writes exactly one event row. Dashboard, campaign progress, call history and
-  notifications all read from these rows, so the four can never disagree.
+- Driven by provider webhooks: **signature verified, idempotent**.
+- A **reconciliation job** sweeps calls stuck in `dialing`.
+- **One event row per transition.** Dashboard, campaign progress bar, call history and
+  notifications all read from those rows, so the four can never disagree.
 - Retries have a max attempt count and exponential backoff.
-- A `callback_requested` lead enters the Callback Queue automatically.
+- `callback_requested` leads enter the Callback Queue automatically.
 - Manual calls are stored under the Manual campaign so totals match.
-- All timestamps stored in UTC, rendered in the tenant timezone (default Asia/Kolkata). This is
-  the fix for the 9 AM versus 15:00 hourly chart.
-- Average duration equals total duration of answered calls divided by answered calls. This is the
-  fix for the 9 second bug.
+- All timestamps stored in **UTC**, rendered in the **tenant timezone** (default Asia/Kolkata).
+- Average duration = total duration of answered calls / answered calls.
 - Per campaign calling window and Do Not Disturb handling. Current TRAI rules are checked before
   launch.
-- Lead columns are defined per campaign (Variables tab). Upload maps columns to them and Make a
-  Call renders from the same schema. Hard coded HR and vehicle fields and copy are removed.
-  Salutation is optional and defaults to none, never "Mr.".
+- Lead columns are defined per campaign (Variables tab). Upload maps columns to them, Make a Call
+  renders from the same schema. Salutation optional, defaults to none, never "Mr.".
+
+### 8.2 Diagnosis method
+
+Each bug gets a written trace before a fix: the entry point, the call chain, the table or in-memory
+store where the value diverges, the fix, and a test that fails before and passes after. The
+dashboard acceptance test is: **dashboard numbers match call history for the same range, and the
+hourly chart matches real call times.**
 
 ---
 
-## 9. Mobile
+## 9. Ship order
 
-Tested at 360, 390, 768, 1024 and 1440.
+Build the new frontend **alongside** the old one against the same API, so the working console
+keeps working the whole time.
 
-- Below 1024 the sidebar becomes an off-canvas drawer with a hamburger.
+1. Quick-rebrand the old shell so no old name is visible while both exist.
+2. Build the new frontend on a separate path (not `/console` yet).
+3. Cut over at the end, then remove the old shell.
+
+Old names must not be visible to a user at any point, even during the overlap.
+
+---
+
+## 10. Rebrand checklist
+
+Every trace of AICall, AICall, AICall and Demo Motors goes, across UI text, page titles,
+footer, strapline, emails, error messages, favicons, images, fonts, code strings, comments, docs,
+container and compose names, env keys, seed data, default tenant names and sample prompts that
+name another business. The file list is SYSTEM_MAP section 13 and is the working checklist.
+
+- Wordmark: the text "AICall", spelled S-P-O-R-V-I.
+- Favicon: a simple generated favicon. No stock images or illustrations.
+- Container and compose names move from `aicall-*` to a AICall-only scheme, no third-party name.
+- Env keys renamed, with the old keys still read for one release so no deployment breaks silently.
+- **Before each phase ends, a repo wide case insensitive search for the old names must show zero
+  results.** The search list and the command are recorded in the phase report.
+
+---
+
+## 11. Mobile
+
+Tested at **360, 390, 768, 1024 and 1440**.
+
+- Drawer navigation below 1024, hamburger in the top bar.
 - Top bar shows the logo and a truncated company name.
-- KPIs are 2 columns.
+- KPIs 2 columns.
 - Tables become stacked cards.
 - Modals become full screen sheets.
 - Charts resize with no horizontal scroll.
-- Touch targets are 44px.
+- Touch targets 44px.
 - No horizontal page scroll anywhere.
 
 ---
 
-## 10. Phases
+## 12. Phases and acceptance
 
-Each phase ends with a change list and screenshots at 1440px and 390px. I audit and fix my own
-work before showing it.
+| Phase | Content | Accept |
+|---|---|---|
+| 1 | This brief, approved | Your sign-off |
+| 2 | Rebrand, tokens, shell, auth, tenancy, data migration | Zero old names in repo search, cross-tenant tests pass |
+| 3 | Data bug fixes and dashboard with charts | Dashboard numbers match call history for the same range, hourly chart matches real call times |
+| 4 | Telephony, LLM and Language, multi-campaign | Connect Vobiz from the browser, add a number, place a call from it, recording plays from the provider, mirroring test calls pass |
+| 5 | Prompts, Knowledge Base, Conversations, Notifications | Replayed test calls show equivalent agent pitch to before |
+| 6 | Mobile pass and launch checklist | Custom domain aicall.ai, favicon, no builder badge, Privacy Policy page, Terms and Conditions page |
 
-| Phase | Deliverable |
-|---|---|
-| 1 | Design Brief and approval. Nothing else. |
-| 2 | Tokens, app shell, rebrand to AICall, auth and tenancy (sign up, sign in, forgot password, tenant_id scoping, isolation tests) |
-| 3 | Pipeline and dashboard data fixes, status machine, event rows, charts |
-| 4 | Telephony and LLM and Language sections, multi-campaign support, provider adapter interfaces |
-| 5 | Prompts, Conversations and Notifications cleanup |
-| 6 | Mobile pass and QA across every page |
+**Phase 5 also carries the replay proof.** The same stored test calls are replayed before and
+after the rebuild and the agent responses are shown to be equivalent, so the pitch is provably
+unchanged.
 
-**Rebrand scope.** Every trace of AICall, AICall, AICall and Demo Motors is renamed to
-AICall across UI text, page titles, footer, emails, code strings and env names. The current
-inventory of leftovers is listed in section 13 of `docs/SYSTEM_MAP.md`. No tenant name is hard
-coded anywhere.
+**Delivery after each phase:** change list, screenshots at 1440px and 390px, test results, open
+issues. Then I stop and wait for your go before the next phase.
 
 ---
 
-## 11. Launch checklist
+## 13. Launch checklist
 
-- Custom domain `aicall.ai`
+- Custom domain aicall.ai
 - Favicon
-- Remove any "Made with AI" or builder badge
+- No "Made with AI" or builder badge anywhere
 - Privacy Policy page
 - Terms and Conditions page
 - Both linked at sign up behind a required agree checkbox
 
 ---
 
-## 12. Five blocking questions
+## 14. Five blocking questions
 
-These are the only things I need answered to start Phase 2. Everything else I can decide.
+Only what blocks Phase 2. Everything else I decide.
 
-1. **Palette.** The brief is written on **A, Clinical Teal** (Inter + JetBrains Mono). You said
-   you would swap the letter. Which one is final, A, B or C? If C, note that C's primary is
-   Graphite `#1F2933` with an Amber accent `#C2410C`, and I would apply the accent only to
-   primary actions and the Call Pulse strip.
-2. **Model host.** "No third-party APIs" means we run the model ourselves. Which do you have or
-   want: a GPU box we control (then which one, and is the model Llama class or something else),
-   a CPU-only box (then we need a small model and a queue, not a live stream), or a model server
-   you already run? This decides whether the live voice path is real time or turn based.
-3. **Telephony.** Do we have our own SIP trunk and a PBX (Asterisk or FreeSWITCH) that we
-   operate, or do we buy minutes from a carrier? The first is self-hosted, the second is a
-   vendor we pay but which is unavoidable for PSTN. Either way the adapter interface is the
-   same, so this does not block Phase 2, only Phase 4.
-4. **Tenancy model.** Logical isolation with a `tenant_id` column on every table, which is what
-   the brief assumes, or one database per tenant for bigger customers later? I recommend logical
-   with a clean path to split later.
-5. **Scope of the first shippable.** Do you want Phase 2 to land on the current console shell
-   (rebrand, shell, auth, tenancy) so the product is presentable quickly, or should I build the
-   new console as a separate frontend alongside the old one and cut over at the end of Phase 6?
-   The first is faster, the second keeps the working system intact the whole time.
+1. **Success rate denominator.** The spec in §6.1 reads "calls with a positive outcome divided by
+   answered calls". The alternative is "completed calls divided by all dialled attempts", which
+   penalises no-answers. Which denominator is the one you want on the tile? I will implement
+   whichever you pick and label it in the tooltip either way.
+2. **First tenant identity.** The migration target needs a company name and a work email for the
+   first tenant. What company name should the top bar and dashboard heading show, and which email
+   becomes the tenant owner?
+3. **Vobiz credentials and the test call.** Phase 4 acceptance requires connecting Vobiz from the
+   browser, adding a number and placing a call from it, but you also said no calls should happen
+   and every number has been blanked. Which Auth ID and Auth Token should I use for the browser
+   connect, and which single number is safe to test-call? If you would rather not place a real
+   call, I need a sandbox number or a dry-run mode, and the acceptance line has to change to match.
+4. **Where the Gemini key lives.** The restored key currently sits in `.env.production` and works.
+   The new LLM section stores a key encrypted in the database, encrypted at rest and masked in the
+   UI. Do you want the section to read and display the existing env key (one source of truth, no
+   migration), or should the key move into the database and the env var become a fallback only?
+5. **Frontend cutover path.** The new frontend ships alongside the old one. Do you want it served
+   at a separate path such as `/app` during the overlap, and the old console moved to `/legacy`
+   until cutover, or do you prefer a different split?
+
+**Also scheduled, not blocking:** the default allowed-language set for mirroring. I propose
+English, Hindi, Gujarati, Marathi, Tamil, Telugu, Kannada, Bengali, Punjabi, Malayalam, Urdu,
+Arabic, Spanish and French, filtered at runtime to what the configured Gemini model reports as
+supported, and narrowed further by your real recording tests. Correct the list if you want
+something different.
