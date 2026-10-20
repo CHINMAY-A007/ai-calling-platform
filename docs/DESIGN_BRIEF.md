@@ -202,10 +202,16 @@ Duration, Satisfaction, Success Rate.
 | Interested Leads | Leads whose analysis disposition is `interested`, `pricing_inquiry` or `callback_requested` |
 | Average Call Duration | Total duration of **answered** calls divided by the number of answered calls, in seconds |
 | Satisfaction | Share of **analysed** calls whose sentiment is `Satisfied` |
-| Success Rate | Calls with a **positive outcome** divided by **answered** calls |
+| Success Rate | **Positive outcomes only**, divided by **answered** calls, as a percentage with one decimal |
 
-Success rate denominator is flagged as open question 1, because "positive outcome divided by
-answered" and "completed divided by dialled" answer different questions.
+**Success Rate, defined (approved).** Only a positive outcome counts. A call is a **positive
+outcome** when its analysis disposition is one of `demo_booked`, `interested` or
+`pricing_inquiry`, that is, a booking or a clear commercial interest. `inquiry`, `other`,
+`not_interested` and `callback_requested` are not positive outcomes for this metric.
+**Success Rate = positive outcome calls divided by answered calls.** Missed, No answer, Busy and
+Failed calls are excluded from both sides of the ratio, so an unreachable number never inflates or
+deflates the rate. The tooltip shows the numerator, the denominator and the outcome set, so the
+number is never a black box.
 
 **Charts.** Real axes, integer ticks, value labels, tenant timezone dates, zero days shown as zero,
 no gradient fills, empty state when there is no data.
@@ -490,32 +496,37 @@ issues. Then I stop and wait for your go before the next phase.
 
 ---
 
-## 14. Five blocking questions
+## 14. Decision log
 
-Only what blocks Phase 2. Everything else I decide.
+### Locked
+1. **Success Rate counts positive outcomes only.** A positive outcome is a `demo_booked`,
+   `interested` or `pricing_inquiry` disposition. Success Rate = positive outcome calls divided by
+   answered calls. Full definition and tooltip wording in §6.1.
+2. **Vobiz credentials and the first tenant identity will be supplied later.** Neither blocks
+   Phase 2, and neither is guessed or hard coded.
 
-1. **Success rate denominator.** The spec in §6.1 reads "calls with a positive outcome divided by
-   answered calls". The alternative is "completed calls divided by all dialled attempts", which
-   penalises no-answers. Which denominator is the one you want on the tile? I will implement
-   whichever you pick and label it in the tooltip either way.
-2. **First tenant identity.** The migration target needs a company name and a work email for the
-   first tenant. What company name should the top bar and dashboard heading show, and which email
-   becomes the tenant owner?
-3. **Vobiz credentials and the test call.** Phase 4 acceptance requires connecting Vobiz from the
-   browser, adding a number and placing a call from it, but you also said no calls should happen
-   and every number has been blanked. Which Auth ID and Auth Token should I use for the browser
-   connect, and which single number is safe to test-call? If you would rather not place a real
-   call, I need a sandbox number or a dry-run mode, and the acceptance line has to change to match.
-4. **Where the Gemini key lives.** The restored key currently sits in `.env.production` and works.
-   The new LLM section stores a key encrypted in the database, encrypted at rest and masked in the
-   UI. Do you want the section to read and display the existing env key (one source of truth, no
-   migration), or should the key move into the database and the env var become a fallback only?
-5. **Frontend cutover path.** The new frontend ships alongside the old one. Do you want it served
-   at a separate path such as `/app` during the overlap, and the old console moved to `/legacy`
-   until cutover, or do you prefer a different split?
+### Defaults I will apply unless you say otherwise
+3. **First tenant.** Sign up creates the tenant, so the migration needs no invented identity. The
+   one-off migration attaches the existing 14 `role_state` sandboxes to the **first tenant that
+   gets created**, and the migration also accepts an explicit target so it can be re-run against
+   the tenant you name later. Until you provide the company name and owner email, the first
+   tenant displays the name captured at sign up. No placeholder tenant name is seeded.
+4. **Gemini key location.** The existing `GEMINI_API_KEY` env key keeps working exactly as it
+   does now. The new LLM section stores its key **encrypted in the database** and masked in the
+   UI, and at runtime the database value wins when present, the env key is the fallback. No
+   break, no forced migration, one source of truth per configuration item.
+5. **Frontend cutover path.** During the overlap the new frontend is served at `/app`, the old
+   console moves to `/legacy`, and the old shell is quick-rebranded so no old name is visible at
+   either path. At Phase 6 cutover, `/app` becomes `/console` and `/legacy` is removed.
+6. **Vobiz Phase 4 acceptance.** Built to the full spec: connect from the browser, list numbers,
+   Add and Remove, place a call from an added line, recording plays through the authenticated
+   proxy. The credentials and the single number safe to test are supplied by you when Phase 4
+   starts, and until then the section is built and verified against a fake provider, so no live
+   call is ever made by the build. The acceptance line "place a call from it" needs the real
+   credentials and your chosen number to close.
 
-**Also scheduled, not blocking:** the default allowed-language set for mirroring. I propose
-English, Hindi, Gujarati, Marathi, Tamil, Telugu, Kannada, Bengali, Punjabi, Malayalam, Urdu,
-Arabic, Spanish and French, filtered at runtime to what the configured Gemini model reports as
-supported, and narrowed further by your real recording tests. Correct the list if you want
-something different.
+### Also scheduled, not blocking
+The default allowed-language set for mirroring: English, Hindi, Gujarati, Marathi, Tamil, Telugu,
+Kannada, Bengali, Punjabi, Malayalam, Urdu, Arabic, Spanish and French, filtered at runtime to
+what the configured Gemini model reports as supported, then narrowed by your real recording tests.
+Correct the list if you want something different.
