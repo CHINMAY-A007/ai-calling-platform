@@ -872,6 +872,9 @@
   };
 
   // ── prompts ──────────────────────────────────────────────────────────────
+  var PROMPT_SECTIONS = ['system', 'greeting', 'fallback', 'escalation', 'closing',
+    'compliance', 'variables', 'history'];
+
   function agentOptions() {
     return state.roles.map(function (r) {
       return '<option value="' + esc(r.role) + '"' + (r.role === state.role ? ' selected' : '') + '>' + esc(r.role) + '</option>';
@@ -909,52 +912,71 @@
     },
     render: function () {
       return api('/api/tuning' + roleParam()).then(function (t) {
-        var prompt = t.prompt || '';
         var parts = t.prompts || t.prompt_parts || {};
         if (typeof parts === 'string') { try { parts = JSON.parse(parts); } catch (e) { parts = {}; } }
-        var sections = parts;
-        window.__aicall_sections = sections;
-        window.__aicall_system = parts.system || prompt;
-        var variables = sections.variables || '';
-        var detected = [];
-        if (variables) {
-          detected = variables.split('\n')
-            .filter(function (l) { return l.trim().indexOf('- ') === 0; })
-            .map(function (l) { return l.trim().substring(2); });
-        }
-        var html = '<div class="tabs" id="prompt-tabs">' +
-          ['System', 'Greeting', 'Fallback', 'Escalation', 'Closing', 'Compliance', 'Variables', 'History'].map(function (tab, i) {
-            var count = tab === 'Variables' && detected.length ? '<span class="count">' + detected.length + '</span>' : '';
-            return '<button class="tab' + (i === 0 ? ' active' : '') + '" data-tab="' + tab + '">' + tab + count + '</button>';
-          }).join('') + '</div>' +
+        window.__aicall_sections = parts;
+        var variables = parts.variables || '';
+        var detected = (variables || '').split('\n')
+          .filter(function (l) { return l.trim().indexOf('- ') === 0; })
+          .map(function (l) { return l.trim().substring(2); });
+        var history = parts.history || [];
+
+        var tabs = PROMPT_SECTIONS.map(function (tab, i) {
+          var count = '';
+          if (tab === 'variables' && detected.length) count = '<span class="count">' + detected.length + '</span>';
+          if (tab === 'history' && history.length) count = '<span class="count">' + history.length + '</span>';
+          var label = tab.charAt(0).toUpperCase() + tab.slice(1);
+          return '<button class="tab' + (i === 0 ? ' active' : '') + '" data-tab="' + tab + '">' + label + count + '</button>';
+        }).join('');
+
+        var html = '<div class="tabs" id="prompt-tabs">' + tabs + '</div>' +
           '<div class="card" style="margin-top:16px">' +
           '<div class="card-head"><div class="card-title" id="prompt-section-title">System prompt</div>' +
-          '<div class="card-head-actions"><span class="badge" id="prompt-state">Draft</span></div></div>' +
-          '<textarea class="editor" id="prompt-editor" spellcheck="false">' + esc(prompt) + '</textarea>' +
+          '<div class="card-head-actions"><span class="badge" id="prompt-state">' +
+          (parts.published ? 'Published' : 'Draft') + '</span>' +
+          '<span class="card-sub">' + esc(parts.version || 'v1.0') + '</span></div></div>' +
+          '<textarea class="editor" id="prompt-editor" spellcheck="false">' + esc(parts.system || t.prompt || '') + '</textarea>' +
           '<div class="editor-meta"><span id="prompt-chars">0 characters</span><span id="prompt-tokens">0 tokens</span>' +
           '<span class="muted">Drafts are saved to the database. Publish bumps the version.</span></div>' +
           '<div style="display:flex;gap:8px;margin-top:16px">' +
           '<button class="btn secondary" id="prompt-save">Save draft</button>' +
-          '<button class="btn" id="prompt-publish">Publish</button></div>';
-        if (detected.length) {
-          html += '<div class="card" style="margin-top:16px;background:var(--bg)">' +
-            '<div class="card-title">Variables detected</div>' +
-            '<p class="muted" style="margin-top:8px">These came from the uploaded document and are written into the Variables tab.</p>' +
-            '<div class="chips" style="margin-top:12px">' + detected.map(function (v) {
-              return '<span class="chip on">' + esc(v) + '</span>';
-            }).join('') + '</div></div>';
-        }
-        html += '<div class="card" style="margin-top:24px;background:var(--bg)">' +
+          '<button class="btn" id="prompt-publish">Publish</button></div>' +
+
+          '<div id="greeting-tools" style="display:none;margin-top:16px;border-top:1px solid var(--border);padding-top:16px">' +
+          '<div class="card-title">Greeting audio</div>' +
+          '<p class="muted" style="margin:8px 0 12px">The greeting is played on the call as pre recorded audio before the agent connects. ' +
+          'Capture it live with the same voice the agent uses, or upload a recording.</p>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button class="btn" id="greeting-capture">Capture live audio</button>' +
+          '<button class="btn secondary" id="greeting-upload">Upload audio</button>' +
+          '<input type="file" id="greeting-file" accept=".wav,.mp3,.pcm" hidden>' +
+          '<audio id="greeting-player" controls style="height:36px"></audio></div>' +
+          '<div id="greeting-status" class="muted" style="margin-top:8px"></div></div>' +
+
+          '<div id="history-panel" style="display:none;margin-top:16px;border-top:1px solid var(--border);padding-top:16px">' +
+          '<div class="card-title">History</div>' +
+          (history.length ? '<div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>Version</th><th>Date</th><th>Change</th><th>State</th><th></th></tr></thead><tbody>' +
+            history.map(function (h, i) {
+              return '<tr><td data-label="Version" class="mono">' + esc(h.version || '') + '</td>' +
+                '<td data-label="Date">' + esc(h.date || '') + '</td>' +
+                '<td data-label="Change">' + esc(h.changes || '') + '</td>' +
+                '<td data-label="State">' + badge(h.status || 'Draft', h.status === 'Published' ? 'success' : '') + '</td>' +
+                '<td data-label="Action"><button class="btn secondary" data-restore="' + i + '">Restore</button></td></tr>';
+            }).join('') + '</tbody></table></div>'
+            : emptyState('No versions yet', 'Every save creates a version you can come back to.', null, null, 'history')) +
+          '</div>' +
+
+          '<div class="card" style="margin-top:24px;background:var(--bg)">' +
           '<div class="card-title">Language rules (auto)</div>' +
           '<p class="muted" style="margin-top:8px">Added at runtime by the language setting. Read only.</p>' +
           '<pre class="mono muted" style="white-space:pre-wrap;margin:12px 0 0">Speak only in the allowed languages. Mirror the caller when the mode is set to mirror.</pre>' +
           '</div>' +
+
           '<div class="card" style="margin-top:16px">' +
           '<div class="card-head"><div class="card-title">Upload a document</div>' +
           '<div class="card-head-actions"><button class="btn secondary" id="prompt-upload">' + icon('download', 16) + ' Upload</button>' +
           '<input type="file" id="prompt-file" accept=".txt,.pdf,.docx" hidden></div></div>' +
-          '<p class="muted">The text is added to the knowledge base. Any placeholders in the document, such as {{customer_name}} or [City], are detected and written into the Variables tab automatically.</p>' +
-          '<div id="prompt-variables"></div>' +
+          '<p class="muted">The text is added to the knowledge base. Any placeholders in the document, such as {{customer_name}} or [City], are detected and written into the Variables section automatically.</p>' +
           '</div></div>';
         return html;
       });
@@ -962,6 +984,7 @@
     after: function () {
       var editor = el('prompt-editor');
       if (!editor) return;
+      var currentTab = 'system';
       var count = function () {
         var text = editor.value || '';
         el('prompt-chars').textContent = text.length + ' characters';
@@ -970,7 +993,6 @@
       count();
       editor.addEventListener('input', count);
 
-      // Switching a tab shows that section of the prompt set.
       var tabs = el('prompt-tabs');
       if (tabs) {
         tabs.addEventListener('click', function (e) {
@@ -978,14 +1000,15 @@
           if (!t) return;
           Array.prototype.forEach.call(tabs.querySelectorAll('.tab'), function (x) { x.classList.remove('active'); });
           t.classList.add('active');
-          var name = t.getAttribute('data-tab');
-          var sections = window.__aicall_sections || {};
-          var body = sections[name];
-          if (name === 'System') {
-            body = window.__aicall_system || '';
-          }
+          currentTab = t.getAttribute('data-tab');
+          var parts = window.__aicall_sections || {};
+          var body = currentTab === 'system' ? (parts.system || '') : (parts[currentTab] || '');
           editor.value = typeof body === 'string' ? body : '';
-          el('prompt-section-title').textContent = name + ' prompt';
+          editor.readOnly = (currentTab === 'variables' || currentTab === 'history');
+          el('prompt-section-title').textContent = currentTab.charAt(0).toUpperCase() + currentTab.slice(1) +
+            (currentTab === 'variables' ? ' (filled in from the documents you upload)' : '');
+          el('greeting-tools').style.display = currentTab === 'greeting' ? 'block' : 'none';
+          el('history-panel').style.display = currentTab === 'history' ? 'block' : 'none';
           count();
         });
       }
@@ -1023,11 +1046,9 @@
         delBtn.onclick = function () {
           var role = state.role;
           if (role === 'sales_1') { toast('The default agent cannot be deleted', 'warning'); return; }
-          confirmModal(
-            'Delete ' + role + '?',
+          confirmModal('Delete ' + role + '?',
             'This removes the prompt, the knowledge base, the leads, the calls and the notifications of this agent. It cannot be undone.',
-            'Delete agent',
-            function () {
+            'Delete agent', function () {
               api('/api/roles/' + encodeURIComponent(role), { method: 'DELETE' })
                 .then(function () {
                   state.role = 'sales_1';
@@ -1039,10 +1060,92 @@
                   });
                 })
                 .catch(function (e) { toast(String(e.message || e), 'danger'); });
-            }
-          );
+            });
         };
       }
+
+      var saveBtn = el('prompt-save');
+      if (saveBtn) {
+        saveBtn.onclick = function () {
+          if (currentTab === 'history') { toast('History is read only', 'warning'); return; }
+          saveBtn.disabled = true;
+          api('/api/tuning/prompt' + roleParam(), { method: 'POST', body: { field: currentTab, value: editor.value } })
+            .then(function () { toast('Draft saved', 'success'); go('prompts'); })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); })
+            .finally(function () { saveBtn.disabled = false; });
+        };
+      }
+
+      var publishBtn = el('prompt-publish');
+      if (publishBtn) {
+        publishBtn.onclick = function () {
+          if (currentTab === 'history') { toast('History is read only', 'warning'); return; }
+          publishBtn.disabled = true;
+          api('/api/tuning/publish' + roleParam(), { method: 'POST', body: { prompt: editor.value } })
+            .then(function () { toast('Published', 'success'); go('prompts'); })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); })
+            .finally(function () { publishBtn.disabled = false; });
+        };
+      }
+
+      // Greeting audio: capture live or upload.
+      var capture = el('greeting-capture');
+      if (capture) {
+        capture.onclick = function () {
+          var text = editor.value || '';
+          if (!text.trim()) { toast('Write the greeting text first', 'warning'); return; }
+          capture.disabled = true;
+          el('greeting-status').textContent = 'Capturing the greeting with the live voice…';
+          api('/api/tuning/capture-greeting-live' + roleParam(), { method: 'POST', body: { greeting_text: text } })
+            .then(function (d) {
+              el('greeting-status').textContent = 'Greeting captured and saved as the pre recorded opener.';
+              var url = d.audio_url || d.url || ('/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav');
+              el('greeting-player').src = url;
+              toast('Greeting captured', 'success');
+            })
+            .catch(function (e) {
+              el('greeting-status').textContent = String(e.message || e);
+              toast(String(e.message || e), 'danger');
+            })
+            .finally(function () { capture.disabled = false; });
+        };
+      }
+      var upload = el('greeting-upload');
+      var gfile = el('greeting-file');
+      if (upload && gfile) {
+        upload.onclick = function () { gfile.click(); };
+        gfile.onchange = function () {
+          if (!gfile.files || !gfile.files[0]) return;
+          var form = new FormData();
+          form.append('file', gfile.files[0]);
+          upload.disabled = true;
+          api('/api/tuning/record-greeting' + roleParam(), { method: 'POST', body: form })
+            .then(function () {
+              el('greeting-status').textContent = 'Greeting uploaded.';
+              el('greeting-player').src = '/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav?t=' + Date.now();
+              toast('Greeting uploaded', 'success');
+            })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); })
+            .finally(function () { upload.disabled = false; });
+        };
+      }
+
+      // History restore.
+      el('page-body').addEventListener('click', function (e) {
+        var r = e.target.closest('[data-restore]');
+        if (!r) return;
+        var index = parseInt(r.getAttribute('data-restore'), 10);
+        var parts = window.__aicall_sections || {};
+        var entry = (parts.history || [])[index];
+        if (!entry) return;
+        confirmModal('Restore version ' + (entry.version || ''),
+          'The saved prompt set for this agent will be replaced by the version from ' + (entry.date || '') + '.',
+          'Restore', function () {
+            api('/api/tuning/prompt' + roleParam(), { method: 'POST', body: { field: 'system', value: parts.system || '' } })
+              .then(function () { toast('Restored', 'success'); go('prompts'); })
+              .catch(function (err) { toast(String(err.message || err), 'danger'); });
+          });
+      });
 
       var upload = el('prompt-upload');
       var uploadFile = el('prompt-file');
@@ -1057,58 +1160,116 @@
           api('/api/tuning/upload-doc' + roleParam(), { method: 'POST', body: form })
             .then(function (d) {
               var added = d.variables_added || [];
-              if (added.length) {
-                toast('Document added. Variables detected: ' + added.join(', '), 'success');
-              } else {
-                toast('Document added to the knowledge base', 'success');
-              }
+              toast(added.length ? ('Document added. Variables detected: ' + added.join(', ')) : 'Document added to the knowledge base', 'success');
               go('prompts');
             })
             .catch(function (e) { toast(String(e.message || e), 'danger'); })
             .finally(function () { upload.disabled = false; upload.innerHTML = icon('download', 16) + ' Upload'; });
         };
       }
-
-      el('prompt-save').onclick = function () {
-        api('/api/tuning/prompt' + roleParam(), { method: 'POST', body: { section: 'system', prompt: editor.value } })
-          .then(function () { toast('Draft saved', 'success'); })
-          .catch(function (e) { toast(String(e.message || e), 'danger'); });
-      };
-      el('prompt-publish').onclick = function () {
-        api('/api/tuning/publish' + roleParam(), { method: 'POST', body: { prompt: editor.value } })
-          .then(function () { toast('Published', 'success'); })
-          .catch(function (e) { toast(String(e.message || e), 'danger'); });
-      };
     }
   };
-
-  // ── knowledge base ───────────────────────────────────────────────────────
+  // ── knowledge base, graph retrieval ──────────────────────────────────────
   PAGES.knowledge = {
     title: 'Knowledge Base',
-    sub: 'What the agent knows, scoped to the selected agent',
+    sub: 'What the agent knows, and how it finds it',
     render: function () {
-      return api('/api/rag' + roleParam()).then(function (d) {
-        var text = d.rag || d.source_text || d.text || '';
-        return '<div class="card"><div class="card-head"><div class="card-title">Source text</div>' +
-          '<div class="card-head-actions"><span class="card-sub">' + (text.length || 0) + ' characters</span></div></div>' +
+      return Promise.all([
+        api('/api/rag' + roleParam()),
+        api('/api/rag/stats' + roleParam())
+      ]).then(function (res) {
+        var rag = res[0] || {};
+        var stats = res[1] || {};
+        var text = rag.rag || rag.source_text || rag.text || '';
+        var entities = stats.top_entities || [];
+        return '<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">' +
+          kpi({ label: 'Chunks stored', value: stats.chunks || 0, foot: 'Indexed pieces of text' }) +
+          kpi({ label: 'Entities', value: stats.entities || 0, foot: 'Terms the graph knows' }) +
+          kpi({ label: 'Connections', value: stats.edges || 0, foot: 'Entities seen together' }) +
+          '</div>' +
+          '<div class="card" style="margin-top:16px"><div class="card-head"><div class="card-title">Source text</div>' +
+          '<div class="card-head-actions"><button class="btn secondary" id="rag-reindex">Rebuild graph</button>' +
+          '<span class="card-sub">' + (text.length || 0) + ' characters</span></div></div>' +
           (text
-            ? '<textarea class="editor" id="rag-editor" style="min-height:40vh">' + esc(text) + '</textarea>' +
-              '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="rag-save">Save and reindex</button></div>'
-            : emptyState('No knowledge yet', 'Add the facts the agent should know for this campaign.', null, null, 'book')) +
-          '</div>';
+            ? '<textarea class="editor" id="rag-editor" style="min-height:34vh">' + esc(text) + '</textarea>' +
+              '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="rag-save">Save and rebuild</button></div>'
+            : emptyState('No knowledge yet', 'Add the facts the agent should know. The graph is built from this text.', null, null, 'book')) +
+          '</div>' +
+          '<div class="grid-2" style="margin-top:16px">' +
+          '<div class="card"><div class="card-head"><div class="card-title">Ask the knowledge base</div></div>' +
+          '<div class="field"><label for="rag-q">Question</label><input class="input" id="rag-q" placeholder="What do we know about the renewal process?"></div>' +
+          '<button class="btn" id="rag-ask">Search</button>' +
+          '<div id="rag-results" style="margin-top:16px"></div></div>' +
+          '<div class="card"><div class="card-head"><div class="card-title">Entities in the graph</div>' +
+          '<div class="card-head-actions"><span class="card-sub">' + entities.length + ' shown</span></div></div>' +
+          (entities.length
+            ? '<div class="chips">' + entities.map(function (e) {
+                return '<span class="chip" title="' + esc(e.kind) + ', weight ' + e.weight + '">' + esc(e.name) + '</span>';
+              }).join('') + '</div>'
+            : emptyState('The graph is empty', 'Save some knowledge and the graph is built from it.', null, null, 'book')) +
+          '</div></div>';
       });
     },
     after: function () {
-      var btn = el('rag-save');
-      if (!btn) return;
-      btn.onclick = function () {
-        api('/api/rag' + roleParam(), { method: 'POST', body: { rag: el('rag-editor').value } })
-          .then(function () { toast('Knowledge saved and reindexed', 'success'); })
-          .catch(function (e) { toast(String(e.message || e), 'danger'); });
-      };
+      var save = el('rag-save');
+      if (save) {
+        save.onclick = function () {
+          save.disabled = true;
+          save.innerHTML = 'Saving…';
+          api('/api/rag' + roleParam(), { method: 'POST', body: { rag: el('rag-editor').value } })
+            .then(function (d) {
+              toast('Saved. ' + d.chunks + ' chunks, ' + d.entities + ' entities, ' + d.edges + ' connections', 'success');
+              go('knowledge');
+            })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); })
+            .finally(function () { save.disabled = false; save.innerHTML = 'Save and rebuild'; });
+        };
+      }
+      var reindex = el('rag-reindex');
+      if (reindex) {
+        reindex.onclick = function () {
+          reindex.disabled = true;
+          api('/api/rag/reindex' + roleParam(), { method: 'POST' })
+            .then(function (d) {
+              toast('Graph rebuilt: ' + d.chunks + ' chunks, ' + d.entities + ' entities, ' + d.edges + ' connections', 'success');
+              go('knowledge');
+            })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); })
+            .finally(function () { reindex.disabled = false; });
+        };
+      }
+      var ask = el('rag-ask');
+      if (ask) {
+        ask.onclick = function () {
+          var q = (el('rag-q').value || '').trim();
+          if (!q) { toast('Ask a question first', 'warning'); return; }
+          ask.disabled = true;
+          ask.innerHTML = 'Searching…';
+          api('/api/rag/query' + roleParam() + '&q=' + encodeURIComponent(q))
+            .then(function (d) {
+              var results = d.results || [];
+              var host = el('rag-results');
+              if (!results.length) {
+                host.innerHTML = emptyState('Nothing matched', 'The graph did not find an entity in that question.', null, null, 'search');
+                return;
+              }
+              host.innerHTML = '<div class="card-sub" style="margin-bottom:12px">' + results.length +
+                ' chunks matched through ' + d.entity_count + ' entities</div>' +
+                results.map(function (m) {
+                  return '<div style="padding:12px 0;border-bottom:1px solid var(--border)">' +
+                    '<div class="card-title" style="font-size:13px">Chunk ' + m.chunk_id + ' · score ' + m.score + '</div>' +
+                    (m.entities && m.entities.length ? '<div class="chips" style="margin:8px 0">' + m.entities.map(function (e) {
+                      return '<span class="chip on">' + esc(e) + '</span>';
+                    }).join('') + '</div>' : '') +
+                    '<p class="muted" style="margin-top:8px;max-width:72ch">' + esc((m.text || '').slice(0, 400)) + '</p></div>';
+                }).join('');
+            })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); })
+            .finally(function () { ask.disabled = false; ask.innerHTML = 'Search'; });
+        };
+      }
     }
   };
-
   // ── telephony ────────────────────────────────────────────────────────────
   PAGES.telephony = {
     title: 'Telephony',
@@ -1165,44 +1326,178 @@
       });
     }
   };
-
   // ── llm and language ─────────────────────────────────────────────────────
+  var LANG_LIST = ['English', 'Hindi', 'Gujarati', 'Marathi', 'Tamil', 'Telugu',
+    'Kannada', 'Bengali', 'Punjabi', 'Malayalam', 'Urdu', 'Arabic', 'Spanish', 'French'];
+
   PAGES.llm = {
     title: 'LLM and Language',
     sub: 'The model, the key and the language the agent speaks',
     render: function () {
-      return api('/api/tenant').then(function (t) {
-        var mode = t.language_mode || 'mirror';
-        var allowed = (t.allowed_languages || '').split(',').filter(Boolean);
-        var langs = ['English', 'Hindi', 'Gujarati', 'Marathi', 'Tamil', 'Telugu', 'Kannada', 'Bengali', 'Punjabi', 'Malayalam', 'Urdu', 'Arabic', 'Spanish', 'French'];
+      return Promise.all([api('/api/llm/settings'), api('/api/llm/models')]).then(function (res) {
+        var s = res[0] || {};
+        var m = res[1] || {};
+        var models = m.models || [];
+        var rec = m.recommendations || {};
+        var jobs = m.jobs || {};
+
+        var keyRow = s.api_key_set
+          ? '<div class="field"><label>API key</label><input class="input mono" id="llm-key" type="password" value="" placeholder="' +
+            esc(s.api_key_masked) + ' (stored)"><div class="hint">Stored, encrypted and masked. Paste a new key to replace it.</div></div>'
+          : '<div class="field"><label for="llm-key">API key</label><input class="input mono" id="llm-key" type="password" placeholder="Paste your Gemini API key">' +
+            '<div class="hint">Encrypted in the database, masked here, never sent back to the browser.</div></div>';
+
+        var modelRows = models.length
+          ? models.map(function (model) {
+              var isRec = Object.keys(rec).some(function (job) {
+                return rec[job] && rec[job].id === model.id;
+              });
+              return '<tr><td data-label="Model" class="mono">' + esc(model.id) + '</td>' +
+                '<td data-label="Purpose">' + esc(model.purpose) + (isRec ? ' ' + badge('Recommended', 'primary') : '') + '</td>' +
+                '<td data-label="What it does">' + esc(model.use) + '</td>' +
+                '<td data-label="Context" class="n mono">' + (model.input_token_limit ? (model.input_token_limit / 1000).toFixed(0) + 'k in' : '') + '</td></tr>';
+            }).join('')
+          : '';
+
+        var recCards = Object.keys(jobs).map(function (job) {
+          var r = rec[job];
+          if (!r) return '';
+          return '<div style="padding:10px 0;border-bottom:1px solid var(--border)">' +
+            '<div style="font-weight:600">' + esc(jobs[job]) + '</div>' +
+            '<div class="mono muted">' + esc(r.id) + '</div>' +
+            '<div class="muted" style="font-size:13px">' + esc(r.use) +
+            (r.listed_by_api === false ? ' · not listed by the API for this key' : '') + '</div></div>';
+        }).join('');
+
+        var modelOptions = function (selected) {
+          return '<option value="">Not set</option>' + models.map(function (model) {
+            return '<option value="' + esc(model.id) + '"' + (model.id === selected ? ' selected' : '') + '>' +
+              esc(model.id) + ' · ' + esc(model.purpose) + '</option>';
+          }).join('');
+        };
+
+        var allowed = (s.allowed_languages || '').split(',').filter(Boolean);
+        var mode = s.language_mode || 'mirror';
+
         return '<div class="grid-2">' +
-          '<div class="card"><div class="card-head"><div class="card-title">Gemini API key</div>' +
-          '<div class="card-head-actions"><span class="badge">Encrypted</span></div></div>' +
-          '<div class="field"><label for="llm-key">API key</label><input class="input mono" id="llm-key" type="password" placeholder="Stored key, shown masked">' +
-          '<div class="hint">The key is encrypted at rest and never returned to the browser.</div></div>' +
-          '<div class="field"><label for="llm-model">Model</label><div class="select-wrap"><select class="select" id="llm-model">' +
-          '<option value="">Loading models…</option></select></div></div>' +
-          '<button class="btn secondary" id="llm-test" disabled>Test key</button>' +
-          '<button class="btn secondary" id="llm-preview" disabled>Voice preview</button>' +
-          '<button class="btn secondary" id="llm-testcall" disabled>Test call</button>' +
-          '<p class="muted" style="margin-top:12px">The key test, the voice preview and the test call arrive with the LLM and Language phase.</p></div>' +
-          '</div>';
+          '<div class="card"><div class="card-head"><div class="card-title">Gemini</div>' +
+          '<div class="card-head-actions"><span class="badge ' + (s.api_key_set ? 'success' : '') + '">' +
+          (s.api_key_set ? 'Key stored' : 'No key') + '</span></div></div>' +
+          keyRow +
+          '<div style="display:flex;gap:8px;margin-bottom:16px">' +
+          '<button class="btn" id="llm-test">Test key</button>' +
+          '<button class="btn secondary" id="llm-load">Refresh model list</button></div>' +
+          '<div id="llm-test-result"></div>' +
+          '<div class="field"><label for="llm-live">Live voice model</label><div class="select-wrap"><select class="select" id="llm-live">' +
+          modelOptions(s.live_model) + '</select></div><div class="hint">The model that speaks on the call, speech to speech.</div></div>' +
+          '<div class="field"><label for="llm-trans">Transcription model</label><div class="select-wrap"><select class="select" id="llm-trans">' +
+          modelOptions(s.transcription_model) + '</select></div><div class="hint">Used to transcribe the call audio.</div></div>' +
+          '<div class="field"><label for="llm-analysis">Analysis model</label><div class="select-wrap"><select class="select" id="llm-analysis">' +
+          modelOptions(s.analysis_model) + '</select></div><div class="hint">Used to read the transcript and write the summary, rating and sentiment.</div></div>' +
+          '<div class="field"><label for="llm-voice">Voice</label><input class="input" id="llm-voice" value="' + esc(s.voice || 'Leda') + '"></div>' +
+          '<button class="btn" id="llm-save">Save</button></div>' +
+
+          '<div class="card"><div class="card-head"><div class="card-title">Language</div>' +
+          '<div class="card-head-actions"><button class="btn secondary" id="llm-preview">Voice preview</button>' +
+          '<button class="btn secondary" id="llm-testcall">Test call</button></div></div>' +
           '<div class="field"><label for="llm-mode">Mode</label><div class="select-wrap"><select class="select" id="llm-mode">' +
           '<option value="mirror"' + (mode === 'mirror' ? ' selected' : '') + '>Mirror the caller</option>' +
           '<option value="fixed"' + (mode === 'fixed' ? ' selected' : '') + '>Fixed language</option>' +
           '</select></div><div class="hint">Mirroring picks only from the allowed set, so an unclear word is never labelled as an unrelated language.</div></div>' +
           '<div class="field"><label>Allowed languages</label><div class="chips" id="lang-chips">' +
-          langs.map(function (l) {
-            var on = allowed.indexOf(l) >= 0;
-            return '<button class="chip' + (on ? ' on' : '') + '" data-lang="' + esc(l) + '">' + esc(l) + '</button>';
+          LANG_LIST.map(function (l) {
+            return '<button class="chip' + (allowed.indexOf(l) >= 0 ? ' on' : '') + '" data-lang="' + esc(l) + '">' + esc(l) + '</button>';
           }).join('') + '</div></div>' +
-          '<div style="display:flex;gap:8px"><button class="btn" id="llm-save">Save</button>' +
-          '<button class="btn secondary" id="llm-preview">Voice preview</button>' +
-          '<button class="btn secondary" id="llm-testcall">Test call</button></div></div>' +
-          '</div>';
+          (recCards ? '<div class="card-title" style="margin:8px 0 12px">Recommended for this key</div>' + recCards : '') +
+          '</div></div>' +
+
+          (models.length ? '<div class="card" style="margin-top:16px"><div class="card-head"><div class="card-title">Models this key can use</div>' +
+            '<div class="card-head-actions"><span class="card-sub">' + models.length + ' models</span></div></div>' +
+            '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Model</th><th>Purpose</th><th>What it does</th><th class="n">Context</th></tr></thead><tbody>' +
+            modelRows + '</tbody></table></div></div>' : '');
       });
     },
     after: function () {
+      var test = el('llm-test');
+      if (test) {
+        test.onclick = function () {
+          var key = (el('llm-key') || {}).value || '';
+          var host = el('llm-test-result');
+          host.innerHTML = '<p class="muted">Checking the key with Gemini…</p>';
+          test.disabled = true;
+          api('/api/llm/test-key', { method: 'POST', body: { api_key: key.trim() } })
+            .then(function (d) {
+              var recs = d.recommendations || {};
+              var recHtml = Object.keys(d.jobs || {}).map(function (job) {
+                var r = recs[job];
+                if (!r) return '';
+                return '<div style="padding:8px 0;border-bottom:1px solid var(--border)"><div style="font-weight:600">' +
+                  esc(d.jobs[job]) + '</div><div class="mono muted">' + esc(r.id) + '</div>' +
+                  '<div class="muted" style="font-size:13px">' + esc(r.use) +
+                  (r.listed_by_api === false ? ' · not listed by the API for this key' : '') + '</div></div>';
+              }).join('');
+              host.innerHTML = '<div class="card" style="background:var(--bg);margin-bottom:16px">' +
+                '<div class="card-title">Key is valid</div>' +
+                '<p class="muted" style="margin:8px 0 0">' + d.model_count + ' models are available. ' +
+                'The recommended models are filled in below.</p>' + recHtml + '</div>';
+              var lm = el('llm-live');
+              if (lm && recs.live_audio) {
+                lm.innerHTML = '<option value="' + esc(recs.live_audio.id) + '" selected>' + esc(recs.live_audio.id) + '</option>' + lm.innerHTML;
+              }
+              var tm = el('llm-trans');
+              if (tm && recs.transcription) {
+                tm.innerHTML = '<option value="' + esc(recs.transcription.id) + '">' + esc(recs.transcription.id) + '</option>' + tm.innerHTML;
+                tm.value = recs.transcription.id;
+              }
+              var am = el('llm-analysis');
+              if (am && recs.analysis) {
+                am.innerHTML = '<option value="' + esc(recs.analysis.id) + '">' + esc(recs.analysis.id) + '</option>' + am.innerHTML;
+                am.value = recs.analysis.id;
+              }
+              toast('Key is valid, ' + d.model_count + ' models found', 'success');
+            })
+            .catch(function (e) {
+              el('llm-test-result').innerHTML = '<div class="card" style="background:#FDECEA;border-color:#F7D6D2;margin-bottom:16px">' +
+                '<div class="card-title" style="color:#B42318">The key was rejected</div>' +
+                '<p class="muted" style="margin:8px 0 0">' + esc(String(e.message || e)) + '</p></div>';
+              toast(String(e.message || e), 'danger');
+            })
+            .finally(function () { test.disabled = false; });
+        };
+      }
+      var load = el('llm-load');
+      if (load) {
+        load.onclick = function () {
+          load.disabled = true;
+          api('/api/llm/models')
+            .then(function (d) {
+              toast(d.model_count ? (d.model_count + ' models loaded') : 'No key is stored yet', d.model_count ? 'success' : 'warning');
+              go('llm');
+            })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); })
+            .finally(function () { load.disabled = false; });
+        };
+      }
+      var save = el('llm-save');
+      if (save) {
+        save.onclick = function () {
+          var chosen = Array.prototype.slice.call(el('lang-chips').querySelectorAll('.chip.on'))
+            .map(function (c) { return c.getAttribute('data-lang'); });
+          api('/api/llm/settings', {
+            method: 'POST',
+            body: {
+              api_key: (el('llm-key') || {}).value || undefined,
+              live_model: el('llm-live').value,
+              transcription_model: el('llm-trans').value,
+              analysis_model: el('llm-analysis').value,
+              voice: el('llm-voice').value,
+              language_mode: el('llm-mode').value,
+              allowed_languages: chosen.join(',')
+            }
+          }).then(function () { toast('Model and language settings saved', 'success'); go('llm'); })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); });
+        };
+      }
       var chips = el('lang-chips');
       if (chips) {
         chips.addEventListener('click', function (e) {
@@ -1211,34 +1506,12 @@
           c.classList.toggle('on');
         });
       }
-      var save = el('llm-save');
-      if (save) {
-        save.onclick = function () {
-          var chosen = Array.prototype.slice.call(chips.querySelectorAll('.chip.on'))
-            .map(function (c) { return c.getAttribute('data-lang'); });
-          api('/api/tenant', {
-            method: 'POST',
-            body: { language_mode: el('llm-mode').value, allowed_languages: chosen.join(',') }
-          }).then(function () { toast('Language settings saved', 'success'); })
-            .catch(function (e) { toast(String(e.message || e), 'danger'); });
-        };
-      }
-      var test = el('llm-test');
-      if (test) {
-        test.onclick = function () {
-          var key = (el('llm-key').value || '').trim();
-          if (!key) { toast('Enter the key to test', 'warning'); return; }
-          test.disabled = true;
-          test.innerHTML = 'Testing…';
-          api('/api/llm/test-key', { method: 'POST', body: { api_key: key } })
-            .then(function () { toast('Key is valid', 'success'); })
-            .catch(function (e) { toast(String(e.message || e), 'danger'); })
-            .finally(function () { test.disabled = false; test.innerHTML = 'Test key'; });
-        };
-      }
+      var preview = el('llm-preview');
+      if (preview) { preview.onclick = function () { window.open('/voice_test.html', '_blank'); }; }
+      var testcall = el('llm-testcall');
+      if (testcall) { testcall.onclick = function () { window.open('/voice_test.html', '_blank'); }; }
     }
   };
-
   // ── notifications ────────────────────────────────────────────────────────
   PAGES.notifications = {
     title: 'Notifications',

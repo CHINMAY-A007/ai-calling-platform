@@ -2,7 +2,7 @@
 
 ## Project Identity
 - **Product:** AICall / AICall / AICall Bridge
-- **Purpose:** AI-powered voice-calling agent for Demo Service Center service center (AICall, Ahmedabad)
+- **Purpose:** AI-powered voice-calling agent platform for any business
 - **Stack:** FastAPI + PostgreSQL + Gemini Live + Vobiz VoIP + WhatsApp
 
 ## Architecture Quick Reference
@@ -17,7 +17,7 @@ backend/services/vobiz_bridge/__init__.py  → Vobiz↔Gemini Live bridge (THE c
 ```
 
 ## Multi-Role Isolation
-- Roles: `sales_1`, `sales_2`, `service_center` (admin defaults to sales_1)
+- Roles: `sales_1`, `sales_2`, `sales_1` (admin defaults to sales_1)
 - Each role has isolated: leads, campaigns, prompts, RAG, greetings, Vobiz credentials
 - Role resolved from JWT token → passed to all DB/service calls
 - Config key pattern: `role_state` table stores per-role settings

@@ -2609,7 +2609,7 @@ def migrate_from_json(data_dir: Path = None) -> dict:
 
     # Migrate role states
     for role in (
-        "service_center",
+        "sales_1",
     ):
         json_path = base / role / "state.json"
         if json_path.exists():

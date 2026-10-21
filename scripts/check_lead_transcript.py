@@ -19,7 +19,7 @@ if row:
     if log_id:
         # Check conversation logs
         base = "/opt/data-edge/AICall/backend/data"
-        for role_dir in ["sales_1", "service_center", "sales_2", "logs"]:
+        for role_dir in ["sales_1", "sales_2", "logs"]:
             for day_dir in glob.glob(f"{base}/{role_dir}/logs/*"):
                 for ext in ["jsonl", "txt"]:
                     fpath = f"{day_dir}/{log_id}.{ext}"

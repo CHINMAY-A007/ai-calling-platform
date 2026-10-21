@@ -40,7 +40,7 @@ An end-to-end workflow reference for the AI voice-calling system (Gemini Live + 
                     │
                     ▼
    ┌───────────────────────────────────────────────┐
-   │ 1. WORKER LOOP (per role: service_center/sales_1/      │
+   │ 1. WORKER LOOP (per role: sales_1/      │
    │    sales_2)                                    │
    └───────────────────────────────────────────────┘
                      │
@@ -183,7 +183,7 @@ WhatsApp details often sent anyway after failed call
 ## 6. Multi-Role Isolation
 
 ```
-role = service_center | sales_1 | sales_2
+role = sales_1 | sales_2
                       │
                       ▼
 Per-role sandbox:

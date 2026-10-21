@@ -179,17 +179,17 @@ class Settings:
     # Quick tunnels often accept POST /vobiz/answer but fail WebSocket upgrades from carrier POPs.
     vobiz_stream_public_base_url: str = os.getenv("VOBIZ_STREAM_PUBLIC_BASE_URL", "").strip().rstrip("/")
 
-    # Vobiz Telephony — Demo Service Center role (Aicall counselor)
-    vobiz_service_center_auth_id: str = (
-        os.getenv("VOBIZ_service_center_AUTH_ID", "").strip()
+    # Vobiz Telephony — Primary calling role
+    vobiz_primary_auth_id: str = (
+        os.getenv("VOBIZ_PRIMARY_AUTH_ID", "").strip()
         or os.getenv("VOBIZ_REAL_ESTATE_AUTH_ID", "").strip()
     )
-    vobiz_service_center_auth_token: str = (
-        os.getenv("VOBIZ_service_center_AUTH_TOKEN", "").strip()
+    vobiz_primary_auth_token: str = (
+        os.getenv("VOBIZ_PRIMARY_AUTH_TOKEN", "").strip()
         or os.getenv("VOBIZ_REAL_ESTATE_AUTH_TOKEN", "").strip()
     )
-    vobiz_service_center_from_number: str = (
-        os.getenv("VOBIZ_service_center_FROM_NUMBER", "").strip()
+    vobiz_primary_from_number: str = (
+        os.getenv("VOBIZ_PRIMARY_FROM_NUMBER", "").strip()
         or os.getenv("VOBIZ_REAL_ESTATE_FROM_NUMBER", "").strip()
     )
 
@@ -210,7 +210,7 @@ class Settings:
     vobiz_real_estate_auth_token: str = os.getenv("VOBIZ_REAL_ESTATE_AUTH_TOKEN", "").strip()
     vobiz_real_estate_from_number: str = os.getenv("VOBIZ_REAL_ESTATE_FROM_NUMBER", "").strip()
 
-    # Legacy multi-role fields (unused for service_center, kept for attribute safety)
+    # Legacy multi-role fields (unused, kept for attribute safety, kept for attribute safety)
     vobiz_buyers_auth_id: str = os.getenv("VOBIZ_BUYERS_AUTH_ID", "").strip()
     vobiz_buyers_auth_token: str = os.getenv("VOBIZ_BUYERS_AUTH_TOKEN", "").strip()
     vobiz_buyers_from_number: str = os.getenv("VOBIZ_BUYERS_FROM_NUMBER", "").strip()

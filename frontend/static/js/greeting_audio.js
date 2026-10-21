@@ -12,7 +12,7 @@ function _tuningRoleQ() {
     if (typeof tuningRoleForApi === 'function') {
         return encodeURIComponent(tuningRoleForApi());
     }
-    return typeof apiRoleQ === 'function' ? apiRoleQ() : encodeURIComponent('service_center');
+    return typeof apiRoleQ === 'function' ? apiRoleQ() : encodeURIComponent('sales_1');
 }
 
 async function _tuningApiError(res) {

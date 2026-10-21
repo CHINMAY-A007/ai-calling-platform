@@ -4,7 +4,7 @@ This keeps deployment lightweight (no external vector DB service) while still
 providing retrieval grounding from project docs/knowledge files. Chunking is
 heading-aware: markdown heading lines start new sections, long sections are
 further split with overlap. The ``source`` column doubles as the role key for
-per-role knowledge (``service_center`` / ``sales_1`` / ``sales_2``).
+per-role knowledge (``sales_1`` / ``sales_1`` / ``sales_2``).
 """
 
 from __future__ import annotations
@@ -319,6 +319,27 @@ def rag_context_for_role(role: str, query_text: str) -> str:
         top_k, max_chars = 4, 3600
     if not (query_text or "").strip():
         return ""
+    # Graph first: a question about one entity also reaches the chunks that
+    # talk about what it is connected to. Plain retrieval is the fallback.
+    try:
+        from core.graph_rag import search as graph_search
+
+        matches = graph_search(role, query_text, top_k=top_k)
+        if matches:
+            parts = []
+            for match in matches:
+                text = str(match.get("text") or "").strip()
+                if not text:
+                    continue
+                entities = ", ".join(match.get("entities") or [])
+                head = f"[knowledge {match.get('chunk_id')}]"
+                if entities:
+                    head += f" (related: {entities})"
+                parts.append(f"{head}\n{text}")
+            if parts:
+                return "\n\n---\n\n".join(parts)[:max_chars]
+    except Exception:
+        pass
     try:
         items = get_rag_store().query_role(
             role, query_text, top_k=top_k, max_chars=max_chars

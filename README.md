@@ -1,12 +1,14 @@
-# Demo Motors — AI Calling Agent
+# AICall — AI Voice Calling Platform
 
-**AICall** is the AI voice agent platform behind Demo Motors, Demo Service Center Kathwada.
+**AICall** is a self-hosted AI voice calling platform for any business. A company signs up,
+connects its own telephony and model stack, uploads leads into campaigns, and runs AI agents
+that place outbound calls with live monitoring, transcripts, recordings and analytics.
 It places outbound calls with a live AI voice agent, mirrors the caller's language, sends project
 details over WhatsApp, schedules callbacks, and gives the whole team a real-time console with
 transcripts, ratings, emotion analysis and campaign analytics.
 
 The console is served at `/console`. The company name in the top bar is the tenant name, taken
-from sign up, so nothing about Demo Motors is hard coded in the platform.
+from sign up, so no business is hard coded in the platform. Each client names it themselves.
 
 | | |
 |---|---|
@@ -460,4 +462,4 @@ The full brief is in [docs/DESIGN_BRIEF.md](docs/DESIGN_BRIEF.md) and the full s
 
 ## License
 
-Private, Demo Motors.
+Private.

@@ -355,7 +355,7 @@ async def get_tuning(request: Request):
     from prompts.priya import get_role_prompt_text, get_role_rag_source_text
 
     # Packaged files are first-run defaults for the built-in roles only.
-    # A dynamically created sandbox must start EMPTY (not Lila/AICall).
+    # A dynamically created sandbox must start EMPTY (not a packaged script).
     if role in ALL_CONSOLE_ROLES:
         file_prompt = get_role_prompt_text(role)
         file_rag = get_role_rag_source_text(role)
@@ -814,35 +814,64 @@ async def update_rag(data: RagUpdate, request: Request):
     set_role_rag_source_text(role, data.rag or "")
 
     chunks = 0
+    entities = 0
+    edges = 0
     try:
-        from rag import index_role_rag
+        from core.graph_rag import build_graph
 
-        chunks = index_role_rag(role, data.rag or "")
+        result = build_graph(role, data.rag or "")
+        chunks = result.get("chunks", 0)
+        entities = result.get("entities", 0)
+        edges = result.get("edges", 0)
     except Exception as exc:
-        logger.warning("RAG chunk index refresh failed for role={}: {}", role, exc)
+        logger.warning("RAG graph refresh failed for role={}: {}", role, exc)
 
-    return {"status": "ok", "saved_role": role, "chunks": chunks}
+    return {
+        "status": "ok",
+        "saved_role": role,
+        "chunks": chunks,
+        "entities": entities,
+        "edges": edges,
+    }
 
 
 @router.post("/api/rag/reindex")
 async def reindex_rag(request: Request):
-    """Rebuild the chunk index for a role from its currently saved RAG text."""
+    """Rebuild the chunk index and the entity graph for a role."""
     role = _role_from_request(request)
     rag = _current_role_rag(role)
-    from rag import index_role_rag
+    from core.graph_rag import build_graph
 
-    chunks = index_role_rag(role, rag)
-    return {"status": "ok", "role": role, "chunks": chunks}
+    result = build_graph(role, rag)
+    return {"status": "ok", "role": role, **result}
+
+
+@router.get("/api/rag/stats")
+async def rag_stats(request: Request):
+    """What the knowledge base holds: chunks, entities and graph edges."""
+    role = _role_from_request(request)
+    from core.graph_rag import stats as graph_stats
+    from core.graph_rag import top_entities
+
+    info = graph_stats(role)
+    info["top_entities"] = top_entities(role, 18) if info.get("has_graph") else []
+    return info
 
 
 @router.get("/api/rag/query")
 async def query_rag(request: Request, q: str = ""):
-    """Live chunk retrieval preview for the console search box."""
+    """Graph aware retrieval preview for the console search box."""
     role = _role_from_request(request)
-    from rag import query_role_chunks
+    from core.graph_rag import search as graph_search
 
-    results = query_role_chunks(role, (q or "").strip())
-    return {"role": role, "query": q, "results": results}
+    matches = graph_search(role, (q or "").strip())
+    return {
+        "role": role,
+        "query": q,
+        "results": matches,
+        "graph": True,
+        "entity_count": len({e for m in matches for e in m.get("entities", [])}),
+    }
 
 
 @router.post("/api/rag/upload")

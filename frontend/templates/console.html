@@ -15,15 +15,15 @@ body{margin:0}
 .banner-stat-value{font-size:22px;font-weight:800;color:#fff}
 .banner-stat-label{font-size:10px;color:rgba(255,255,255,0.65);text-transform:uppercase;letter-spacing:.04em;margin-top:2px}
 .quick-actions{display:flex;gap:12px;margin:12px 0;flex-wrap:wrap}
-.quick-action{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 16px;background:var(--arena-white);border:1px solid var(--arena-border);border-radius:12px;cursor:pointer;transition:all 0.15s;min-width:100px;text-align:center}
-.quick-action:hover{background:var(--arena-blue-light);border-color:var(--arena-blue);transform:translateY(-2px);box-shadow:0 4px 12px rgba(23,28,143,0.12)}
-.quick-action-icon{width:40px;height:40px;border-radius:50%;background:var(--arena-blue-light);display:flex;align-items:center;justify-content:center;color:var(--arena-blue)}
+.quick-action{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 16px;background:var(--aicall-white);border:1px solid var(--aicall-border);border-radius:12px;cursor:pointer;transition:all 0.15s;min-width:100px;text-align:center}
+.quick-action:hover{background:var(--aicall-blue-light);border-color:var(--aicall-blue);transform:translateY(-2px);box-shadow:0 4px 12px rgba(23,28,143,0.12)}
+.quick-action-icon{width:40px;height:40px;border-radius:50%;background:var(--aicall-blue-light);display:flex;align-items:center;justify-content:center;color:var(--aicall-blue)}
 .quick-action-icon .material-symbols-rounded{font-size:20px}
-.quick-action-label{font-size:11px;font-weight:600;color:var(--arena-text);white-space:nowrap}
-#global-search-results .sr-item{padding:8px 12px;cursor:pointer;display:flex;align-items:center;gap:10px;font-size:12px;border-bottom:1px solid var(--arena-border);transition:background 0.1s}
-#global-search-results .sr-item:hover{background:var(--arena-blue-light)}
+.quick-action-label{font-size:11px;font-weight:600;color:var(--aicall-text);white-space:nowrap}
+#global-search-results .sr-item{padding:8px 12px;cursor:pointer;display:flex;align-items:center;gap:10px;font-size:12px;border-bottom:1px solid var(--aicall-border);transition:background 0.1s}
+#global-search-results .sr-item:hover{background:var(--aicall-blue-light)}
 #global-search-results .sr-item:last-child{border-bottom:none}
-#global-search-results .sr-type{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--arena-text-tertiary);padding:6px 12px 2px;background:var(--arena-gray-light)}
+#global-search-results .sr-type{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--aicall-text-tertiary);padding:6px 12px 2px;background:var(--aicall-gray-light)}
 </style>
 </head>
 <body>
@@ -40,8 +40,8 @@ body{margin:0}
   <div class="top-navbar-spacer"></div>
   <div class="top-navbar-actions">
     <div style="position:relative;display:none" id="global-search-wrap">
-      <input type="text" id="global-search-input" placeholder="Search customers, vehicles, phone..." oninput="globalSearch(this.value)" style="width:280px;padding:6px 12px;border-radius:6px;border:1px solid var(--arena-border);font-size:12px;background:var(--arena-gray-light);color:var(--arena-text);outline:none">
-      <div id="global-search-results" style="position:absolute;top:100%;left:0;right:0;background:var(--arena-white);border:1px solid var(--arena-border);border-radius:8px;margin-top:4px;box-shadow:0 8px 24px rgba(0,0,0,0.12);max-height:360px;overflow-y:auto;z-index:500;display:none"></div>
+      <input type="text" id="global-search-input" placeholder="Search customers, vehicles, phone..." oninput="globalSearch(this.value)" style="width:280px;padding:6px 12px;border-radius:6px;border:1px solid var(--aicall-border);font-size:12px;background:var(--aicall-gray-light);color:var(--aicall-text);outline:none">
+      <div id="global-search-results" style="position:absolute;top:100%;left:0;right:0;background:var(--aicall-white);border:1px solid var(--aicall-border);border-radius:8px;margin-top:4px;box-shadow:0 8px 24px rgba(0,0,0,0.12);max-height:360px;overflow-y:auto;z-index:500;display:none"></div>
     </div>
     <button class="top-navbar-btn" title="Search" onclick="toggleGlobalSearch()">
       <span class="material-symbols-rounded">search</span>
@@ -55,8 +55,8 @@ body{margin:0}
     </button>
     <div class="top-navbar-user" onclick="logout()">
       <div class="top-navbar-avatar">A</div>
-      <span style="font-size:13px;font-weight:500;color:var(--arena-dark)">Admin</span>
-      <span class="material-symbols-rounded" style="font-size:16px;color:var(--arena-text-tertiary)">expand_more</span>
+      <span style="font-size:13px;font-weight:500;color:var(--aicall-dark)">Admin</span>
+      <span class="material-symbols-rounded" style="font-size:16px;color:var(--aicall-text-tertiary)">expand_more</span>
     </div>
   </div>
 </header>
@@ -104,18 +104,18 @@ body{margin:0}
     </div>
   </nav>
   <div class="sidebar-footer">
-    <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--arena-gray);border-radius:6px">
-      <span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--arena-text-secondary)">AI Agent</span>
+    <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--aicall-gray);border-radius:6px">
+      <span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--aicall-text-secondary)">AI Agent</span>
       <span style="font-size:10px;padding:2px 8px;border-radius:999px;background:rgba(34,197,94,.12);color:#22c55e;font-weight:700"><span class="live-indicator"></span> Online</span>
     </div>
     <button class="btn btn-ghost btn-sm" onclick="logout()" style="width:100%;justify-content:center">Log Out</button>
-    <div style="font-size:9px;color:var(--arena-text-tertiary);text-align:center;padding:4px 0">Powered by AICall</div>
+    <div style="font-size:9px;color:var(--aicall-text-tertiary);text-align:center;padding:4px 0">Powered by AICall</div>
   </div>
 </aside>
 
 <div class="main-content" id="main-content">
 <header class="mobile-toolbar">
-  <button style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:none;border-radius:6px;background:transparent;color:var(--arena-dark);cursor:pointer" onclick="toggleSidebar()">
+  <button style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border:none;border-radius:6px;background:transparent;color:var(--aicall-dark);cursor:pointer" onclick="toggleSidebar()">
     <span class="material-symbols-rounded">menu</span>
   </button>
   <span style="flex:1;font-size:15px;font-weight:700">AICall</span>
@@ -249,7 +249,7 @@ body{margin:0}
       <div id="dash-recent" style="font-size:12px"></div>
     </div>
     <div class="card">
-      <div id="dash-callback-queue"><div class="chart-title" style="margin:0">Callback Queue</div><div style="font-size:12px;color:var(--arena-text-secondary);padding:8px 0">Loading...</div></div>
+      <div id="dash-callback-queue"><div class="chart-title" style="margin:0">Callback Queue</div><div style="font-size:12px;color:var(--aicall-text-secondary);padding:8px 0">Loading...</div></div>
     </div>
   </div>
 </div>
@@ -296,11 +296,11 @@ body{margin:0}
 
     <!-- LEFT: Upload Lead File -->
     <div>
-      <div class="card" style="border:2px dashed var(--arena-border);min-height:380px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px">
-        <span class="material-symbols-rounded" style="font-size:48px;color:var(--arena-text-tertiary);margin-bottom:12px">upload</span>
-        <div style="font-size:16px;font-weight:700;color:var(--arena-text);margin-bottom:4px">Upload Lead File</div>
-        <div style="font-size:13px;color:var(--arena-text-secondary);margin-bottom:8px">Excel (.xlsx, .xls) or CSV</div>
-        <div style="font-size:12px;color:var(--arena-text-secondary);margin-bottom:16px;line-height:1.6">
+      <div class="card" style="border:2px dashed var(--aicall-border);min-height:380px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:40px">
+        <span class="material-symbols-rounded" style="font-size:48px;color:var(--aicall-text-tertiary);margin-bottom:12px">upload</span>
+        <div style="font-size:16px;font-weight:700;color:var(--aicall-text);margin-bottom:4px">Upload Lead File</div>
+        <div style="font-size:13px;color:var(--aicall-text-secondary);margin-bottom:8px">Excel (.xlsx, .xls) or CSV</div>
+        <div style="font-size:12px;color:var(--aicall-text-secondary);margin-bottom:16px;line-height:1.6">
           Expected columns — HR list only:<br>
           <strong>Name</strong> &nbsp;|&nbsp; <strong>Mobile Number</strong>
         </div>
@@ -312,10 +312,10 @@ body{margin:0}
       <!-- Uploaded Files -->
       <div class="card" style="margin-top:12px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <div style="font-size:14px;font-weight:700;color:var(--arena-text)">Uploaded Files</div>
+          <div style="font-size:14px;font-weight:700;color:var(--aicall-text)">Uploaded Files</div>
           <button class="btn btn-ghost btn-sm" onclick="loadCampaignFiles()">Refresh</button>
         </div>
-        <div id="campaign-files-list" style="font-size:12px;color:var(--arena-text-secondary)">No files uploaded yet.</div>
+        <div id="campaign-files-list" style="font-size:12px;color:var(--aicall-text-secondary)">No files uploaded yet.</div>
       </div>
     </div>
 
@@ -323,26 +323,26 @@ body{margin:0}
     <div>
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-          <div style="font-size:16px;font-weight:700;color:var(--arena-text)">Campaign Control</div>
+          <div style="font-size:16px;font-weight:700;color:var(--aicall-text)">Campaign Control</div>
           <div style="display:flex;align-items:center;gap:8px">
             <span class="badge badge-success" style="font-size:10px"><span class="live-indicator"></span> LIVE (WS)</span>
-            <span style="font-size:11px;color:var(--arena-text-secondary)" id="campaign-status-text">Outbound: idle — click Start to dial pending leads</span>
+            <span style="font-size:11px;color:var(--aicall-text-secondary)" id="campaign-status-text">Outbound: idle — click Start to dial pending leads</span>
           </div>
         </div>
 
         <!-- Progress -->
         <div style="margin-bottom:16px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-            <span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--arena-text-secondary)">Progress</span>
-            <span style="font-size:13px;font-weight:700;color:var(--arena-text)" id="cmp-progress-count">0 leads</span>
+            <span style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--aicall-text-secondary)">Progress</span>
+            <span style="font-size:13px;font-weight:700;color:var(--aicall-text)" id="cmp-progress-count">0 leads</span>
           </div>
-          <div style="width:100%;height:8px;background:var(--arena-gray);border-radius:4px;overflow:hidden">
+          <div style="width:100%;height:8px;background:var(--aicall-gray);border-radius:4px;overflow:hidden">
             <div id="cmp-progress-bar" style="height:100%;width:0%;background:#171c8f;border-radius:4px;transition:width 0.5s"></div>
           </div>
         </div>
 
         <!-- Alert Box -->
-        <div id="campaign-alert" style="padding:12px 16px;background:rgba(23,28,143,0.06);border:1px solid rgba(23,28,143,0.15);border-radius:8px;font-size:12px;color:var(--arena-text);line-height:1.6;margin-bottom:20px">
+        <div id="campaign-alert" style="padding:12px 16px;background:rgba(23,28,143,0.06);border:1px solid rgba(23,28,143,0.15);border-radius:8px;font-size:12px;color:var(--aicall-text);line-height:1.6;margin-bottom:20px">
           Campaign is idle — outbound dialing is off. Upload a lead file and click Start to dial pending leads during calling hours (9:30 AM – 7:30 PM IST).
         </div>
 
@@ -353,8 +353,8 @@ body{margin:0}
         </div>
         <!-- Action Buttons Row 2 -->
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
-          <button class="btn btn-ghost" onclick="document.getElementById('campaign-upload-input').click()" style="padding:10px;font-size:12px;border:1px solid var(--arena-border);border-radius:8px">Load File</button>
-          <button class="btn btn-ghost" onclick="campaignControl('reanalyze')" style="padding:10px;font-size:12px;border:1px solid var(--arena-border);border-radius:8px">Re-analyze All</button>
+          <button class="btn btn-ghost" onclick="document.getElementById('campaign-upload-input').click()" style="padding:10px;font-size:12px;border:1px solid var(--aicall-border);border-radius:8px">Load File</button>
+          <button class="btn btn-ghost" onclick="campaignControl('reanalyze')" style="padding:10px;font-size:12px;border:1px solid var(--aicall-border);border-radius:8px">Re-analyze All</button>
         </div>
         <!-- Clear All -->
         <div style="text-align:center;margin-bottom:20px">
@@ -363,20 +363,20 @@ body{margin:0}
 
         <!-- Pause Between Calls -->
         <div style="margin-bottom:20px">
-          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--arena-text-secondary);margin-bottom:6px">Pause Between Calls (Seconds)</div>
-          <div style="font-size:12px;color:var(--arena-text-secondary);margin-bottom:10px">Wait time after each outbound call before dialing the next lead for <strong>this role</strong>. Enter 0 for no gap, or up to 1200 seconds, then save.</div>
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--aicall-text-secondary);margin-bottom:6px">Pause Between Calls (Seconds)</div>
+          <div style="font-size:12px;color:var(--aicall-text-secondary);margin-bottom:10px">Wait time after each outbound call before dialing the next lead for <strong>this role</strong>. Enter 0 for no gap, or up to 1200 seconds, then save.</div>
           <div style="display:flex;gap:8px;align-items:center">
-            <input type="number" id="campaign-pause-seconds" value="5" min="0" max="1200" style="width:80px;padding:8px 12px;border:1px solid var(--arena-border);border-radius:6px;font-size:13px;background:transparent;color:var(--arena-text);outline:none">
+            <input type="number" id="campaign-pause-seconds" value="5" min="0" max="1200" style="width:80px;padding:8px 12px;border:1px solid var(--aicall-border);border-radius:6px;font-size:13px;background:transparent;color:var(--aicall-text);outline:none">
             <button class="btn btn-primary btn-sm" onclick="saveCampaignPause()" style="background:#171c8f;border-color:#171c8f;padding:8px 20px">Save</button>
           </div>
         </div>
 
         <!-- Outbound Phone Numbers -->
         <div>
-          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--arena-text-secondary);margin-bottom:6px">Outbound Caller ID & Parallel Agents</div>
-          <div style="font-size:12px;color:var(--arena-text-secondary);margin-bottom:10px">Select a number below to call exclusively from that line, or choose <strong>Both Numbers</strong> to run multiple agents in parallel.</div>
+          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--aicall-text-secondary);margin-bottom:6px">Outbound Caller ID & Parallel Agents</div>
+          <div style="font-size:12px;color:var(--aicall-text-secondary);margin-bottom:10px">Select a number below to call exclusively from that line, or choose <strong>Both Numbers</strong> to run multiple agents in parallel.</div>
           <div id="campaign-phones-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px"></div>
-          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--arena-text-secondary)">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--aicall-text-secondary)">
             <span>Call Rate: <strong id="cmp-call-rate">0/76 per hour</strong></span>
             <span id="cmp-dialing-mode-badge" style="font-weight:600;color:#171c8f">Mode: Auto</span>
           </div>
@@ -393,7 +393,7 @@ body{margin:0}
   <div class="page-head-split">
     <div><h2 class="page-title">Prompt Management</h2><p class="page-subtitle">Version <span id="prompt-version">v3.2</span> &middot; <span id="prompt-status">Published</span></p></div>
     <div class="page-actions">
-      <select id="console-role-select" onchange="consoleRoleChanged(this.value)" style="padding:6px 10px;border-radius:6px;border:1px solid var(--arena-border);font-size:12px;background:transparent;color:var(--arena-text);outline:none">
+      <select id="console-role-select" onchange="consoleRoleChanged(this.value)" style="padding:6px 10px;border-radius:6px;border:1px solid var(--aicall-border);font-size:12px;background:transparent;color:var(--aicall-text);outline:none">
         <option value="sales_1">Agent 1 — AICall</option>
         <option value="sales_2">Agent 2 — AICall</option>
         <option value="sales_3">Agent 3 — AICall</option>
@@ -420,7 +420,7 @@ body{margin:0}
   <div class="card prompt-editor" id="prompt-editor">
     <div class="form-group"><label id="prompt-field-label">System Prompt</label><textarea id="prompt-textarea" rows="12"></textarea></div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
-      <span style="font-size:11px;color:var(--arena-text-secondary)"><span id="prompt-chars">0</span> chars &middot; ~<span id="prompt-tokens">0</span> tokens</span>
+      <span style="font-size:11px;color:var(--aicall-text-secondary)"><span id="prompt-chars">0</span> chars &middot; ~<span id="prompt-tokens">0</span> tokens</span>
       <div style="display:flex;gap:8px">
         <button class="btn btn-ghost btn-sm" onclick="resetPrompt()">Reset</button>
         <button class="btn btn-ghost btn-sm" onclick="saveDraft()">Save Draft</button>
@@ -439,7 +439,7 @@ body{margin:0}
   <div class="page-head-split">
     <div><h2 class="page-title">Knowledge Base</h2><p class="page-subtitle">Edit the RAG knowledge here — no backend files needed</p></div>
     <div class="page-actions">
-      <select id="rag-role-select" onchange="ragRoleChanged(this.value)" style="padding:6px 10px;border-radius:6px;border:1px solid var(--arena-border);font-size:12px;background:transparent;color:var(--arena-text);outline:none">
+      <select id="rag-role-select" onchange="ragRoleChanged(this.value)" style="padding:6px 10px;border-radius:6px;border:1px solid var(--aicall-border);font-size:12px;background:transparent;color:var(--aicall-text);outline:none">
         <option value="sales_1">Priya (AICall)</option>
         <option value="sales_2">Priya (AICall)</option>
         <option value="sales_3">Agent 3 (AICall)</option>
@@ -467,7 +467,7 @@ body{margin:0}
       <textarea id="rag-editor" rows="16" style="font-family:ui-monospace,Consolas,monospace;font-size:12px"></textarea>
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
-      <span style="font-size:11px;color:var(--arena-text-secondary)"><span id="rag-chars">0</span> chars</span>
+      <span style="font-size:11px;color:var(--aicall-text-secondary)"><span id="rag-chars">0</span> chars</span>
       <div style="display:flex;gap:8px">
         <button class="btn btn-ghost btn-sm" onclick="resetRag()">Reset</button>
         <button class="btn btn-primary btn-sm" onclick="saveRag()">Save Knowledge</button>
@@ -475,7 +475,7 @@ body{margin:0}
     </div>
   </div>
   <div style="display:flex;gap:8px;margin-bottom:16px">
-    <input type="text" id="rag-search" placeholder="Test retrieval — type a customer question to preview matching chunks..." oninput="searchRag()" style="flex:1;padding:8px 12px;border-radius:6px;border:1px solid var(--arena-border);font-size:13px;background:transparent;color:var(--arena-text);outline:none">
+    <input type="text" id="rag-search" placeholder="Test retrieval — type a customer question to preview matching chunks..." oninput="searchRag()" style="flex:1;padding:8px 12px;border-radius:6px;border:1px solid var(--aicall-border);font-size:13px;background:transparent;color:var(--aicall-text);outline:none">
   </div>
   <div class="card" style="padding:0">
     <div id="rag-doc-list" style="padding:16px"></div>
@@ -514,45 +514,45 @@ body{margin:0}
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
       <div>
-        <label style="font-size:12px;font-weight:600;color:var(--arena-text-secondary);display:block;margin-bottom:4px">Phone number *</label>
-        <input type="tel" id="dial-number" placeholder="e.g. +91 9876543210" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px" autofocus>
+        <label style="font-size:12px;font-weight:600;color:var(--aicall-text-secondary);display:block;margin-bottom:4px">Phone number *</label>
+        <input type="tel" id="dial-number" placeholder="e.g. +91 9876543210" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px" autofocus>
       </div>
       <div>
-        <label style="font-size:12px;font-weight:600;color:var(--arena-text-secondary);display:block;margin-bottom:4px">Caller name (optional)</label>
+        <label style="font-size:12px;font-weight:600;color:var(--aicall-text-secondary);display:block;margin-bottom:4px">Caller name (optional)</label>
         <div style="display:flex;gap:6px">
-          <select id="dial-title" style="width:85px;box-sizing:border-box;padding:9px 6px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px;font-weight:600;cursor:pointer">
+          <select id="dial-title" style="width:85px;box-sizing:border-box;padding:9px 6px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px;font-weight:600;cursor:pointer">
             <option value="Mr." selected>Mr.</option>
             <option value="Mrs.">Mrs.</option>
             <option value="Miss">Miss</option>
           </select>
-          <input type="text" id="dial-name" placeholder="e.g. Ramesh Patel" style="flex:1;min-width:0;box-sizing:border-box;padding:9px 12px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px">
+          <input type="text" id="dial-name" placeholder="e.g. Ramesh Patel" style="flex:1;min-width:0;box-sizing:border-box;padding:9px 12px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px">
         </div>
       </div>
       <div>
-        <label style="font-size:12px;font-weight:600;color:var(--arena-text-secondary);display:block;margin-bottom:4px">Model Name (optional)</label>
-        <input type="text" id="dial-model-name" placeholder="e.g. Swift Dzire / Brezza" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px">
+        <label style="font-size:12px;font-weight:600;color:var(--aicall-text-secondary);display:block;margin-bottom:4px">Model Name (optional)</label>
+        <input type="text" id="dial-model-name" placeholder="e.g. Swift Dzire / Brezza" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px">
       </div>
       <div>
-        <label style="font-size:12px;font-weight:600;color:var(--arena-text-secondary);display:block;margin-bottom:4px">Registration / Vehicle Number (optional)</label>
-        <input type="text" id="dial-reg-number" placeholder="e.g. GJ01AB1234" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px">
+        <label style="font-size:12px;font-weight:600;color:var(--aicall-text-secondary);display:block;margin-bottom:4px">Registration / Vehicle Number (optional)</label>
+        <input type="text" id="dial-reg-number" placeholder="e.g. GJ01AB1234" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px">
       </div>
       <div>
-        <label style="font-size:12px;font-weight:600;color:var(--arena-text-secondary);display:block;margin-bottom:4px">Vehicle Name / Brand (optional)</label>
-        <input type="text" id="dial-vehicle-name" placeholder="e.g. Demo Motors" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px">
+        <label style="font-size:12px;font-weight:600;color:var(--aicall-text-secondary);display:block;margin-bottom:4px">Vehicle Name / Brand (optional)</label>
+        <input type="text" id="dial-vehicle-name" placeholder="e.g. Demo Motors" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px">
       </div>
       <div>
-        <label style="font-size:12px;font-weight:600;color:var(--arena-text-secondary);display:block;margin-bottom:4px">Expiry Date / Renewal Date (optional)</label>
-        <input type="text" id="dial-expiry-date" placeholder="e.g. 15-Nov-2025" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px">
+        <label style="font-size:12px;font-weight:600;color:var(--aicall-text-secondary);display:block;margin-bottom:4px">Expiry Date / Renewal Date (optional)</label>
+        <input type="text" id="dial-expiry-date" placeholder="e.g. 15-Nov-2025" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px">
       </div>
       <div style="grid-column:1/-1">
-        <label style="font-size:12px;font-weight:600;color:var(--arena-text-secondary);display:block;margin-bottom:4px">Call from line (optional)</label>
-        <select id="dial-from-number" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px">
+        <label style="font-size:12px;font-weight:600;color:var(--aicall-text-secondary);display:block;margin-bottom:4px">Call from line (optional)</label>
+        <select id="dial-from-number" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px">
           <option value="">Auto — use the selected line</option>
         </select>
       </div>
       <div style="grid-column:1/-1">
-        <label style="font-size:12px;font-weight:600;color:var(--arena-text-secondary);display:block;margin-bottom:4px">Address (optional)</label>
-        <input type="text" id="dial-address" placeholder="e.g. 12, MG Road, Ahmedabad" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--arena-border);border-radius:8px;background:var(--arena-bg);color:var(--arena-text);font-size:13px">
+        <label style="font-size:12px;font-weight:600;color:var(--aicall-text-secondary);display:block;margin-bottom:4px">Address (optional)</label>
+        <input type="text" id="dial-address" placeholder="e.g. 12, MG Road, Ahmedabad" style="width:100%;box-sizing:border-box;padding:9px 12px;border:1px solid var(--aicall-border);border-radius:8px;background:var(--aicall-bg);color:var(--aicall-text);font-size:13px">
       </div>
     </div>
     <div id="dial-result" style="display:none;font-size:13px;margin-bottom:12px"></div>
@@ -560,12 +560,12 @@ body{margin:0}
       <button class="btn btn-ghost btn-sm" onclick="closeDialModal()">Cancel</button>
       <button class="btn btn-primary btn-sm" id="dial-submit-btn" onclick="placeManualCall()"><span class="material-symbols-rounded" style="font-size:16px">call</span> Call Now</button>
     </div>
-    <div style="margin-top:16px;border-top:1px solid var(--arena-border);padding-top:12px">
+    <div style="margin-top:16px;border-top:1px solid var(--aicall-border);padding-top:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <span style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--arena-text-secondary);letter-spacing:0.5px">Recent Manual Calls</span>
+        <span style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--aicall-text-secondary);letter-spacing:0.5px">Recent Manual Calls</span>
         <button class="btn btn-ghost btn-sm" onclick="loadManualCallsInModal()" style="font-size:11px;padding:2px 8px"><span class="material-symbols-rounded" style="font-size:14px;vertical-align:middle">refresh</span> Refresh</button>
       </div>
-      <div id="dial-recent-calls" style="max-height:220px;overflow-y:auto;font-size:12px;background:var(--arena-bg);border:1px solid var(--arena-border);border-radius:8px;padding:8px">Loading recent calls...</div>
+      <div id="dial-recent-calls" style="max-height:220px;overflow-y:auto;font-size:12px;background:var(--aicall-bg);border:1px solid var(--aicall-border);border-radius:8px;padding:8px">Loading recent calls...</div>
     </div>
   </div>
 </div>
@@ -656,16 +656,16 @@ async function loadManualCallsInModal() {
     const token = localStorage.getItem('aicall_token') || (state && state.token) || '';
     const manualCalls = (data.calls || []).filter(c => c.call_type === 'manual' || c.direction === 'Outbound').slice(0, 5);
     if (!manualCalls.length) {
-      container.innerHTML = '<div style="color:var(--arena-text-secondary);text-align:center;padding:12px">No recent manual calls. Place your first call above!</div>';
+      container.innerHTML = '<div style="color:var(--aicall-text-secondary);text-align:center;padding:12px">No recent manual calls. Place your first call above!</div>';
       return;
     }
     container.innerHTML = manualCalls.map(c => {
       const recUrl = c.recording_url ? (c.recording_url + (c.recording_url.includes('?') ? '&' : '?') + 'access_token=' + encodeURIComponent(token)) : '';
       const emo = c.emotion || c.sentiment || 'Neutral';
-      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 6px;border-bottom:1px solid var(--arena-border);gap:8px">'+
+      return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 6px;border-bottom:1px solid var(--aicall-border);gap:8px">'+
         '<div style="min-width:130px">'+
           '<div style="font-weight:600;font-size:12px">'+(c.name && c.name !== 'Unknown' ? c.name : (c.phone ? 'Customer (' + c.phone + ')' : 'Customer'))+'</div>'+
-          '<div style="color:var(--arena-text-secondary);font-size:11px">'+c.phone+' &middot; '+c.date+'</div>'+
+          '<div style="color:var(--aicall-text-secondary);font-size:11px">'+c.phone+' &middot; '+c.date+'</div>'+
         '</div>'+
         '<div>'+
           '<span class="badge badge-'+(c.outcome==='completed'?'success':(c.outcome==='dialing'?'info':'danger'))+'" style="font-size:10px;padding:2px 6px">'+c.outcome+'</span> '+
@@ -675,13 +675,13 @@ async function loadManualCallsInModal() {
           (recUrl ? 
             '<audio controls preload="none" style="height:24px;width:120px" src="'+recUrl+'"></audio>'+
             '<a href="'+recUrl+'" download="recording_'+c.id+'.mp3" class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:11px;text-decoration:none" title="Download Audio">⬇ MP3</a>'
-            : '<span style="color:var(--arena-text-secondary);font-size:11px">'+(c.outcome==='dialing'?'Calling...':'No audio')+'</span>')+
+            : '<span style="color:var(--aicall-text-secondary);font-size:11px">'+(c.outcome==='dialing'?'Calling...':'No audio')+'</span>')+
           '<button class="btn btn-ghost btn-sm" onclick="showCallDetail(\''+c.id+'\')" style="padding:2px 6px;font-size:11px" title="View Transcript">Transcript</button>'+
         '</div>'+
       '</div>';
     }).join('');
   } catch(e) {
-    container.innerHTML = '<div style="color:var(--arena-text-secondary);padding:6px">Could not load calls.</div>';
+    container.innerHTML = '<div style="color:var(--aicall-text-secondary);padding:6px">Could not load calls.</div>';
   }
 }
 
@@ -785,9 +785,9 @@ async function loadDashboard() {
   // Recent
   const recent = document.getElementById('dash-recent');
   recent.innerHTML = (data.recent_calls || []).slice(0,8).map(c => 
-    '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--arena-border);cursor:pointer" onclick="showCallDetail(\''+c.id+'\')">'+
-      '<div><strong>'+(c.name && c.name !== 'Unknown' ? c.name : (c.phone ? 'Customer (' + c.phone + ')' : 'Customer'))+'</strong> <span style="color:var(--arena-text-secondary);font-size:12px">'+c.vehicle+' &middot; '+c.service_type+'</span></div>'+
-      '<div style="text-align:right"><span class="badge badge-'+ (c.outcome==='Completed'?'success':'danger') +'">'+c.outcome+'</span><br><span style="font-size:10px;color:var(--arena-text-secondary)">'+c.date+'</span></div>'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--aicall-border);cursor:pointer" onclick="showCallDetail(\''+c.id+'\')">'+
+      '<div><strong>'+(c.name && c.name !== 'Unknown' ? c.name : (c.phone ? 'Customer (' + c.phone + ')' : 'Customer'))+'</strong> <span style="color:var(--aicall-text-secondary);font-size:12px">'+c.vehicle+' &middot; '+c.service_type+'</span></div>'+
+      '<div style="text-align:right"><span class="badge badge-'+ (c.outcome==='Completed'?'success':'danger') +'">'+c.outcome+'</span><br><span style="font-size:10px;color:var(--aicall-text-secondary)">'+c.date+'</span></div>'+
     '</div>'
   ).join('');
   // Load callback queue
@@ -813,7 +813,7 @@ function renderTimelineChart(tl) {
     colors: ['#171c8f'],
     plotOptions: {bar:{borderRadius:4,columnWidth:'55%'}},
     dataLabels: {enabled:false},
-    grid: {borderColor:'var(--arena-border)'}
+    grid: {borderColor:'var(--aicall-border)'}
   }).render();
 }
 
@@ -854,7 +854,7 @@ function renderHourlyChart(hr) {
     series:[{name:'Calls',data:data}],
     xaxis:{categories:labels},
     colors:['#171c8f'], fill:{type:'gradient',gradient:{shadeIntensity:1,opacityFrom:.6,opacityTo:.1}},
-    stroke:{curve:'smooth',width:2}, dataLabels:{enabled:false}, grid:{borderColor:'var(--arena-border)'}
+    stroke:{curve:'smooth',width:2}, dataLabels:{enabled:false}, grid:{borderColor:'var(--aicall-border)'}
   }).render();
 }
 
@@ -883,7 +883,7 @@ async function loadCalls() {
       '<td>'+c.duration+'</td>'+
       '<td><span class="badge badge-'+ (sentiClass(emo)) +'">'+emo+'</span></td>'+
       '<td><span class="badge badge-'+ (c.outcome==='completed'?'success':'danger') +'">'+c.outcome+'</span></td>'+
-      '<td style="font-size:11px;color:var(--arena-text-secondary);white-space:nowrap">'+c.date+'</td>'+
+      '<td style="font-size:11px;color:var(--aicall-text-secondary);white-space:nowrap">'+c.date+'</td>'+
       '<td onclick="event.stopPropagation()" style="white-space:nowrap">'+
         (recUrl ? 
           '<div style="display:flex;align-items:center;gap:6px">'+
@@ -893,7 +893,7 @@ async function loadCalls() {
           '</div>'
           : (hasTranscript ? 
               '<button class="btn btn-ghost btn-sm" onclick="showCallDetail(\''+c.id+'\')" style="padding:2px 6px;font-size:11px">📝 View Text</button>'
-              : '<span style="color:var(--arena-text-secondary);font-size:11px">—</span>')
+              : '<span style="color:var(--aicall-text-secondary);font-size:11px">—</span>')
         )+
       '</td>'+
     '</tr>';
@@ -959,32 +959,32 @@ async function showCallDetail(id) {
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">'+
       '<div>'+
         '<h3 style="margin:0;font-size:18px;font-weight:700">'+(c.name && c.name !== 'Unknown' ? c.name : (c.phone ? 'Customer (' + c.phone + ')' : 'Customer'))+'</h3>'+
-        '<span style="font-size:12px;color:var(--arena-text-secondary)">'+c.phone+' &middot; '+(c.direction||'Outbound')+' &middot; '+c.date+'</span>'+
+        '<span style="font-size:12px;color:var(--aicall-text-secondary)">'+c.phone+' &middot; '+(c.direction||'Outbound')+' &middot; '+c.date+'</span>'+
       '</div>'+
       '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'call-detail-modal\').classList.remove(\'active\')">\u2715</button>'+
     '</div>'+
-    '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;background:var(--arena-bg);padding:12px;border-radius:8px;border:1px solid var(--arena-border)">'+
-      '<div><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--arena-text-secondary)">Duration</span><br><strong style="font-size:13px">'+c.duration+'</strong></div>'+
-      '<div><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--arena-text-secondary)">Emotion</span><br><span class="badge badge-'+sentiClass(emo)+'" style="font-size:11px">'+emo+'</span></div>'+
-      '<div><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--arena-text-secondary)">Disposition</span><br><strong style="font-size:13px">'+dispLabel(c.intent)+'</strong></div>'+
-      '<div><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--arena-text-secondary)">Status</span><br><span class="badge badge-'+(c.outcome==='completed'?'success':'danger')+'" style="font-size:11px">'+c.outcome+'</span></div>'+
+    '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;background:var(--aicall-bg);padding:12px;border-radius:8px;border:1px solid var(--aicall-border)">'+
+      '<div><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--aicall-text-secondary)">Duration</span><br><strong style="font-size:13px">'+c.duration+'</strong></div>'+
+      '<div><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--aicall-text-secondary)">Emotion</span><br><span class="badge badge-'+sentiClass(emo)+'" style="font-size:11px">'+emo+'</span></div>'+
+      '<div><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--aicall-text-secondary)">Disposition</span><br><strong style="font-size:13px">'+dispLabel(c.intent)+'</strong></div>'+
+      '<div><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--aicall-text-secondary)">Status</span><br><span class="badge badge-'+(c.outcome==='completed'?'success':'danger')+'" style="font-size:11px">'+c.outcome+'</span></div>'+
     '</div>'+
     (recUrl ? 
-      '<div style="background:var(--arena-card);padding:14px;border-radius:12px;border:1px solid var(--arena-border);margin-bottom:16px">'+
+      '<div style="background:var(--aicall-card);padding:14px;border-radius:12px;border:1px solid var(--aicall-border);margin-bottom:16px">'+
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'+
           '<strong style="font-size:13px;display:flex;align-items:center;gap:6px">🎙️ Call Audio Recording</strong>'+
           '<a href="'+recUrl+'" download="recording_'+c.id+'.mp3" class="btn btn-sm btn-ghost" style="text-decoration:none;font-size:12px">⬇ Download MP3</a>'+
         '</div>'+
         '<audio controls preload="metadata" style="width:100%;height:38px;border-radius:8px" src="'+recUrl+'"></audio>'+
       '</div>'
-    : '<div style="background:var(--arena-card);padding:10px 14px;border-radius:8px;border:1px solid var(--arena-border);margin-bottom:16px;color:var(--arena-text-secondary);font-size:12px">No audio recording available for this call</div>')+
+    : '<div style="background:var(--aicall-card);padding:10px 14px;border-radius:8px;border:1px solid var(--aicall-border);margin-bottom:16px;color:var(--aicall-text-secondary);font-size:12px">No audio recording available for this call</div>')+
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">'+
-      '<span style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--arena-text-secondary)">Transcription</span>'+
+      '<span style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--aicall-text-secondary)">Transcription</span>'+
       (c.transcript && c.transcript.trim() && c.transcript !== 'No transcript available' ? 
         '<button class="btn btn-ghost btn-sm" onclick="downloadTranscript(\''+c.id+'\',\''+c.name.replace(/['"]/g,'')+'\')" style="font-size:11px;padding:2px 8px">⬇ Download Transcript (.txt)</button>'
         : '')+
     '</div>'+
-    '<div class="transcript-box" style="max-height:280px;overflow-y:auto;padding:12px;background:var(--arena-card);border:1px solid var(--arena-border);border-radius:8px;line-height:1.6;font-size:13px;white-space:pre-wrap">'+(c.transcript||'No transcript recorded for this call.')+'</div>'+
+    '<div class="transcript-box" style="max-height:280px;overflow-y:auto;padding:12px;background:var(--aicall-card);border:1px solid var(--aicall-border);border-radius:8px;line-height:1.6;font-size:13px;white-space:pre-wrap">'+(c.transcript||'No transcript recorded for this call.')+'</div>'+
     '<div style="margin-top:14px;display:flex;gap:10px;justify-content:flex-end;align-items:center">'+
       '<button class="btn btn-ghost btn-sm" onclick="api(\'/api/calls/'+c.id+'/reanalyze\',{method:\'POST\'}).then(()=>showCallDetail(\''+c.id+'\'))">Re-analyze with AI</button>'+
       '<button class="btn btn-primary btn-sm" onclick="document.getElementById(\'call-detail-modal\').classList.remove(\'active\');openDialModal();document.getElementById(\'dial-number\').value=\''+c.phone+'\';document.getElementById(\'dial-name\').value=\''+c.name+'\';"><span class="material-symbols-rounded" style="font-size:15px;vertical-align:middle">call</span> Call Again</button>'+
@@ -1002,10 +1002,10 @@ async function loadLive() {
       '<div class="waveform">'+'<span></span>'.repeat(8)+'</div>'+
       '<div style="flex:1">'+
         '<div style="display:flex;justify-content:space-between;align-items:center">'+
-          '<div><strong>'+(c.name && c.name !== 'Unknown' ? c.name : (c.phone ? 'Customer (' + c.phone + ')' : 'Customer'))+'</strong> <span style="color:var(--arena-text-secondary);font-size:12px">'+c.phone+'</span></div>'+
+          '<div><strong>'+(c.name && c.name !== 'Unknown' ? c.name : (c.phone ? 'Customer (' + c.phone + ')' : 'Customer'))+'</strong> <span style="color:var(--aicall-text-secondary);font-size:12px">'+c.phone+'</span></div>'+
           '<span class="badge badge-'+ (c.direction==='inbound'?'info':'warning') +'">'+c.direction+'</span>'+
         '</div>'+
-        '<div style="display:flex;gap:16px;margin-top:4px;font-size:12px;color:var(--arena-text-secondary)">'+
+        '<div style="display:flex;gap:16px;margin-top:4px;font-size:12px;color:var(--aicall-text-secondary)">'+
           '<span>'+c.number+'</span><span>'+c.vehicle+'</span><span>'+c.language+'</span><span>'+c.duration+'</span>'+
         '</div>'+
       '</div>'+
@@ -1135,7 +1135,7 @@ function switchPromptTab(field, btn) {
     editor.style.display = 'none';
     historyCard.style.display = 'block';
     document.getElementById('prompt-history-list').innerHTML = (state.prompts.history||[]).map(h =>
-      '<div class="version-item"><div style="display:flex;justify-content:space-between"><strong>'+h.version+'</strong><span style="color:var(--arena-text-secondary)">'+h.date+'</span></div><div style="font-size:11px;color:var(--arena-text-secondary)">'+h.changes+' <span class="badge badge-'+ (h.status==='Published'?'success':'neutral') +'">'+h.status+'</span></div></div>'
+      '<div class="version-item"><div style="display:flex;justify-content:space-between"><strong>'+h.version+'</strong><span style="color:var(--aicall-text-secondary)">'+h.date+'</span></div><div style="font-size:11px;color:var(--aicall-text-secondary)">'+h.changes+' <span class="badge badge-'+ (h.status==='Published'?'success':'neutral') +'">'+h.status+'</span></div></div>'
     ).join('');
     return;
   }
@@ -1200,12 +1200,12 @@ async function loadRag() {
 function renderRagChunks(items) {
   const el = document.getElementById('rag-doc-list');
   if (!items || !items.length) {
-    el.innerHTML = '<div style="font-size:12px;color:var(--arena-text-secondary)">Type a customer question in the search box above to preview which chunks the AI would receive from this knowledge base.</div>';
+    el.innerHTML = '<div style="font-size:12px;color:var(--aicall-text-secondary)">Type a customer question in the search box above to preview which chunks the AI would receive from this knowledge base.</div>';
     return;
   }
   el.innerHTML = items.map((r,i) =>
-    '<div style="padding:10px 0;border-bottom:1px solid var(--arena-border)">'+
-      '<div style="font-size:11px;font-weight:700;color:var(--arena-text-secondary);margin-bottom:4px">Chunk '+(i+1)+' &middot; '+escapeHtml(r.source||'')+'</div>'+
+    '<div style="padding:10px 0;border-bottom:1px solid var(--aicall-border)">'+
+      '<div style="font-size:11px;font-weight:700;color:var(--aicall-text-secondary);margin-bottom:4px">Chunk '+(i+1)+' &middot; '+escapeHtml(r.source||'')+'</div>'+
       '<div style="font-size:12px;white-space:pre-wrap">'+escapeHtml(r.text||'')+'</div>'+
     '</div>'
   ).join('');
@@ -1259,23 +1259,23 @@ async function loadConversations(page=1) {
   const token = localStorage.getItem('aicall_token') || (state && state.token) || '';
   document.getElementById('conv-list').innerHTML = (d.conversations || []).map(c => {
     const recUrl = c.recording_url ? (c.recording_url + (c.recording_url.includes('?') ? '&' : '?') + 'access_token=' + encodeURIComponent(token)) : '';
-    return '<div style="padding:14px 16px;border:1px solid var(--arena-border);border-radius:10px;margin-bottom:10px;background:var(--arena-white);cursor:pointer;transition:all 0.15s" onclick="showConversation(\''+c.id+'\')">'+
+    return '<div style="padding:14px 16px;border:1px solid var(--aicall-border);border-radius:10px;margin-bottom:10px;background:var(--aicall-white);cursor:pointer;transition:all 0.15s" onclick="showConversation(\''+c.id+'\')">'+
       '<div style="display:flex;justify-content:space-between;align-items:center">'+
-        '<div><strong style="font-size:14px">'+c.name+'</strong> <span style="color:var(--arena-text-secondary);font-size:12px;margin-left:6px">'+c.phone+'</span></div>'+
+        '<div><strong style="font-size:14px">'+c.name+'</strong> <span style="color:var(--aicall-text-secondary);font-size:12px;margin-left:6px">'+c.phone+'</span></div>'+
         '<div style="display:flex;gap:8px;align-items:center">'+
           '<span class="badge badge-'+sentiClass(c.sentiment)+'">'+c.sentiment+'</span>'+
-          '<span style="font-size:11px;color:var(--arena-text-secondary)">'+c.duration+'</span>'+
-          '<span style="font-size:11px;color:var(--arena-text-secondary)">'+c.date+'</span>'+
+          '<span style="font-size:11px;color:var(--aicall-text-secondary)">'+c.duration+'</span>'+
+          '<span style="font-size:11px;color:var(--aicall-text-secondary)">'+c.date+'</span>'+
         '</div>'+
       '</div>'+
-      '<div style="font-size:12px;color:var(--arena-text-secondary);margin-top:6px;line-height:1.4">'+(c.summary || c.intent || 'Call completed')+'</div>'+
+      '<div style="font-size:12px;color:var(--aicall-text-secondary);margin-top:6px;line-height:1.4">'+(c.summary || c.intent || 'Call completed')+'</div>'+
       (recUrl ? 
         '<div style="margin-top:10px;display:flex;align-items:center;gap:10px" onclick="event.stopPropagation()">'+
-          '<span style="font-size:11px;font-weight:700;color:var(--arena-text-secondary);text-transform:uppercase;letter-spacing:.04em">🎙️ Audio Recording:</span>'+
+          '<span style="font-size:11px;font-weight:700;color:var(--aicall-text-secondary);text-transform:uppercase;letter-spacing:.04em">🎙️ Audio Recording:</span>'+
           '<audio controls preload="none" style="height:32px;flex:1;max-width:400px" src="'+recUrl+'"></audio>'+
           '<a href="'+recUrl+'" download="recording_'+c.id+'.mp3" class="btn btn-ghost btn-sm" style="text-decoration:none;font-size:11px">⬇ MP3</a>'+
         '</div>'
-      : '<div style="margin-top:6px;font-size:11px;color:var(--arena-text-tertiary)">No recording file</div>')+
+      : '<div style="margin-top:6px;font-size:11px;color:var(--aicall-text-tertiary)">No recording file</div>')+
     '</div>';
   }).join('');
   const p = document.getElementById('conv-pagination');
@@ -1299,12 +1299,12 @@ function showConversation(id) {
     '</div>'+
     '<div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;align-items:center">'+
       '<span class="badge badge-'+sentiClass(c.sentiment)+'">'+c.sentiment+'</span>'+
-      '<span style="font-size:12px;color:var(--arena-text-secondary)">Phone: <strong>'+c.phone+'</strong></span>'+
-      '<span style="font-size:12px;color:var(--arena-text-secondary)">Duration: <strong>'+c.duration+'</strong></span>'+
-      '<span style="font-size:12px;color:var(--arena-text-secondary)">Date: <strong>'+c.date+'</strong></span>'+
+      '<span style="font-size:12px;color:var(--aicall-text-secondary)">Phone: <strong>'+c.phone+'</strong></span>'+
+      '<span style="font-size:12px;color:var(--aicall-text-secondary)">Duration: <strong>'+c.duration+'</strong></span>'+
+      '<span style="font-size:12px;color:var(--aicall-text-secondary)">Date: <strong>'+c.date+'</strong></span>'+
     '</div>'+
     (recUrl ? 
-      '<div style="background:var(--arena-card,#f8fafc);padding:14px;border-radius:10px;border:1px solid var(--arena-border);margin-bottom:16px">'+
+      '<div style="background:var(--aicall-card,#f8fafc);padding:14px;border-radius:10px;border:1px solid var(--aicall-border);margin-bottom:16px">'+
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'+
           '<strong style="font-size:13px;display:flex;align-items:center;gap:6px">🎙️ Play Call Recording</strong>'+
           '<a href="'+recUrl+'" download="recording_'+c.id+'.mp3" class="btn btn-sm btn-ghost" style="text-decoration:none;font-size:12px">⬇ Download MP3</a>'+
@@ -1312,8 +1312,8 @@ function showConversation(id) {
         '<audio controls preload="metadata" style="width:100%;height:38px;border-radius:8px" src="'+recUrl+'"></audio>'+
       '</div>'
     : '')+
-    '<div style="margin-bottom:8px"><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--arena-text-secondary)">Dialogue Transcript</span></div>'+
-    '<div class="transcript-box" style="max-height:280px;overflow-y:auto;padding:12px;background:var(--arena-gray-light,#f1f5f9);border-radius:8px;font-size:13px;line-height:1.6">'+(c.transcript||'No transcript available for this call')+'</div>';
+    '<div style="margin-bottom:8px"><span style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--aicall-text-secondary)">Dialogue Transcript</span></div>'+
+    '<div class="transcript-box" style="max-height:280px;overflow-y:auto;padding:12px;background:var(--aicall-gray-light,#f1f5f9);border-radius:8px;font-size:13px;line-height:1.6">'+(c.transcript||'No transcript available for this call')+'</div>';
   modal.classList.add('active');
 }
 
@@ -1332,11 +1332,11 @@ async function loadNotifications() {
     ? d.notifications.map(n =>
       '<div class="notif-item'+(n.read?'':' unread')+'" onclick="markRead(\''+n.id+'\')">'+
         '<div class="notif-icon '+n.type+'"><span class="material-symbols-rounded" style="font-size:18px">'+n.icon+'</span></div>'+
-        '<div style="flex:1"><div style="font-size:13px">'+escapeHtml(n.title)+'</div><div style="font-size:11px;color:var(--arena-text-secondary)">'+escapeHtml(n.desc)+'</div></div>'+
-        '<div style="font-size:10px;color:var(--arena-text-secondary)">'+escapeHtml(n.time)+'</div>'+
+        '<div style="flex:1"><div style="font-size:13px">'+escapeHtml(n.title)+'</div><div style="font-size:11px;color:var(--aicall-text-secondary)">'+escapeHtml(n.desc)+'</div></div>'+
+        '<div style="font-size:10px;color:var(--aicall-text-secondary)">'+escapeHtml(n.time)+'</div>'+
       '</div>'
     ).join('')
-    : '<div style="font-size:12px;color:var(--arena-text-secondary);padding:12px 0">No notifications yet.</div>';
+    : '<div style="font-size:12px;color:var(--aicall-text-secondary);padding:12px 0">No notifications yet.</div>';
 }
 async function markRead(id) {
   await api('/api/notifications/'+id+'/read',{method:'POST'});
@@ -1378,9 +1378,9 @@ function showStatPopup(key) {
       '<h3 style="margin:0;font-size:18px;font-weight:700">'+(labels[key]||key)+'</h3>'+
       '<button class="btn btn-ghost btn-sm" onclick="document.getElementById(\'stat-popup-modal\').classList.remove(\'active\')">\u2715</button>'+
     '</div>'+
-    '<div style="font-size:48px;font-weight:800;margin:20px 0;text-align:center;color:var(--arena-blue)">'+displayVal+'</div>'+
-    '<div style="font-size:13px;color:var(--arena-text-secondary);text-align:center">Current period &middot; All channels</div>'+
-    '<div style="margin-top:20px;padding:12px;background:var(--arena-gray);border-radius:8px;font-size:12px;color:var(--arena-text-secondary)">'+
+    '<div style="font-size:48px;font-weight:800;margin:20px 0;text-align:center;color:var(--aicall-blue)">'+displayVal+'</div>'+
+    '<div style="font-size:13px;color:var(--aicall-text-secondary);text-align:center">Current period &middot; All channels</div>'+
+    '<div style="margin-top:20px;padding:12px;background:var(--aicall-gray);border-radius:8px;font-size:12px;color:var(--aicall-text-secondary)">'+
       'This metric reflects the current state of '+state.stats.total_calls+' total calls handled by the AICall Voice Agent at AICall. Data updates in real-time.'+
     '</div>';
   modal.classList.add('active');
@@ -1408,7 +1408,7 @@ async function globalSearch(q) {
   searchTimeout = setTimeout(async () => {
     const d = await api('/api/search?q='+encodeURIComponent(q));
     if (!d.results || !d.results.length) {
-      results.innerHTML = '<div style="padding:12px;text-align:center;color:var(--arena-text-secondary);font-size:12px">No results found</div>';
+      results.innerHTML = '<div style="padding:12px;text-align:center;color:var(--aicall-text-secondary);font-size:12px">No results found</div>';
       results.style.display = 'block';
       return;
     }
@@ -1417,8 +1417,8 @@ async function globalSearch(q) {
     for (const r of d.results) {
       if (r.type !== lastType) { html += '<div class="sr-type">'+r.type+'</div>'; lastType = r.type; }
       html += '<div class="sr-item" onclick="document.getElementById(\'global-search-results\').style.display=\'none\';document.getElementById(\'global-search-wrap\').style.display=\'none\'">'+
-        '<span class="material-symbols-rounded" style="font-size:16px;color:var(--arena-blue)">'+(r.type==='Call'?'phone_in_talk':r.type==='Document'?'description':'chat')+'</span>'+
-        '<div style="flex:1"><div style="font-weight:600">'+r.title+'</div><div style="font-size:10px;color:var(--arena-text-secondary)">'+r.subtitle+'</div></div>'+
+        '<span class="material-symbols-rounded" style="font-size:16px;color:var(--aicall-blue)">'+(r.type==='Call'?'phone_in_talk':r.type==='Document'?'description':'chat')+'</span>'+
+        '<div style="flex:1"><div style="font-weight:600">'+r.title+'</div><div style="font-size:10px;color:var(--aicall-text-secondary)">'+r.subtitle+'</div></div>'+
       '</div>';
     }
     results.innerHTML = html;
@@ -1438,12 +1438,12 @@ async function loadCallbackQueue() {
   const d = await api('/api/callbacks/queue?role=' + notifRoleQ());
   let html = '<div class="chart-title" style="margin:0">Callback Queue</div>';
   if (!d.queue || !d.queue.length) {
-    html += '<div style="font-size:12px;color:var(--arena-text-secondary);padding:8px 0">No pending callbacks</div>';
+    html += '<div style="font-size:12px;color:var(--aicall-text-secondary);padding:8px 0">No pending callbacks</div>';
   } else {
     html += '<div style="max-height:200px;overflow-y:auto">';
     d.queue.slice(0, 10).forEach(cb => {
-      html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--arena-border);font-size:12px">'+
-        '<div><strong>'+cb.name+'</strong><br><span style="color:var(--arena-text-secondary);font-size:10px">'+cb.phone+'</span></div>'+
+      html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--aicall-border);font-size:12px">'+
+        '<div><strong>'+cb.name+'</strong><br><span style="color:var(--aicall-text-secondary);font-size:10px">'+cb.phone+'</span></div>'+
         '<div><span class="badge badge-warning">'+cb.reason.substring(0,20)+'</span></div>'+
       '</div>';
     });
@@ -1565,11 +1565,11 @@ async function reloadCampaignPhones() {
       const isThisSelected = !isAll && (selected === n || selected.replace(/\D/g, '') === n.replace(/\D/g, ''));
       return '<div onclick="selectCampaignPhone(\''+n+'\')" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:'+(isThisSelected ? 'rgba(23,28,143,0.08)' : 'rgba(34,197,94,0.04)')+';border:2px solid '+(isThisSelected ? '#171c8f' : 'rgba(34,197,94,0.18)')+';border-radius:8px;transition:all 0.15s ease">'+
         '<div>'+
-          '<div style="font-size:13px;font-weight:600;color:var(--arena-text);display:flex;align-items:center;gap:8px">'+
+          '<div style="font-size:13px;font-weight:600;color:var(--aicall-text);display:flex;align-items:center;gap:8px">'+
             '<input type="radio" name="cmp_phone_radio" '+(isThisSelected ? 'checked' : '')+' style="cursor:pointer;accent-color:#171c8f;width:15px;height:15px" onclick="event.stopPropagation(); selectCampaignPhone(\''+n+'\')">'+
             '<span>Line '+(i+1)+'</span>'+
           '</div>'+
-          '<div style="font-size:12px;font-family:monospace;color:var(--arena-text);margin-left:23px;font-weight:600;margin-top:2px">'+n+'</div>'+
+          '<div style="font-size:12px;font-family:monospace;color:var(--aicall-text);margin-left:23px;font-weight:600;margin-top:2px">'+n+'</div>'+
         '</div>'+
         '<span class="badge '+(isThisSelected ? 'badge-primary' : 'badge-ghost')+'" style="font-size:10px;padding:3px 8px;font-weight:600">'+(isThisSelected ? '✓ Active / Selected' : 'Click to select')+'</span>'+
       '</div>';
@@ -1579,11 +1579,11 @@ async function reloadCampaignPhones() {
     if (nums.length > 1) {
       html += '<div onclick="selectCampaignPhone(\'all\')" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:'+(isAll ? 'rgba(23,28,143,0.08)' : 'rgba(100,116,139,0.04)')+';border:2px solid '+(isAll ? '#171c8f' : 'rgba(100,116,139,0.2)')+';border-radius:8px;transition:all 0.15s ease">'+
         '<div>'+
-          '<div style="font-size:13px;font-weight:600;color:var(--arena-text);display:flex;align-items:center;gap:8px">'+
+          '<div style="font-size:13px;font-weight:600;color:var(--aicall-text);display:flex;align-items:center;gap:8px">'+
             '<input type="radio" name="cmp_phone_radio" '+(isAll ? 'checked' : '')+' style="cursor:pointer;accent-color:#171c8f;width:15px;height:15px" onclick="event.stopPropagation(); selectCampaignPhone(\'all\')">'+
             '<span>Both Numbers (Parallel Agents)</span>'+
           '</div>'+
-          '<div style="font-size:11px;color:var(--arena-text-secondary);margin-left:23px;margin-top:2px">Run multiple parallel agents dialing simultaneously across both lines</div>'+
+          '<div style="font-size:11px;color:var(--aicall-text-secondary);margin-left:23px;margin-top:2px">Run multiple parallel agents dialing simultaneously across both lines</div>'+
         '</div>'+
         '<span class="badge '+(isAll ? 'badge-primary' : 'badge-ghost')+'" style="font-size:10px;padding:3px 8px;font-weight:600">'+(isAll ? '✓ Active / Both Lines' : 'Click to select')+'</span>'+
       '</div>';
@@ -1654,11 +1654,11 @@ function startCampaignSSE() {
 function renderCampaignFiles() {
   const el = document.getElementById('campaign-files-list');
   if (campaignState.files.length === 0) {
-    el.innerHTML = '<div style="padding:12px 0;color:var(--arena-text-secondary)">No files uploaded yet.</div>';
+    el.innerHTML = '<div style="padding:12px 0;color:var(--aicall-text-secondary)">No files uploaded yet.</div>';
   } else {
     el.innerHTML = campaignState.files.map(f =>
-      '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--arena-border)">'+
-        '<div><strong>'+f.name+'</strong><br><span style="font-size:10px;color:var(--arena-text-secondary)">'+f.size+' · '+f.leads+' leads · '+f.uploaded+'</span></div>'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--aicall-border)">'+
+        '<div><strong>'+f.name+'</strong><br><span style="font-size:10px;color:var(--aicall-text-secondary)">'+f.size+' · '+f.leads+' leads · '+f.uploaded+'</span></div>'+
         '<span class="badge badge-success">'+f.status+'</span>'+
     '</div>'
   ).join('');

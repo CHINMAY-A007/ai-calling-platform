@@ -41,7 +41,7 @@ for day_dir in glob.glob(f"{base}/conversation_logs/*"):
 
 # Check all transcript dirs for this log_id
 print(f"\n=== Checking all log dirs for {log_id} ===")
-for role in ["sales_1", "service_center", "sales_2"]:
+for role in ["sales_1", "sales_2"]:
     for day_dir in glob.glob(f"{base}/{role}/logs/*"):
         for ext in ["jsonl", "txt"]:
             fpath = f"{day_dir}/{log_id}.{ext}"

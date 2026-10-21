@@ -142,10 +142,10 @@ backend/
 │   └── utils.py
 ├── prompts/
 │   ├── priya.py                # packaged first-run prompt + RAG for sales_1..sales_6
-│   ├── sales_6_sifbazar.py     # packaged sales_6 content
+│   ├── starter templates     # packaged starter content
 │   ├── RAG_SECTIONS.md         # RAG section layout reference
 │   └── rag/
-│       ├── lila_decor/00..10 *.md   # 11 knowledge chunks
+│       ├── starter/<vertical>/*.md  # starter knowledge chunks
 │       └── starter/real_estate, starter/vehicle_renewal     # 11 knowledge chunks
 ├── services/
 │   ├── vobiz_bridge/__init__.py   # live call loop, VAD, barge-in, silence watchdog (biggest file)

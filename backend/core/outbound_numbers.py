@@ -81,9 +81,9 @@ def resolve_outbound_from_number(role: str, vobiz_cfg: Optional[Mapping[str, obj
     if selected and selected.lower() not in ("all", "both"):
         return selected
 
-    if r == "service_center":
+    if r == "sales_1":
         per_role_raw = (
-            settings.vobiz_service_center_from_number
+            settings.vobiz_primary_from_number
             or settings.vobiz_real_estate_from_number
             or settings.vobiz_from_number
         )
@@ -153,9 +153,9 @@ def get_configured_outbound_numbers(role: str, vobiz_cfg: Optional[Mapping[str, 
             settings.vobiz_sales_2_phone_3 or "",
             settings.vobiz_sales_2_phone_4 or "",
         ]
-    elif r == "service_center":
+    elif r == "sales_1":
         numbers = [
-            settings.vobiz_service_center_from_number
+            settings.vobiz_primary_from_number
             or settings.vobiz_real_estate_from_number
             or settings.vobiz_from_number
             or "",
@@ -200,7 +200,7 @@ def get_all_env_outbound_numbers() -> list[str]:
         settings.vobiz_sales_1_phone_2,
         settings.vobiz_sales_2_phone_3,
         settings.vobiz_sales_2_phone_4,
-        getattr(settings, "vobiz_service_center_from_number", ""),
+        getattr(settings, "vobiz_primary_from_number", ""),
         getattr(settings, "vobiz_real_estate_from_number", ""),
         getattr(settings, "vobiz_buyers_from_number", ""),
     ]

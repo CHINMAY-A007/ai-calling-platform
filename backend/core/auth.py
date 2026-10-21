@@ -96,7 +96,7 @@ _CONSOLE_LOCKED_ROLES = frozenset()  # no role is hard-locked; admins can switch
 
 # Simple user store
 _VALID_USERS = {
-    "demo@example.com": {
+    "operator@aicall.ai": {
         "password_hash": b"$2b$12$RMCIHT.O24Avwb4VfXxn9u39Qask7XxrQXK4nfJyQkJz4VlEzzQVO",
         "role": "sales_1",
     },

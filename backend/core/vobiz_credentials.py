@@ -9,11 +9,11 @@ from core.outbound_numbers import resolve_outbound_from_number
 from core.state import normalize_console_role
 
 
-def _service_center_env_configured() -> bool:
+def _primary_env_configured() -> bool:
     return bool(
-        (settings.vobiz_service_center_auth_id or "").strip()
-        and (settings.vobiz_service_center_auth_token or "").strip()
-        and (settings.vobiz_service_center_from_number or "").strip()
+        (settings.vobiz_primary_auth_id or "").strip()
+        and (settings.vobiz_primary_auth_token or "").strip()
+        and (settings.vobiz_primary_from_number or "").strip()
     )
 
 
@@ -56,7 +56,7 @@ def resolve_vobiz_credentials(
     """
     Return (auth_id, auth_token, from_number, public_url) for outbound dial.
 
-    ``service_center``, ``buyers``, and ``realestate`` use dedicated env trunks when configured so campaigns
+    ``sales_1``, ``buyers``, and ``realestate`` use dedicated env trunks when configured so campaigns
     and manual calls never fall back to the global seller DID by accident.
     """
     r = normalize_console_role(role)
@@ -76,11 +76,11 @@ def resolve_vobiz_credentials(
             public_url,
         )
 
-    if r == "service_center" and _service_center_env_configured():
+    if r == "sales_1" and _primary_env_configured():
         return (
-            settings.vobiz_service_center_auth_id.strip(),
-            settings.vobiz_service_center_auth_token.strip(),
-            settings.vobiz_service_center_from_number.strip(),
+            settings.vobiz_primary_auth_id.strip(),
+            settings.vobiz_primary_auth_token.strip(),
+            settings.vobiz_primary_from_number.strip(),
             public_url,
         )
 

@@ -230,7 +230,7 @@ async def demo_whatsapp_qr_page():
 
 @router.post("/api/whatsapp/send-dummy")
 async def whatsapp_send_dummy(payload: dict):
-    """Send dummy Demo Service Center project details to test phone for testing.
+    """Send dummy the project details to test phone for testing.
 
     Payload: {"phone": "+918000000015"} or {"phone": "918000000015"}
     """

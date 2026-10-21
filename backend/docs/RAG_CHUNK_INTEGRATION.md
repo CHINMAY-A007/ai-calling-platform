@@ -18,7 +18,7 @@ migration).
 
 The RAG body lives verbatim in `prompts/rag/*.md` (split by its `# N.` headings,
 `00_header.md` .. `10_welcome_coupon.md`). `prompts/priya.py` concatenates those files
-(sorted, UTF-8) at import to rebuild `_SERVICE_CENTER_RAG`, so
+(sorted, UTF-8) at import to rebuild `_STARTER_RAG`, so
 `get_role_rag_source_text()` / the `role_state.rag` DB column stay fully compatible.
 
 ## Indexing (role = `source` column)
@@ -36,7 +36,7 @@ The RAG body lives verbatim in `prompts/rag/*.md` (split by its `# N.` headings,
    `set_role_rag_source_text()`.
 3. **Document upload/append** — `POST /api/tuning/upload-doc` after appending text.
 4. **5-min hot reload** — worker `_scheduler_loop` block 2c refreshes the chunk
-   index for `service_center`, `sales_1`, `sales_2` from `get_state(role)["rag"]`.
+   index for `sales_1`, `sales_1`, `sales_2` from `get_state(role)["rag"]`.
 
 All four call sites are wrapped in try/except so indexing can never crash startup,
 the API, or the scheduler.

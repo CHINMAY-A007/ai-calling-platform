@@ -33,7 +33,7 @@ except Exception as e:
 
 print("\n=== LEAD COUNTS ===")
 try:
-    for role in ["service_center", "sales_1", "sales_2"]:
+    for role in ["sales_1", "sales_2"]:
         total = conn.execute("SELECT COUNT(*) FROM leads WHERE role=?", (role,)).fetchone()[0]
         print(f"  {role}: total={total}")
 except Exception as e:
