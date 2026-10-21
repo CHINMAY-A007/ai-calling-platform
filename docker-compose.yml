@@ -53,6 +53,17 @@ services:
       timeout: 10s
       retries: 3
 
+  # Public link. Cloudflare quick tunnel, so the hostname changes on every
+  # restart. Run scripts/tunnel-url.ps1 to read the current one.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: aicall-tunnel
+    command: tunnel --no-autoupdate --url http://app:8000
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pgdata:
   openwa_data:

@@ -208,6 +208,14 @@ ai_agent/
 
 ---
 
+### Public link
+
+The 	unnel service publishes the console through a Cloudflare quick tunnel, so the hostname
+changes on every restart. Read the current one with:
+
+`ash
+powershell -ExecutionPolicy Bypass -File scripts/tunnel-url.ps1
+`"n
 ## Setup
 
 ### 1. Requirements
