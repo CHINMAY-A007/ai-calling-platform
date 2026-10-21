@@ -146,7 +146,7 @@ backend/
 │   ├── RAG_SECTIONS.md         # RAG section layout reference
 │   └── rag/
 │       ├── lila_decor/00..10 *.md   # 11 knowledge chunks
-│       └── aicall/00..10 *.md     # 11 knowledge chunks
+│       └── starter/real_estate, starter/vehicle_renewal     # 11 knowledge chunks
 ├── services/
 │   ├── vobiz_bridge/__init__.py   # live call loop, VAD, barge-in, silence watchdog (biggest file)
 │   ├── vobiz_bridge/audio.py      # PCM / mu-law conversion, resampling
@@ -617,15 +617,15 @@ These still carry the old product names and are scheduled for the rebrand pass:
 
 | Where | Strings |
 |---|---|
-| `frontend/templates/login.html` | `AICall`, `Demo Motors` (title, brand block, footer) |
+| `frontend/templates/login.html` | `AICall`, `AICall` (title, brand block, footer) |
 | `frontend/templates/console.html` | `AICall`, `AICall`, tenant labels in headers and footers |
 | `frontend/templates/index.html` | `AICall Bridge` (already renamed), other tenant copy |
-| `backend/prompts/*`, `backend/prompts/rag/*` | `AICall`, `Lila Decor`, `SIFbazar` domain content |
-| `backend/core/auth.py` | `_VALID_USERS` emails (`admin@aicall.com`), `AICall@2026` password hash |
+| `backend/prompts/*`, `backend/prompts/rag/*` | `AICall`, `AICall`, `AICall` domain content |
+| `backend/core/auth.py` | `_VALID_USERS` emails (`admin@aicall.ai`), `AICall@2026` password hash |
 | `backend/core/role_sandbox.py` | `ROLE_DISPLAY_NAMES` ("Agent 1" ... "Agent 6") |
-| `frontend/static/js/*` | `__VERN_SESSION__`, `vernika-api-root` meta names |
-| `backend/api/lifespan.py` | `VERN_DATA_DIR` env var name |
-| `backend/core/auth.py` | `VERN_JWT_EPHEMERAL` salt prefix |
+| `frontend/static/js/*` | `__AICALL_SESSION__`, `aicall-api-root` meta names |
+| `backend/api/lifespan.py` | `AICALL_DATA_DIR` env var name |
+| `backend/core/auth.py` | `AICALL_JWT_EPHEMERAL` salt prefix |
 | `backend/services/sandbox_manager.py`, `backend/core/state.py` | legacy role aliases |
 
 The database itself is clean: a full scan of every `text` column across all 15 tables returns

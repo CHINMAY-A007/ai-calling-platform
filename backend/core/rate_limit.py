@@ -138,6 +138,15 @@ class SlidingWindowLimiter:
         """
 
         def decorator(func: Callable) -> Callable:
+            # Resolve the signature of the decorated function in its own
+            # module. Without this the wrapper carries the annotations but
+            # the globals of this module, so a request model that is only
+            # referenced by name cannot be resolved by the framework.
+            try:
+                signature = inspect.signature(func, eval_str=True)
+            except Exception:
+                signature = None
+
             @functools.wraps(func)
             async def async_wrapper(*args, **kwargs):
                 self._enforce(rate, func, args, kwargs)
@@ -147,6 +156,10 @@ class SlidingWindowLimiter:
             def sync_wrapper(*args, **kwargs):
                 self._enforce(rate, func, args, kwargs)
                 return func(*args, **kwargs)
+
+            if signature is not None:
+                async_wrapper.__signature__ = signature
+                sync_wrapper.__signature__ = signature
 
             return async_wrapper if inspect.iscoroutinefunction(func) else sync_wrapper
 

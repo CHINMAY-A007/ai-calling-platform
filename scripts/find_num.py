@@ -1,6 +1,6 @@
 import sqlite3, sys
 
-db = "/opt/data-edge/Data-Edge/backend/data/aicall.db"
+db = "/opt/data-edge/AICall/backend/data/aicall.db"
 pattern = sys.argv[1] if len(sys.argv) > 1 else "720495"
 
 conn = sqlite3.connect(db)
@@ -24,7 +24,7 @@ for r in c.fetchall():
 
 # Check .env file
 import os
-env_paths = ["/opt/data-edge/.env", "/opt/data-edge/Data-Edge/.env"]
+env_paths = ["/opt/data-edge/.env", "/opt/data-edge/AICall/.env"]
 for p in env_paths:
     if os.path.exists(p):
         with open(p) as f:

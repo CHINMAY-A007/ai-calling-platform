@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy | AICall</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/aicall.css">
+</head>
+<body>
+<main class="legal">
+  <h1>Privacy Policy</h1>
+  <p class="muted">AICall AI Voice Agent. This policy describes what the platform stores, why, and how it is protected.</p>
+
+  <h2>What we store</h2>
+  <ul>
+    <li>Account details: your name, work email and company name.</li>
+    <li>Workspace data: campaigns, leads, prompt sets, knowledge base text and call history.</li>
+    <li>Call data: transcripts, call outcomes, sentiment, durations and recording identifiers.</li>
+    <li>Provider credentials: telephony and model keys, encrypted at rest and masked in the interface.</li>
+  </ul>
+
+  <h2>What we do not store</h2>
+  <ul>
+    <li>Call audio is kept by the telephony provider, not in the AICall database. We store the provider recording identifier, the URL and metadata, and playback goes through an authenticated proxy.</li>
+    <li>Payment card details are never handled by AICall.</li>
+  </ul>
+
+  <h2>How data is isolated</h2>
+  <p>Every record belongs to one workspace. Queries are scoped to the workspace of the signed in account at the database level, so one company cannot read or write another company&rsquo;s leads, prompts, recordings metadata or keys.</p>
+
+  <h2>Who can see your data</h2>
+  <p>Your workspace is visible to the people in your company. Your telephony and model providers process the data needed to place and analyse a call, under their own terms.</p>
+
+  <h2>Retention and deletion</h2>
+  <p>Call records, transcripts and notifications are kept while your workspace is active. Deleting a lead, a call or the whole workspace removes the corresponding rows. Audio lives with the provider and follows the provider&rsquo;s retention settings.</p>
+
+  <h2>Contact</h2>
+  <p>Questions about this policy can be sent to the workspace owner listed in Company settings.</p>
+</main>
+</body>
+</html>

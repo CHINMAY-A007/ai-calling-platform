@@ -1,4 +1,4 @@
-﻿"""Application lifespan (DB init, shutdown)."""
+"""Application lifespan (DB init, shutdown)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from services.vobiz_bridge import close_vobiz_client
 async def lifespan(app: FastAPI):
     del app
     logger.info("Starting bridge server…")
-    data_root = (os.environ.get("VERN_DATA_DIR") or "").strip()
+    data_root = (os.environ.get("AICALL_DATA_DIR") or "").strip()
     if data_root:
         data_dir = os.path.abspath(data_root)
     else:

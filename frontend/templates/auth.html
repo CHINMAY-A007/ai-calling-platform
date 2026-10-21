@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1D4ED8">
+<title>AICall | AI Voice Agent</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/aicall.css">
+</head>
+<body>
+<main class="auth-page">
+  <div class="auth-card">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:24px">
+      <div class="brand-mark">S</div>
+      <div>
+        <div class="brand-word">AICall</div>
+        <div class="tenant-strap">AI Voice Agent</div>
+      </div>
+    </div>
+
+    <h1 id="auth-title">Sign in</h1>
+    <p class="sub" id="auth-sub">Open your workspace.</p>
+
+    <div id="auth-error" class="login-error" style="display:none;padding:12px;background:#FDECEA;border:1px solid #F7D6D2;border-radius:6px;color:#B42318;font-size:13px;margin-bottom:16px"></div>
+
+    <form id="auth-form">
+      <div id="field-name" class="field" hidden>
+        <label for="auth-name">Your name</label>
+        <input class="input" id="auth-name" autocomplete="name">
+      </div>
+      <div class="field">
+        <label for="auth-email">Work email</label>
+        <input class="input" id="auth-email" type="email" autocomplete="email" required>
+      </div>
+      <div class="field">
+        <label for="auth-password">Password</label>
+        <input class="input" id="auth-password" type="password" autocomplete="current-password">
+      </div>
+      <div id="field-company" class="field" hidden>
+        <label for="auth-company">Company name</label>
+        <input class="input" id="auth-company" autocomplete="organization">
+        <div class="hint">Shown in the top bar and on the dashboard.</div>
+      </div>
+      <div id="field-terms" class="field" hidden>
+        <label class="check">
+          <input type="checkbox" id="auth-terms">
+          <span>I agree to the <a href="/terms">Terms and Conditions</a> and the <a href="/privacy">Privacy Policy</a>.</span>
+        </label>
+      </div>
+      <button class="btn" type="submit" id="auth-submit" style="width:100%">Sign in</button>
+    </form>
+
+    <div class="auth-alt" id="auth-alt"></div>
+  </div>
+</main>
+
+<script>
+(function () {
+  var mode = (window.location.pathname.indexOf('signup') >= 0) ? 'signup'
+    : ((window.location.pathname.indexOf('forgot') >= 0) ? 'forgot' : 'signin');
+  var title = el('auth-title'), sub = el('auth-sub'), alt = el('auth-alt');
+  var err = el('auth-error'), form = el('auth-form'), submit = el('auth-submit');
+  var nameF = el('field-name'), companyF = el('field-company'), termsF = el('field-terms');
+  var passInput = el('auth-password');
+
+  function el(id) { return document.getElementById(id); }
+
+  if (mode === 'signup') {
+    title.textContent = 'Create your workspace';
+    sub.textContent = 'Start running AI voice campaigns in a few minutes.';
+    nameF.hidden = false; companyF.hidden = false; termsF.hidden = false;
+    submit.textContent = 'Create account';
+    passInput.setAttribute('autocomplete', 'new-password');
+    alt.innerHTML = 'Already have an account? <a href="/signin">Sign in</a>';
+  } else if (mode === 'forgot') {
+    title.textContent = 'Reset your password';
+    sub.textContent = 'Enter the email on your account and we will send a reset link.';
+    passInput.closest('.field').hidden = true;
+    submit.textContent = 'Send reset link';
+    alt.innerHTML = 'Remembered it? <a href="/signin">Sign in</a>';
+  } else {
+    alt.innerHTML = 'New to AICall? <a href="/signup">Create an account</a> · ' +
+      '<a href="/forgot-password">Forgot password</a>';
+  }
+
+  form.onsubmit = function (e) {
+    e.preventDefault();
+    err.style.display = 'none';
+    var email = el('auth-email').value.trim();
+    var password = passInput.value;
+    submit.disabled = true;
+    var original = submit.textContent;
+    submit.textContent = mode === 'forgot' ? 'Sending…' : 'Please wait…';
+
+    var request;
+    if (mode === 'signup') {
+      request = fetch('/api/auth/signup', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: el('auth-name').value.trim(),
+          email: email,
+          password: password,
+          company: el('auth-company').value.trim(),
+          accept_terms: el('auth-terms').checked
+        })
+      });
+    } else if (mode === 'forgot') {
+      request = fetch('/api/auth/forgot', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email })
+      });
+    } else {
+      request = fetch('/api/auth/signin', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email, password: password })
+      });
+    }
+
+    request.then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) throw new Error(data.detail || 'Request failed: ' + r.status);
+        return data;
+      });
+    }).then(function (data) {
+      if (mode === 'forgot') {
+        err.style.display = 'block';
+        err.style.background = 'var(--primary-subtle)';
+        err.style.borderColor = '#D3E0FB';
+        err.style.color = 'var(--primary)';
+        err.textContent = data.message || 'If that address is registered, a reset link is on its way.';
+        return;
+      }
+      localStorage.setItem('aicall_token', data.token);
+      localStorage.setItem('aicall_role', data.dashboard_role || data.role || 'sales_1');
+      localStorage.setItem('aicall_email', data.email || email);
+      window.location.href = '/console';
+    }).catch(function (e) {
+      err.style.display = 'block';
+      err.textContent = e.message || 'Something went wrong';
+    }).finally(function () {
+      submit.disabled = false;
+      submit.textContent = original;
+    });
+  };
+})();
+</script>
+</body>
+</html>

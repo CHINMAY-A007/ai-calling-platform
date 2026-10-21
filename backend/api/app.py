@@ -29,10 +29,41 @@ from api.routes import (
     whatsapp_proxy_router,
     notifications_router,
     dashboard_api_router,
+    tenant_auth_router,
+    campaign_workspace_router,
+    mcp_router,
 )
 from pathlib import Path
 from config import FRONTEND_DIR
 from core.rate_limit import RateLimitMiddleware
+from core.tenancy import set_context
+
+
+def _resolve_tenant(request: Request) -> str:
+    """Work out which tenant this request belongs to.
+
+    With a token the tenant comes from the token. In open access mode the
+    first tenant is used, so the console works without a sign in.
+    """
+    from core.auth import AUTH_REQUIRED, _decode_jwt
+    from core.tenant_store import first_tenant_id
+
+    auth = (request.headers.get("Authorization") or "").strip()
+    token = ""
+    if auth.startswith("Bearer "):
+        token = auth[7:]
+    else:
+        for key in ("access_token", "token"):
+            token = (request.query_params.get(key) or "").strip()
+            if token:
+                break
+    if token:
+        payload = _decode_jwt(token)
+        if payload and payload.get("tenant_id"):
+            return str(payload["tenant_id"])
+    if not AUTH_REQUIRED:
+        return first_tenant_id()
+    return ""
 
 
 def create_app() -> FastAPI:
@@ -46,6 +77,29 @@ def create_app() -> FastAPI:
         ),
     )
     app.add_middleware(RateLimitMiddleware, default_rate="300/minute")
+
+    @app.middleware("http")
+    async def tenant_scope(request: Request, call_next):
+        """Scope every request to one tenant before the handler runs."""
+        tenant_id = _resolve_tenant(request)
+        set_context(tenant_id, {"tenant_id": tenant_id})
+        try:
+            return await call_next(request)
+        finally:
+            set_context("", {})
+
+    @app.middleware("http")
+    async def no_cache_static(request: Request, call_next):
+        """Never serve a stale console build.
+
+        The console is a single page app, so a cached script file would keep
+        running the previous version in the browser.
+        """
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/static") or path.endswith((".html", ".js", ".css")):
+            response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
 
     app.include_router(ui_router)
     app.include_router(health_router)
@@ -64,6 +118,9 @@ def create_app() -> FastAPI:
     app.include_router(events_router)
     app.include_router(notifications_router)
     app.include_router(dashboard_api_router)
+    app.include_router(tenant_auth_router)
+    app.include_router(campaign_workspace_router)
+    app.include_router(mcp_router)
 
     static_dir = FRONTEND_DIR / "static"
     if static_dir.is_dir():

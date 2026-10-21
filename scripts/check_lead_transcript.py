@@ -1,6 +1,6 @@
 import sqlite3, os, glob
 
-db_path = "/opt/data-edge/Data-Edge/backend/data/aicall.db"
+db_path = "/opt/data-edge/AICall/backend/data/aicall.db"
 conn = sqlite3.connect(db_path)
 
 # Check lead 2252 (Dr. Giridhara Kaje from screenshots)
@@ -18,7 +18,7 @@ if row:
     log_id = row[4]
     if log_id:
         # Check conversation logs
-        base = "/opt/data-edge/Data-Edge/backend/data"
+        base = "/opt/data-edge/AICall/backend/data"
         for role_dir in ["sales_1", "service_center", "sales_2", "logs"]:
             for day_dir in glob.glob(f"{base}/{role_dir}/logs/*"):
                 for ext in ["jsonl", "txt"]:
@@ -40,7 +40,7 @@ if row:
                 print(f"  Content (first 500): {content[:500]}")
 
         # Check recording exists
-        rec_base = "/opt/data-edge/Data-Edge/backend/data/call_recordings"
+        rec_base = "/opt/data-edge/AICall/backend/data/call_recordings"
         for day_dir in glob.glob(f"{rec_base}/*"):
             for ext in ["mp3", "wav"]:
                 fpath = f"{day_dir}/{log_id}_mixed.{ext}"

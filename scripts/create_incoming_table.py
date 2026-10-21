@@ -1,5 +1,5 @@
 import sqlite3, sys
-db_path = '/opt/data-edge/Data-Edge/backend/data/aicall.db'
+db_path = '/opt/data-edge/AICall/backend/data/aicall.db'
 conn = sqlite3.connect(db_path)
 c = conn.cursor()
 c.execute('''CREATE TABLE IF NOT EXISTS incoming_calls (

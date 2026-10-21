@@ -1,5 +1,5 @@
 import sqlite3
-conn = sqlite3.connect('/opt/data-edge/Data-Edge/backend/data/aicall.db')
+conn = sqlite3.connect('/opt/data-edge/AICall/backend/data/aicall.db')
 c = conn.cursor()
 c.execute("SELECT name FROM sqlite_master WHERE type='table'")
 tables = [r[0] for r in c.fetchall()]

@@ -137,7 +137,7 @@ def _invalidate_state_cache():
         conn = _get_conn()
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             ("last_cache_invalidation_time", str(time.time())),
         )
         conn.commit()
@@ -183,6 +183,13 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
     global _DB_PATH
     dsn = _resolve_dsn()
     _DB_PATH = dsn
+    # Row level security needs a tenant before anything is written.
+    try:
+        from core.tenancy import ensure_tenant_context
+
+        ensure_tenant_context()
+    except Exception:
+        pass
     if isinstance(data_dir, str):
         data_dir = Path(data_dir)
     base = data_dir or Path(__file__).resolve().parent.parent / "data"
@@ -479,7 +486,7 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                 "sales_2",
             ):
                 conn.execute(
-                    "INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (role) DO NOTHING",
+                    "INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (tenant_id, role) DO NOTHING",
                     (role,)
                 )
             conn.commit()
@@ -718,7 +725,17 @@ def _get_conn() -> _Conn:
             if _LOCAL.conn.in_transaction:
                 _LOCAL.conn.rollback()
         except Exception as e:
-            logger.error(f"Failed to rollback orphaned transaction: {e}")
+            logger.error("Failed to rollback orphaned transaction: {}", e)
+    # Push the tenant of the request in flight onto the connection. The
+    # connection is reused across requests, so this is refreshed every time.
+    # Row level security reads this value, which is what keeps one tenant out
+    # of another tenant's rows.
+    try:
+        from core.tenancy import apply_to_connection
+
+        apply_to_connection(_LOCAL.conn)
+    except Exception as e:
+        logger.debug("Tenant scope not applied: {}", e)
     return _LOCAL.conn
 
 
@@ -754,7 +771,7 @@ def _set_campaign_want_running_sync(role: str, wanted: bool) -> None:
     if wanted:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             (k, "1"),
         )
     else:
@@ -797,7 +814,7 @@ def _set_campaign_globally_paused_sync(paused: bool) -> None:
     if paused:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             (_CAMPAIGN_PAUSED_META, "1"),
         )
     else:
@@ -823,7 +840,7 @@ def _set_campaign_master_hold_sync(held: bool) -> None:
     if held:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             (_CAMPAIGN_HOLD_META, "1"),
         )
     else:
@@ -895,7 +912,7 @@ def _save_role_state_sync(role: str, prompt: str = None, rag: str = None, vobiz_
     conn = _get_conn()
     role = (role or "sellers").strip().lower()
     # Ensure a row exists ??? bare UPDATE silently affects 0 rows if the role was never inserted.
-    conn.execute("INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (role) DO NOTHING", (role,))
+    conn.execute("INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (tenant_id, role) DO NOTHING", (role,))
     updates = []
     params = []
     if prompt is not None:
@@ -3496,7 +3513,7 @@ def set_paused_sources_sync(role: str, sources: list[str]) -> None:
     val_str = json.dumps(sources)
     conn.execute(
         "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
         (key, val_str)
     )
     conn.commit()

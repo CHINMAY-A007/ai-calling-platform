@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AICall | Demo Motors</title>
+<title>AICall | AICall</title>
 <link rel="stylesheet" href="/static/css/material-symbols.css">
 <link rel="stylesheet" href="/static/css/styles.css">
 <script src="/static/apexcharts.min.js"></script>
@@ -34,7 +34,7 @@ body{margin:0}
   <div style="display:flex;align-items:center;gap:10px;min-width:200px">
     <div class="top-navbar-logo">P</div>
     <div>
-      <div class="top-navbar-title">AICall <span style="font-weight:400;color:#767879">| Demo Motors</span></div>
+      <div class="top-navbar-title">AICall <span style="font-weight:400;color:#767879">| AICall</span></div>
     </div>
   </div>
   <div class="top-navbar-spacer"></div>
@@ -128,7 +128,7 @@ body{margin:0}
   <!-- Welcome Banner - Full Width -->
   <div class="welcome-banner" style="display:flex;align-items:center;gap:16px">
     <div style="flex-shrink:0;min-width:280px">
-      <h2 style="margin:0;font-size:18px;font-weight:700">Welcome to Demo Motors</h2>
+      <h2 style="margin:0;font-size:18px;font-weight:700">Welcome to AICall</h2>
       <p style="margin:2px 0 0;font-size:12px;color:rgba(255,255,255,0.8)">AICall &amp; AICall &mdash; AI Voice Agents</p>
       <div class="banner-stats" style="margin-top:10px;display:flex;gap:16px">
         <div class="banner-stat"><div class="banner-stat-value" id="banner-calls">--</div><div class="banner-stat-label">Today's Calls</div></div>
@@ -394,14 +394,15 @@ body{margin:0}
     <div><h2 class="page-title">Prompt Management</h2><p class="page-subtitle">Version <span id="prompt-version">v3.2</span> &middot; <span id="prompt-status">Published</span></p></div>
     <div class="page-actions">
       <select id="console-role-select" onchange="consoleRoleChanged(this.value)" style="padding:6px 10px;border-radius:6px;border:1px solid var(--arena-border);font-size:12px;background:transparent;color:var(--arena-text);outline:none">
-        <option value="sales_1">Agent 1 — Demo Motors</option>
-        <option value="sales_2">Agent 2 — Lila Decor</option>
-        <option value="sales_3">Agent 3 — Lila Decor</option>
-        <option value="sales_4">Agent 4 — Lila Decor</option>
-        <option value="sales_5">Agent 5 — Lila Decor</option>
-        <option value="sales_6">Sales 6 — Ananya (SIFbazar)</option>
+        <option value="sales_1">Agent 1 — AICall</option>
+        <option value="sales_2">Agent 2 — AICall</option>
+        <option value="sales_3">Agent 3 — AICall</option>
+        <option value="sales_4">Agent 4 — AICall</option>
+        <option value="sales_5">Agent 5 — AICall</option>
+        <option value="sales_6">Sales 6 — Ananya (AICall)</option>
       </select>
       <button class="btn btn-ghost btn-sm" onclick="addSalesAgent()" title="Create a new empty agent sandbox">+ Add Sales</button>
+      <button class="btn btn-ghost btn-sm" onclick="deleteSalesAgent()" title="Delete the selected agent sandbox">− Delete Sales</button>
       <button class="btn btn-ghost btn-sm" onclick="savePrompt()">Save</button>
       <button class="btn btn-primary btn-sm" onclick="publishPrompt()">Publish</button>
     </div>
@@ -441,10 +442,10 @@ body{margin:0}
       <select id="rag-role-select" onchange="ragRoleChanged(this.value)" style="padding:6px 10px;border-radius:6px;border:1px solid var(--arena-border);font-size:12px;background:transparent;color:var(--arena-text);outline:none">
         <option value="sales_1">Priya (AICall)</option>
         <option value="sales_2">Priya (AICall)</option>
-        <option value="sales_3">Agent 3 (Lila Decor)</option>
-        <option value="sales_4">Agent 4 (Lila Decor)</option>
-        <option value="sales_5">Agent 5 (Lila Decor)</option>
-        <option value="sales_6">Ananya (SIFbazar)</option>
+        <option value="sales_3">Agent 3 (AICall)</option>
+        <option value="sales_4">Agent 4 (AICall)</option>
+        <option value="sales_5">Agent 5 (AICall)</option>
+        <option value="sales_6">Ananya (AICall)</option>
       </select>
       <label class="btn btn-ghost btn-sm" style="cursor:pointer">
         <span class="material-symbols-rounded" style="font-size:14px">upload_file</span> Upload Doc
@@ -1039,12 +1040,12 @@ async function loadConsoleRoleOptions() {
     var list = ((d && d.roles) || []).map(function (x) { return x.role; });
     list = Array.from(new Set(base.concat(list)));
     var labels = {
-      sales_1: 'Agent 1 \u2014 Demo Motors',
-      sales_2: 'Agent 2 \u2014 Lila Decor',
-      sales_3: 'Agent 3 \u2014 Lila Decor',
-      sales_4: 'Agent 4 \u2014 Lila Decor',
-      sales_5: 'Agent 5 \u2014 Lila Decor',
-      sales_6: 'Sales 6 \u2014 Ananya (SIFbazar)'
+      sales_1: 'Agent 1 \u2014 AICall',
+      sales_2: 'Agent 2 \u2014 AICall',
+      sales_3: 'Agent 3 \u2014 AICall',
+      sales_4: 'Agent 4 \u2014 AICall',
+      sales_5: 'Agent 5 \u2014 AICall',
+      sales_6: 'Sales 6 \u2014 Ananya (AICall)'
     };
     var html = list.map(function (r) {
       return '<option value="' + r + '">' + (labels[r] || r) + '</option>';
@@ -1070,6 +1071,32 @@ async function addSalesAgent() {
     alert('Created ' + d.role + '. Add its Prompt, RAG and Greeting, then click Save.');
   } catch (e) {
     alert('Create failed: ' + (e && e.message ? e.message : e));
+  }
+}
+async function deleteSalesAgent() {
+  var sel = document.getElementById('console-role-select');
+  var role = sel ? sel.value : (localStorage.getItem('aicall_role') || 'sales_1');
+  if (!role) return;
+  if (role === 'sales_1') {
+    alert('The default agent cannot be deleted.');
+    return;
+  }
+  if (!confirm('Delete ' + role + '?\n\nThis removes its prompt, knowledge base, leads, calls and notifications. This cannot be undone.')) {
+    return;
+  }
+  try {
+    var d = await api('/api/roles/' + encodeURIComponent(role), { method: 'DELETE' });
+    if (!d || d.status !== 'deleted') {
+      alert('Delete failed: ' + ((d && d.detail) || 'unknown error'));
+      return;
+    }
+    var keep = 'sales_1';
+    localStorage.setItem('aicall_role', keep);
+    await loadConsoleRoleOptions();
+    await _applyConsoleRole(keep);
+    alert('Deleted ' + role + '.');
+  } catch (e) {
+    alert('Delete failed: ' + (e && e.message ? e.message : e));
   }
 }
 async function _applyConsoleRole(role) {
@@ -1354,7 +1381,7 @@ function showStatPopup(key) {
     '<div style="font-size:48px;font-weight:800;margin:20px 0;text-align:center;color:var(--arena-blue)">'+displayVal+'</div>'+
     '<div style="font-size:13px;color:var(--arena-text-secondary);text-align:center">Current period &middot; All channels</div>'+
     '<div style="margin-top:20px;padding:12px;background:var(--arena-gray);border-radius:8px;font-size:12px;color:var(--arena-text-secondary)">'+
-      'This metric reflects the current state of '+state.stats.total_calls+' total calls handled by the AICall Voice Agent at Demo Motors. Data updates in real-time.'+
+      'This metric reflects the current state of '+state.stats.total_calls+' total calls handled by the AICall Voice Agent at AICall. Data updates in real-time.'+
     '</div>';
   modal.classList.add('active');
 }

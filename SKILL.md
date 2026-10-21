@@ -2,7 +2,7 @@
 
 ## Project Identity
 - **Product:** AICall / AICall / AICall Bridge
-- **Purpose:** AI-powered voice-calling agent for Demo Service Center service center (Demo Motors, Ahmedabad)
+- **Purpose:** AI-powered voice-calling agent for Demo Service Center service center (AICall, Ahmedabad)
 - **Stack:** FastAPI + PostgreSQL + Gemini Live + Vobiz VoIP + WhatsApp
 
 ## Architecture Quick Reference

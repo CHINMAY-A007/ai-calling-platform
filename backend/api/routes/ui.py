@@ -23,6 +23,10 @@ _HTML_NAMES = frozenset(
         "index.html",
         "login.html",
         "voice_test.html",
+        "app.html",
+        "auth.html",
+        "privacy.html",
+        "terms.html",
     }
 )
 
@@ -80,7 +84,45 @@ async def html_whitelisted_file(name: str):
 
 @router.get("/")
 async def serve_home():
-    return html_main_dashboard()
+    """The AICall console."""
+    return await html_whitelisted_file("app.html")
+
+
+@router.get("/app")
+async def serve_app():
+    """The AICall console."""
+    return await html_whitelisted_file("app.html")
+
+
+@router.get("/signin")
+async def serve_signin():
+    return await html_whitelisted_file("auth.html")
+
+
+@router.get("/signup")
+async def serve_signup():
+    return await html_whitelisted_file("auth.html")
+
+
+@router.get("/forgot-password")
+async def serve_forgot():
+    return await html_whitelisted_file("auth.html")
+
+
+@router.get("/privacy")
+async def serve_privacy():
+    return await html_whitelisted_file("privacy.html")
+
+
+@router.get("/terms")
+async def serve_terms():
+    return await html_whitelisted_file("terms.html")
+
+
+@router.get("/legacy")
+async def serve_legacy():
+    """The previous console, kept during the rebuild."""
+    return await html_whitelisted_file("console.html")
 
 
 @router.get("/bridge")
@@ -109,7 +151,7 @@ async def serve_ui_alias():
 
 @router.get("/console")
 async def serve_console_alias():
-    return await html_whitelisted_file("console.html")
+    return await html_whitelisted_file("app.html")
 
 
 @router.get("/console.html", include_in_schema=False)

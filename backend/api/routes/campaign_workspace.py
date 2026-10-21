@@ -1,0 +1,416 @@
+"""Campaign workspaces.
+
+Each campaign is an isolated workspace inside the tenant: its own leads and
+column schema, prompt set, language settings, numbers, calling window and
+stats. The Campaigns page uses these endpoints.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import uuid
+from typing import Any, Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from loguru import logger
+from pydantic import BaseModel
+
+from core.auth import get_current_user
+from core.state import normalize_console_role
+from core.tenant_store import get_tenant
+
+router = APIRouter(tags=["campaigns"])
+
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+
+
+def _conn():
+    from core.storage import _get_conn
+
+    return _get_conn()
+
+
+def _campaign_row_to_dict(row) -> dict:
+    data = dict(row) if isinstance(row, dict) else {}
+    for key in ("numbers", "column_schema", "settings"):
+        raw = data.get(key) or ""
+        try:
+            data[key] = json.loads(raw) if isinstance(raw, str) and raw else (raw or [])
+        except Exception:
+            data[key] = []
+    return data
+
+
+class CampaignCreate(BaseModel):
+    name: str = ""
+    role: str = "sales_1"
+    language_mode: str = "mirror"
+    default_language: str = "en"
+    call_window_start: str = "09:30"
+    call_window_end: str = "18:30"
+    column_schema: Optional[list] = None
+    numbers: Optional[list] = None
+    settings: Optional[dict] = None
+
+
+class CampaignUpdate(BaseModel):
+    name: Optional[str] = None
+    role: Optional[str] = None
+    language_mode: Optional[str] = None
+    default_language: Optional[str] = None
+    call_window_start: Optional[str] = None
+    call_window_end: Optional[str] = None
+    column_schema: Optional[list] = None
+    numbers: Optional[list] = None
+    settings: Optional[dict] = None
+
+
+class CampaignControl(BaseModel):
+    action: str = "start"
+
+
+@router.get("/api/campaigns")
+async def list_campaigns(user: dict = Depends(get_current_user)):
+    conn = _conn()
+    rows = conn.execute(
+        "SELECT id, name, role, status, language_mode, default_language, numbers, "
+        "call_window_start, call_window_end, column_schema, settings, created_at, updated_at "
+        "FROM campaigns ORDER BY created_at DESC"
+    ).fetchall()
+    out = []
+    for row in rows:
+        item = _campaign_row_to_dict(row)
+        counts = conn.execute(
+            "SELECT count(*) total, "
+            "count(*) FILTER (WHERE status IN ('pending','dialing','ringing')) pending, "
+            "count(*) FILTER (WHERE status IN ('answered','completed')) done "
+            "FROM leads WHERE campaign_id = %s",
+            (item["id"],),
+        ).fetchone()
+        item["leads_total"] = int((counts or {}).get("total") or 0) if isinstance(counts, dict) else 0
+        item["leads_pending"] = int((counts or {}).get("pending") or 0) if isinstance(counts, dict) else 0
+        item["leads_done"] = int((counts or {}).get("done") or 0) if isinstance(counts, dict) else 0
+        out.append(item)
+    return {"campaigns": out}
+
+
+@router.post("/api/campaigns")
+async def create_campaign(data: CampaignCreate, user: dict = Depends(get_current_user)):
+    name = (data.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the campaign a name")
+    role = normalize_console_role(data.role or "sales_1")
+    campaign_id = "cmp_" + uuid.uuid4().hex[:10]
+    conn = _conn()
+    conn.execute(
+        "INSERT INTO campaigns (id, name, role, status, language_mode, default_language, "
+        "numbers, call_window_start, call_window_end, column_schema, settings) "
+        "VALUES (%s,%s,%s,'draft',%s,%s,%s,%s,%s,%s,%s)",
+        (
+            campaign_id,
+            name,
+            role,
+            (data.language_mode or "mirror").strip(),
+            (data.default_language or "en").strip(),
+            json.dumps(data.numbers or []),
+            (data.call_window_start or "09:30").strip(),
+            (data.call_window_end or "18:30").strip(),
+            json.dumps(data.column_schema or []),
+            json.dumps(data.settings or {}),
+        ),
+    )
+    row = conn.execute(
+        "SELECT id, name, role, status, language_mode, default_language, numbers, "
+        "call_window_start, call_window_end, column_schema, settings, created_at, updated_at "
+        "FROM campaigns WHERE id = %s",
+        (campaign_id,),
+    ).fetchone()
+    return {"status": "created", "campaign": _campaign_row_to_dict(row)}
+
+
+@router.get("/api/campaigns/{campaign_id}")
+async def get_campaign(campaign_id: str, user: dict = Depends(get_current_user)):
+    conn = _conn()
+    row = conn.execute(
+        "SELECT id, name, role, status, language_mode, default_language, numbers, "
+        "call_window_start, call_window_end, column_schema, settings, created_at, updated_at "
+        "FROM campaigns WHERE id = %s",
+        (campaign_id,),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="That campaign does not exist")
+    return {"campaign": _campaign_row_to_dict(row)}
+
+
+@router.patch("/api/campaigns/{campaign_id}")
+async def update_campaign(
+    campaign_id: str, data: CampaignUpdate, user: dict = Depends(get_current_user)
+):
+    conn = _conn()
+    row = conn.execute("SELECT id FROM campaigns WHERE id = %s", (campaign_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="That campaign does not exist")
+    fields, values = [], []
+    for column, value in (
+        ("name", data.name),
+        ("role", data.role),
+        ("language_mode", data.language_mode),
+        ("default_language", data.default_language),
+        ("call_window_start", data.call_window_start),
+        ("call_window_end", data.call_window_end),
+    ):
+        if value is None:
+            continue
+        fields.append(f"{column} = %s")
+        values.append(value)
+    if data.column_schema is not None:
+        fields.append("column_schema = %s")
+        values.append(json.dumps(data.column_schema))
+    if data.numbers is not None:
+        fields.append("numbers = %s")
+        values.append(json.dumps(data.numbers))
+    if data.settings is not None:
+        fields.append("settings = %s")
+        values.append(json.dumps(data.settings))
+    if fields:
+        values.append(campaign_id)
+        conn.execute(
+            f"UPDATE campaigns SET {', '.join(fields)}, "
+            "updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') WHERE id = %s",
+            tuple(values),
+        )
+    updated = conn.execute(
+        "SELECT id, name, role, status, language_mode, default_language, numbers, "
+        "call_window_start, call_window_end, column_schema, settings, created_at, updated_at "
+        "FROM campaigns WHERE id = %s",
+        (campaign_id,),
+    ).fetchone()
+    return {"status": "saved", "campaign": _campaign_row_to_dict(updated)}
+
+
+@router.delete("/api/campaigns/{campaign_id}")
+async def delete_campaign(campaign_id: str, user: dict = Depends(get_current_user)):
+    conn = _conn()
+    row = conn.execute("SELECT id FROM campaigns WHERE id = %s", (campaign_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="That campaign does not exist")
+    conn.execute("DELETE FROM leads WHERE campaign_id = %s", (campaign_id,))
+    conn.execute("DELETE FROM campaigns WHERE id = %s", (campaign_id,))
+    return {"status": "deleted", "campaign_id": campaign_id}
+
+
+def _read_rows(upload: UploadFile) -> list[dict]:
+    """Read a CSV or XLSX upload into a list of row dictionaries."""
+    raw = upload.file.read()
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="That file is larger than 8 MB")
+    name = (upload.filename or "").lower()
+    rows: list[dict] = []
+    if name.endswith((".xlsx", ".xls")):
+        try:
+            import openpyxl
+        except Exception:
+            raise HTTPException(status_code=400, detail="Excel uploads are not available")
+        import io
+
+        book = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+        sheet = book.active
+        values = list(sheet.iter_rows(values_only=True))
+        if not values:
+            return []
+        header = [str(h or "").strip() for h in values[0]]
+        for record in values[1:]:
+            if all(v is None or str(v).strip() == "" for v in record):
+                continue
+            rows.append({header[i]: record[i] for i in range(min(len(header), len(record)))})
+        return rows
+    try:
+        import csv
+        import io
+
+        text = raw.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text))
+        for record in reader:
+            rows.append({(k or "").strip(): (v or "").strip() for k, v in record.items()})
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not read that file: {exc}")
+    return rows
+
+
+@router.post("/api/campaigns/{campaign_id}/upload")
+async def upload_leads(
+    campaign_id: str,
+    user: dict = Depends(get_current_user),
+    file: UploadFile = File(...),
+):
+    """Upload a lead file and map its columns onto the campaign schema."""
+    conn = _conn()
+    row = conn.execute(
+        "SELECT id, name, role, column_schema FROM campaigns WHERE id = %s", (campaign_id,)
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="That campaign does not exist")
+
+    rows = _read_rows(file)
+    if not rows:
+        raise HTTPException(status_code=400, detail="That file has no rows")
+
+    headers = list(rows[0].keys())
+    schema = []
+    if isinstance(row, dict):
+        try:
+            schema = json.loads(row.get("column_schema") or "[]")
+        except Exception:
+            schema = []
+    known = {str(c.get("key", "")).lower() for c in schema if isinstance(c, dict)}
+
+    # Columns the campaign does not define yet are added to its schema, so the
+    # Variables tab and Make a Call follow the same field list.
+    added = []
+    for header in headers:
+        if header and header.lower() not in known:
+            key = re.sub(r"[^a-z0-9]+", "_", header.lower()).strip("_") or "column"
+            schema.append({"key": key, "label": header, "type": "text", "source": "upload"})
+            added.append(header)
+            known.add(key)
+
+    role = normalize_console_role((row or {}).get("role") or "sales_1")
+    inserted = 0
+    for record in rows:
+        values = {}
+        for header in headers:
+            if not header:
+                continue
+            key = re.sub(r"[^a-z0-9]+", "_", header.lower()).strip("_") or "column"
+            values[key] = record.get(header)
+        name = values.get("name") or values.get("full_name") or values.get("lead_name") or ""
+        phone = (
+            values.get("phone")
+            or values.get("mobile")
+            or values.get("phone_number")
+            or values.get("contact")
+            or ""
+        )
+        if not phone:
+            continue
+        conn.execute(
+            "INSERT INTO leads (role, campaign_id, name, phone, email, company, details, extra, "
+            "status, analysis, start_time, error, _log_id, _call_id, created_at, updated_at, "
+            "whatsapp_sent, failed_call_retries, whatsapp_sent_at, whatsapp_reminder_sent, "
+            "email_sent, email_sent_at, first_called_at, last_called_at, outbound_phone, recording_url) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pending','{}',NULL,NULL,NULL,NULL,"
+            "to_char(now(), 'YYYY-MM-DD HH24:MI:SS'),to_char(now(), 'YYYY-MM-DD HH24:MI:SS'),"
+            "0,0,NULL,0,0,NULL,NULL,NULL,NULL,'')",
+            (
+                role,
+                campaign_id,
+                str(name),
+                str(phone),
+                str(values.get("email") or ""),
+                str(values.get("company") or ""),
+                "Uploaded from a lead file",
+                json.dumps(values),
+            ),
+        )
+        inserted += 1
+
+    conn.execute(
+        "UPDATE campaigns SET column_schema = %s, updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') "
+        "WHERE id = %s",
+        (json.dumps(schema), campaign_id),
+    )
+    return {
+        "status": "uploaded",
+        "campaign_id": campaign_id,
+        "inserted": inserted,
+        "columns_added": added,
+        "column_schema": schema,
+    }
+
+
+@router.get("/api/campaigns/{campaign_id}/leads")
+async def list_campaign_leads(
+    campaign_id: str, user: dict = Depends(get_current_user), limit: int = 50, offset: int = 0
+):
+    conn = _conn()
+    rows = conn.execute(
+        "SELECT id, name, phone, email, company, status, created_at, updated_at, extra "
+        "FROM leads WHERE campaign_id = %s ORDER BY id DESC LIMIT %s OFFSET %s",
+        (campaign_id, max(1, min(int(limit), 500)), max(0, int(offset))),
+    ).fetchall()
+    total = conn.execute(
+        "SELECT count(*) c FROM leads WHERE campaign_id = %s", (campaign_id,)
+    ).fetchone()
+    out = []
+    for row in rows:
+        item = dict(row) if isinstance(row, dict) else {}
+        try:
+            item["extra"] = json.loads(item.get("extra") or "{}")
+        except Exception:
+            item["extra"] = {}
+        out.append(item)
+    count = int((total or {}).get("c") or 0) if isinstance(total, dict) else 0
+    return {"leads": out, "total": count}
+
+
+@router.post("/api/campaigns/{campaign_id}/control")
+async def control_campaign(
+    campaign_id: str, data: CampaignControl, user: dict = Depends(get_current_user)
+):
+    """Start, stop or pause a campaign.
+
+    The dialer runs per agent, so a campaign maps onto the worker of the agent
+    it uses. Without a telephony account the run is refused instead of
+    silently doing nothing.
+    """
+    action = (data.action or "start").strip().lower()
+    conn = _conn()
+    row = conn.execute(
+        "SELECT id, name, role, status FROM campaigns WHERE id = %s", (campaign_id,)
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="That campaign does not exist")
+    role = normalize_console_role((row or {}).get("role") or "sales_1")
+
+    from config import settings
+
+    if action == "start":
+        if not (settings.vobiz_auth_id and settings.vobiz_auth_token):
+            raise HTTPException(
+                status_code=400,
+                detail="No telephony account is connected, so no call can be placed. "
+                "Connect one in Telephony first.",
+            )
+        from core.storage import set_campaign_want_running
+
+        await set_campaign_want_running(role, True)
+        conn.execute(
+            "UPDATE campaigns SET status = 'running', updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') "
+            "WHERE id = %s",
+            (campaign_id,),
+        )
+        return {"status": "running", "campaign_id": campaign_id, "role": role}
+
+    if action in ("stop", "pause"):
+        from core.storage import set_campaign_want_running
+
+        await set_campaign_want_running(role, False)
+        conn.execute(
+            "UPDATE campaigns SET status = %s, updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') "
+            "WHERE id = %s",
+            ("paused" if action == "pause" else "stopped", campaign_id),
+        )
+        return {"status": "paused" if action == "pause" else "stopped",
+                "campaign_id": campaign_id, "role": role}
+
+    if action == "reset":
+        conn.execute(
+            "UPDATE campaigns SET status = 'draft', updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') "
+            "WHERE id = %s",
+            (campaign_id,),
+        )
+        return {"status": "reset", "campaign_id": campaign_id}
+
+    raise HTTPException(status_code=400, detail="Unknown action")

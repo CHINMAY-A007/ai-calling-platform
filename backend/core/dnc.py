@@ -49,7 +49,7 @@ def add_to_dnc(phone: str):
         try:
             cur = conn.cursor()
             cur.execute(
-                "INSERT INTO dnc_list (phone) VALUES (%s) ON CONFLICT (phone) DO NOTHING",
+                "INSERT INTO dnc_list (phone) VALUES (%s) ON CONFLICT (tenant_id, phone) DO NOTHING",
                 (phone.strip(),),
             )
             conn.commit()

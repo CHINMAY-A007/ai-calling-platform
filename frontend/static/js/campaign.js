@@ -1083,7 +1083,7 @@ function updateInterCallGapControls(state) {
             const hi = (state && state.inter_call_gap_max_sec) || 165;
             noteEl.innerHTML =
                 'Wait time after each outbound call before dialing the next lead for <strong>this role</strong>. '
-                + `<strong>Sellers, Buyers, RFQs, and Demo</strong> use a fixed <strong>${sec}s</strong> carrier-safety pause `
+                + `<strong>Sellers, Buyers, RFQs, and AICall</strong> use a fixed <strong>${sec}s</strong> carrier-safety pause `
                 + `(${lo}–${hi}s band; not configurable).`;
         } else {
             noteEl.innerHTML =
@@ -1098,7 +1098,7 @@ async function saveInterCallGap() {
     if (!gapEl || typeof apiRoleQ !== 'function' || typeof token !== 'function') return;
     const role = apiRoleQ();
     if (STRICT_GAP_CORE_ROLES.has(role)) {
-        showToast('Sellers, Buyers, RFQs, and Demo use a fixed 150s pause and cannot be changed.', 'error');
+        showToast('Sellers, Buyers, RFQs, and AICall use a fixed 150s pause and cannot be changed.', 'error');
         return;
     }
     const raw = Number(gapEl.value);

@@ -272,13 +272,28 @@ def build_dashboard_stats(role: str) -> dict:
     from core.storage import _get_conn
 
     conn = _get_conn()
+    # Durations are averaged over answered calls only, and the success rate
+    # counts positive outcomes over answered calls. Timestamps are stored in
+    # UTC and rendered in the tenant timezone.
     mc = conn.execute(
-        "SELECT COUNT(*) c, SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) done, "
-        "AVG(duration_sec) ad FROM manual_calls WHERE role = %s", (role,)
+        "SELECT COUNT(*) c, "
+        "SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) done, "
+        "SUM(CASE WHEN status IN ('answered','completed') THEN 1 ELSE 0 END) answered, "
+        "SUM(CASE WHEN disposition IN ('demo_booked','interested','pricing_inquiry') "
+        "THEN 1 ELSE 0 END) positive, "
+        "SUM(duration_sec) FILTER (WHERE status IN ('answered','completed')) sd, "
+        "AVG(duration_sec) FILTER (WHERE status IN ('answered','completed')) ad "
+        "FROM manual_calls WHERE role = %s", (role,)
     ).fetchone()
     ic = conn.execute(
-        "SELECT COUNT(*) c, SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) done, "
-        "AVG(duration_sec) ad FROM incoming_calls WHERE role = %s", (role,)
+        "SELECT COUNT(*) c, "
+        "SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) done, "
+        "SUM(CASE WHEN status IN ('answered','completed') THEN 1 ELSE 0 END) answered, "
+        "SUM(CASE WHEN disposition IN ('demo_booked','interested','pricing_inquiry') "
+        "THEN 1 ELSE 0 END) positive, "
+        "SUM(duration_sec) FILTER (WHERE status IN ('answered','completed')) sd, "
+        "AVG(duration_sec) FILTER (WHERE status IN ('answered','completed')) ad "
+        "FROM incoming_calls WHERE role = %s", (role,)
     ).fetchone()
     lc = conn.execute(
         "SELECT COUNT(*) c, SUM(CASE WHEN status='interested' THEN 1 ELSE 0 END) interested, "
@@ -291,22 +306,29 @@ def build_dashboard_stats(role: str) -> dict:
 
     total = int(mc["c"] or 0) + int(ic["c"] or 0) + int(lc["c"] or 0)
     done = int(mc["done"] or 0) + int(ic["done"] or 0) + int(lc["resolved"] or 0)
-    dur = float((mc["ad"] or 0) + (ic["ad"] or 0))
-    durs = int(mc["done"] or 0) + int(ic["done"] or 0)
-    avg_dur = f"{int(dur / durs)}s" if durs else "—"
+    answered = int(mc["answered"] or 0) + int(ic["answered"] or 0)
+    positive = int(mc["positive"] or 0) + int(ic["positive"] or 0)
+    dur = float((mc["sd"] or 0) + (ic["sd"] or 0))
+    avg_dur = f"{int(round(dur / answered))}s" if answered else "—"
     live_calls = len(_live_calls_for_role(role))
     active = max(int(total_active_vobiz_calls()), live_calls)
     interested = int(lc["interested"] or 0)
-    success_rate = round((done / total) * 100) if total else 0
+    # Success rate: positive outcomes only, over answered calls.
+    success_rate = round((positive / answered) * 100) if answered else 0
 
     today_start = datetime.now(_IST).replace(hour=0, minute=0, second=0, microsecond=0)
-    today_sql = today_start.strftime("%Y-%m-%d %H:%M:%S")
+    # Timestamps are stored in UTC, so the day boundary is converted before it
+    # is compared against the stored values.
+    today_start_utc = today_start.astimezone(timezone.utc)
+    today_sql = today_start_utc.strftime("%Y-%m-%d %H:%M:%S")
+    today_utc_sql = today_start_utc.strftime("%Y-%m-%d %H:%M:%S")
     tc = conn.execute(
         "SELECT "
         "(SELECT COUNT(*) FROM manual_calls WHERE role=%s AND started_at >= %s) + "
         "(SELECT COUNT(*) FROM incoming_calls WHERE role=%s AND started_at >= %s) + "
-        "(SELECT COUNT(*) FROM leads WHERE role=%s AND start_time IS NOT NULL AND start_time > 0 AND to_timestamp(start_time) >= %s::timestamp) c",
-        (role, today_sql, role, today_sql, role, today_sql),
+        "(SELECT COUNT(*) FROM leads WHERE role=%s AND start_time IS NOT NULL AND start_time > 0 "
+        "AND to_timestamp(start_time) AT TIME ZONE 'UTC' >= %s::timestamp) c",
+        (role, today_sql, role, today_sql, role, today_utc_sql),
     ).fetchone()
     today_calls = int(tc["c"] or 0)
 
@@ -314,10 +336,15 @@ def build_dashboard_stats(role: str) -> dict:
     labels: list[str] = []
     counts: list[int] = []
     day_start = today_start - timedelta(days=6)
-    day_sql = day_start.strftime("%Y-%m-%d %H:%M:%S")
+    day_sql = day_start.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     buckets: dict[int, int] = {}
 
-    def _bucket(ts) -> None:
+    def _bucket(ts, assume_utc: bool = True) -> None:
+        """Bucket a stored timestamp into a tenant timezone day.
+
+        Stored timestamps are UTC. Epoch values are converted to the tenant
+        timezone before they are passed in.
+        """
         if not ts:
             return
         s = str(ts)
@@ -325,7 +352,9 @@ def build_dashboard_stats(role: str) -> dict:
             dt = datetime.strptime(s[:19], "%Y-%m-%d %H:%M:%S")
         except Exception:
             return
-        if dt.tzinfo is None:
+        if assume_utc:
+            dt = dt.replace(tzinfo=timezone.utc).astimezone(_IST)
+        elif dt.tzinfo is None:
             dt = dt.replace(tzinfo=_IST)
         if dt < day_start or dt >= today_start + timedelta(days=1):
             return
@@ -344,28 +373,38 @@ def build_dashboard_stats(role: str) -> dict:
         "SELECT start_time FROM leads WHERE role = %s AND start_time IS NOT NULL AND start_time > 0 AND start_time >= %s",
         (role, day_start.timestamp()),
     ).fetchall():
-        _bucket(datetime.fromtimestamp(float(r["start_time"]), _IST).strftime("%Y-%m-%d %H:%M:%S"))
+        _bucket(datetime.fromtimestamp(float(r["start_time"]), _IST).strftime("%Y-%m-%d %H:%M:%S"), assume_utc=False)
     for i in range(7):
         labels.append((day_start + timedelta(days=i)).strftime("%a"))
         counts.append(buckets.get(i, 0))
 
-    # ── hourly distribution (call start hour, local) ──
+    # hourly distribution (call start hour in the tenant timezone)
     hourly = [0] * 24
+
+    def _hour_of(ts) -> None:
+        if not ts:
+            return
+        try:
+            dt = datetime.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S")
+        except Exception:
+            return
+        hourly[dt.replace(tzinfo=timezone.utc).astimezone(_IST).hour] += 1
+
     for r in conn.execute(
-        "SELECT EXTRACT(HOUR FROM TO_TIMESTAMP(started_at, 'YYYY-MM-DD HH24:MI:SS')) h, COUNT(*) c "
-        "FROM manual_calls WHERE role=%s AND started_at IS NOT NULL GROUP BY 1", (role,)
+        "SELECT started_at FROM manual_calls WHERE role=%s AND started_at IS NOT NULL", (role,)
     ).fetchall():
-        hourly[min(23, int(r["h"] or 0))] += int(r["c"] or 0)
+        _hour_of(r["started_at"])
     for r in conn.execute(
-        "SELECT EXTRACT(HOUR FROM TO_TIMESTAMP(started_at, 'YYYY-MM-DD HH24:MI:SS')) h, COUNT(*) c "
-        "FROM incoming_calls WHERE role=%s AND started_at IS NOT NULL GROUP BY 1", (role,)
+        "SELECT started_at FROM incoming_calls WHERE role=%s AND started_at IS NOT NULL", (role,)
     ).fetchall():
-        hourly[min(23, int(r["h"] or 0))] += int(r["c"] or 0)
+        _hour_of(r["started_at"])
     for r in conn.execute(
-        "SELECT EXTRACT(HOUR FROM TO_TIMESTAMP(start_time)) h, COUNT(*) c "
-        "FROM leads WHERE role=%s AND start_time IS NOT NULL AND start_time > 0 GROUP BY 1", (role,)
+        "SELECT start_time FROM leads WHERE role=%s AND start_time IS NOT NULL AND start_time > 0", (role,)
     ).fetchall():
-        hourly[min(23, int(r["h"] or 0))] += int(r["c"] or 0)
+        try:
+            hourly[datetime.fromtimestamp(float(r["start_time"]), _IST).hour] += 1
+        except Exception:
+            continue
 
     # ── sentiment breakdown + satisfaction from real analysis labels ──
     POSITIVE = {"Satisfied", "Happy", "Excited"}
@@ -422,6 +461,23 @@ def build_dashboard_stats(role: str) -> dict:
     except Exception:
         pass
 
+    # Real outcome counts, so the dashboard donut shows the same rows the
+    # call history shows.
+    oc = conn.execute(
+        "SELECT status, count(*) c FROM ("
+        "  SELECT status FROM manual_calls WHERE role = %s"
+        "  UNION ALL SELECT status FROM incoming_calls WHERE role = %s"
+        ") t GROUP BY status",
+        (role, role),
+    ).fetchall()
+    outcome_counts = {str(r["status"]).lower(): int(r["c"] or 0) for r in oc}
+    completed = outcome_counts.get("completed", 0)
+    failed = outcome_counts.get("failed", 0)
+    no_answer = outcome_counts.get("no_answer", 0)
+    busy = outcome_counts.get("busy", 0)
+    missed = outcome_counts.get("missed", 0)
+    answered_rows = outcome_counts.get("answered", 0) + completed
+
     return {
         "total_calls": total,
         "today_calls": today_calls,
@@ -431,17 +487,17 @@ def build_dashboard_stats(role: str) -> dict:
         "waiting_queue": sum(get_inbound_queue_length(r) for r in ("sales_1", "sales_2")),
         "callback_queue": int(cb["c"] or 0),
         "customer_satisfaction": satisfaction,
-        "workshop_occupancy": 0,
         "ai_status": ai_status,
         "success_rate": success_rate,
-        "spare_parts_alerts": 0,
-        "advisor_performance": 0,
         "avg_duration": avg_dur,
-        "answered": done,
-        "missed": max(total - done, 0),
+        "answered": answered_rows,
+        "missed": missed,
         "satisfaction": satisfaction,
-        "vehicles_in_service": 0,
-        "vehicles_ready": 0,
+        "interested": interested,
+        "completed": completed,
+        "failed": failed,
+        "no_answer": no_answer,
+        "busy": busy,
         "timeline": {"labels": labels, "counts": counts},
         "hourly": {"labels": [f"{h % 12 or 12}{'a' if h < 12 else 'p'}" for h in range(24)], "counts": hourly},
         "sentiment": sentiment,

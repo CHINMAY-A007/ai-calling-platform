@@ -25,7 +25,7 @@ services:
     env_file:
       - .env.production
     environment:
-      DATABASE_URL: postgresql://postgres:CHANGE_ME@db:5432/aicall
+      DATABASE_URL: postgresql://aicall_app:aicall_app@db:5432/aicall
       HOST: 0.0.0.0
       PORT: 8000
     volumes:

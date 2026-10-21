@@ -1,4 +1,4 @@
-"""Meta WhatsApp Cloud API webhook + Demo QR / proxy pairing page."""
+"""Meta WhatsApp Cloud API webhook + AICall QR / proxy pairing page."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ async def whatsapp_webhook_verify(
 
 @router.post("/api/whatsapp/webhook")
 async def whatsapp_webhook_events(request: Request):
-    """Inbound Meta Cloud API messages → Demo lead list."""
+    """Inbound Meta Cloud API messages → AICall lead list."""
     if not settings.whatsapp_inbound_leads_enabled:
         return {"status": "ignored", "reason": "WHATSAPP_INBOUND_LEADS_ENABLED=0"}
 
@@ -121,7 +121,7 @@ def _proxy_pairing_html() -> str:
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>Demo — Link WhatsApp</title>
+  <title>AICall — Link WhatsApp</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 440px; margin: 40px auto; padding: 24px; text-align: center; color: #1a1a1a; }
     h1 { font-size: 1.35rem; margin-bottom: 0.25rem; }
@@ -134,7 +134,7 @@ def _proxy_pairing_html() -> str:
   </style>
 </head>
 <body>
-  <h1>Demo — Link WhatsApp</h1>
+  <h1>AICall — Link WhatsApp</h1>
   <p class="sub">Scan with your phone to connect WhatsApp. New messages → lead list → AI calls Ananya.</p>
   <div class="warn"><strong>Unofficial Web link.</strong> Use a spare number. Meta may ban automated personal WhatsApp. Inbound read + low outbound only.</div>
   <div id="status">Checking connection…</div>
@@ -200,7 +200,7 @@ async def demo_whatsapp_qr_page():
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>Demo — WhatsApp QR</title>
+  <title>AICall — WhatsApp QR</title>
   <style>
     body {{ font-family: system-ui, sans-serif; max-width: 420px; margin: 40px auto; padding: 24px; text-align: center; color: #1a1a1a; }}
     h1 {{ font-size: 1.35rem; margin-bottom: 0.25rem; }}
@@ -213,7 +213,7 @@ async def demo_whatsapp_qr_page():
   </style>
 </head>
 <body>
-  <h1>Demo</h1>
+  <h1>AICall</h1>
   <p class="sub">Customer QR — scan to message on WhatsApp (enable WHATSAPP_PROXY_ENABLED=1 for account linking).</p>
   <img src="/static/demo_whatsapp_qr.png" width="320" height="320" alt="WhatsApp QR code"
        onerror="this.src='{qr_img}'"/>

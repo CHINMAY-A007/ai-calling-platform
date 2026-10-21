@@ -1,5 +1,5 @@
 import sqlite3
-db_path = "/opt/data-edge/Data-Edge/backend/data/aicall.db"
+db_path = "/opt/data-edge/AICall/backend/data/aicall.db"
 conn = sqlite3.connect(db_path)
 
 print("=== TABLES ===")

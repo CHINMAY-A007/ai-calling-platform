@@ -1,5 +1,5 @@
 import sqlite3, json
-conn = sqlite3.connect("/opt/data-edge/Data-Edge/backend/data/aicall.db")
+conn = sqlite3.connect("/opt/data-edge/AICall/backend/data/aicall.db")
 conn.row_factory = sqlite3.Row
 c = conn.cursor()
 c.execute("SELECT id, caller_name, from_phone, status, summary FROM incoming_calls WHERE role='sales_1' ORDER BY id DESC LIMIT 5")

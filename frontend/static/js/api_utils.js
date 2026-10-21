@@ -6,11 +6,11 @@ var allLeads = [];
 /**
  * Optional URL prefix when the API is mounted under a subpath (reverse proxy).
  * Set from console HTML: <meta name="aicall-api-root" content="/aicall">
- * or before load: window.__VERN_API_ROOT__ = '/aicall';
+ * or before load: window.__AICALL_API_ROOT__ = '/aicall';
  */
 function apiRoot() {
-    if (typeof window !== 'undefined' && window.__VERN_API_ROOT__) {
-        return String(window.__VERN_API_ROOT__).replace(/\/$/, '');
+    if (typeof window !== 'undefined' && window.__AICALL_API_ROOT__) {
+        return String(window.__AICALL_API_ROOT__).replace(/\/$/, '');
     }
     const meta =
         typeof document !== 'undefined' ? document.querySelector('meta[name="aicall-api-root"]') : null;
@@ -55,15 +55,15 @@ function loginRoleFromToken() {
 }
 
 function isLockedConsoleLogin() {
-    if (window.__VERN_SESSION__ && window.__VERN_SESSION__.locked) return true;
+    if (window.__AICALL_SESSION__ && window.__AICALL_SESSION__.locked) return true;
     const r = loginRoleFromToken();
     return !!(r && LOCKED_CONSOLE_ROLES.includes(r));
 }
 
 /** Server truth for dashboard role (set during console bootstrap). */
 function dashboardRole() {
-    if (window.__VERN_SESSION__ && window.__VERN_SESSION__.dashboard_role) {
-        return normalizeRole(window.__VERN_SESSION__.dashboard_role);
+    if (window.__AICALL_SESSION__ && window.__AICALL_SESSION__.dashboard_role) {
+        return normalizeRole(window.__AICALL_SESSION__.dashboard_role);
     }
     const jwtRole = loginRoleFromToken();
     if (jwtRole) return normalizeRole(jwtRole);
@@ -85,7 +85,7 @@ function apiRoleQ() {
     return encodeURIComponent(normalizeRole(r));
 }
 
-function isDataEdgeCounselorHost() {
+function isAICallCounselorHost() {
     return true;
 }
 
@@ -103,7 +103,7 @@ async function bootstrapConsoleSession() {
         throw new Error('Could not load session (' + res.status + ')');
     }
     const data = await res.json();
-    window.__VERN_SESSION__ = data;
+    window.__AICALL_SESSION__ = data;
     const dr = normalizeRole(data.dashboard_role || data.role || 'sales_1');
     if (typeof currentRole !== 'undefined') currentRole = dr;
     localStorage.setItem('aicall_role', dr);

@@ -34,7 +34,7 @@ def _write_invalidation_ts_to_db(ts: float) -> None:
         conn = _get_conn()
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             ("last_cache_invalidation_time", str(ts)),
         )
         conn.commit()

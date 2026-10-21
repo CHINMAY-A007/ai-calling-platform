@@ -1,11 +1,11 @@
 import sqlite3, os, glob
 
-db_path = "/opt/data-edge/Data-Edge/backend/data/aicall.db"
+db_path = "/opt/data-edge/AICall/backend/data/aicall.db"
 conn = sqlite3.connect(db_path)
 
 # Check for any JSONL files with AICALL content
 print("=== Searching for AICALL in transcript files ===")
-base = "/opt/data-edge/Data-Edge/backend/data"
+base = "/opt/data-edge/AICall/backend/data"
 found = 0
 for root, dirs, files in os.walk(base):
     for f in files:
@@ -53,7 +53,7 @@ for role in ["sales_1", "service_center", "sales_2"]:
 
 # Also check legacy paths
 print(f"\n=== Checking legacy paths ===")
-for legacy in ["/root/aicall/backend/data", "/root/aicall/agent/data", "/root/DataEdge/backend/data"]:
+for legacy in ["/root/aicall/backend/data", "/root/aicall/agent/data", "/root/AICall/backend/data"]:
     for day_dir in glob.glob(f"{legacy}/conversation_logs/*") if os.path.exists(legacy) else []:
         fpath = f"{day_dir}/{log_id}.jsonl"
         if os.path.exists(fpath):

@@ -24,8 +24,8 @@ All pages now use the same brand identity:
 
 | Page | Before | After |
 |------|--------|-------|
-| login.html | "Procucev Pro" | "AICall Pro" |
-| console.html | "Procucev Pro" | "AICall Pro" |
+| login.html | "AICall Pro" | "AICall Pro" |
+| console.html | "AICall Pro" | "AICall Pro" |
 | voice_test.html | "Voice Test" | "AICall Pro" |
 
 **Logo:** Single "V" icon consistent across all pages

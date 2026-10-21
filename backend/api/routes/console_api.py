@@ -726,7 +726,45 @@ async def upload_doc(request: Request, file: UploadFile = File(...)):
     except Exception as exc:
         logger.warning("RAG chunk index refresh failed after upload for role={}: {}", role, exc)
 
-    return {"status": "ok", "filename": file.filename, "extracted_length": len(text)}
+    # Detect the variables in the uploaded document and write them into the
+    # Variables section of the prompt set, so the operator sees what the
+    # agent will fill in without reading the whole document.
+    variables_added = []
+    try:
+        from core.prompt_variables import (
+            extract_variables,
+            merge_variables,
+            variables_section,
+        )
+
+        found = extract_variables(text)
+        state = get_state(role)
+        parts = state.get("prompt_parts")
+        if not isinstance(parts, dict):
+            parts = {}
+        current = parts.get("variables")
+        if isinstance(current, str):
+            existing = extract_variables(current)
+        elif isinstance(current, list):
+            existing = [str(x) for x in current]
+        else:
+            existing = []
+        merged = merge_variables(existing, found)
+        variables_added = [v for v in merged if v not in existing]
+        if variables_added:
+            parts["variables"] = variables_section(merged)
+            parts.setdefault("version", 1)
+            parts["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            save_role_state(role, prompt_parts=parts)
+    except Exception as exc:
+        logger.warning("Variable detection failed after upload for role={}: {}", role, exc)
+
+    return {
+        "status": "ok",
+        "filename": file.filename,
+        "extracted_length": len(text),
+        "variables_added": variables_added,
+    }
 
 
 # ── RAG / Knowledge Base management (UI-driven) ─────────────────────────
@@ -1563,6 +1601,67 @@ async def list_console_roles(request: Request):
 
 class RoleCreate(BaseModel):
     name: str = ""
+
+
+@router.delete("/api/roles/{role}")
+async def delete_console_role(role: str, request: Request):
+    """Delete an agent sandbox and everything that belongs to it.
+
+    The default agent (sales_1) cannot be removed, because it is the
+    account the console falls back to.
+    """
+    from core.tenant_store import get_tenant  # noqa: F401  (keeps tenant import explicit)
+    from core.tenancy import current_tenant_id
+
+    r = normalize_console_role(role)
+    if not is_console_role(r):
+        raise HTTPException(status_code=400, detail="Not a valid agent")
+    if r == "sales_1":
+        raise HTTPException(status_code=400, detail="The default agent cannot be deleted")
+
+    from core.storage import _get_conn
+
+    conn = _get_conn()
+    row = conn.execute(
+        "SELECT count(*) c FROM role_state WHERE role = %s", (r,)
+    ).fetchone()
+    if not row or int(row["c"] or 0) == 0:
+        raise HTTPException(status_code=404, detail="That agent does not exist")
+
+    # Remove the sandbox and its rows. The tenant scope is enforced by the
+    # database, so this can only ever touch the signed in workspace.
+    for table, column in (
+        ("role_state", "role"),
+        ("leads", "role"),
+        ("manual_calls", "role"),
+        ("incoming_calls", "role"),
+        ("call_attempts", "role"),
+        ("scheduled_callbacks", "role"),
+        ("schedules", "role"),
+        ("cases", "role"),
+        ("virtual_meets", "role"),
+        ("notifications", "role"),
+        ("conversation_messages", "role"),
+    ):
+        try:
+            conn.execute(f"DELETE FROM {table} WHERE {column} = %s", (r,))
+        except Exception:
+            # A table that does not carry the column is not fatal.
+            pass
+    try:
+        conn.execute("DELETE FROM dnc_list WHERE phone IN (SELECT phone FROM leads WHERE role = %s)", (r,))
+    except Exception:
+        pass
+
+    # Drop the knowledge base chunks for the role.
+    try:
+        from rag import get_rag_store
+
+        get_rag_store().clear_role(r)
+    except Exception:
+        pass
+
+    return {"status": "deleted", "role": r}
 
 
 @router.post("/api/roles")

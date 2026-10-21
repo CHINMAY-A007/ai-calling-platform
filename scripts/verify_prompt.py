@@ -1,5 +1,5 @@
 import sqlite3
-conn = sqlite3.connect("/opt/data-edge/Data-Edge/backend/data/aicall.db")
+conn = sqlite3.connect("/opt/data-edge/AICall/backend/data/aicall.db")
 cols = conn.execute("PRAGMA table_info(role_state)").fetchall()
 print("role_state columns:")
 for c in cols:

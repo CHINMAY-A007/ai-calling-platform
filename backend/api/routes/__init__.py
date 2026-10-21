@@ -1,4 +1,4 @@
-﻿from .health import router as health_router
+from .health import router as health_router
 from .ui import router as ui_router
 from .vobiz import router as vobiz_router
 from .vobiz_recordings import router as vobiz_recordings_router
@@ -15,4 +15,7 @@ from .callbacks import router as callbacks_router
 from .events import router as events_router
 from .notifications import router as notifications_router
 from .dashboard_api import router as dashboard_api_router
+from .tenant_auth import router as tenant_auth_router
+from .campaign_workspace import router as campaign_workspace_router
+from .mcp import router as mcp_router
 

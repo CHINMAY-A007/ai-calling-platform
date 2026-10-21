@@ -125,7 +125,7 @@ def set_selected_outbound_number(role: str, phone: str) -> None:
         val = (phone or "all").strip()
         conn.execute(
             "INSERT INTO app_meta (key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             (f"selected_phone:{r}", val),
         )
     except Exception as e:

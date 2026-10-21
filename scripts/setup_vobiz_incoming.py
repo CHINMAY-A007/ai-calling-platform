@@ -55,18 +55,18 @@ async def main():
     app = None
     for a in existing:
         friendly = a.get("app_name", "") or a.get("friendly_name", "")
-        if "ServiceCenter" in friendly and "Incoming" in friendly:
+        if "AICall" in friendly and "Incoming" in friendly:
             app = a
             print(f"  Found existing application: {friendly} (id={a.get('app_id', '?')})")
             break
 
     if not app:
         # Create a new application
-        print("Creating new Vobiz Application 'Demo Motors Incoming'...")
+        print("Creating new Vobiz Application 'AICall Auto Link Incoming'...")
         result = await create_application(
             AUTH_ID,
             AUTH_TOKEN,
-            friendly_name="Demo Motors Incoming",
+            friendly_name="AICall Auto Link Incoming",
             voice_url=INCOMING_URL,
             voice_method="POST",
             hangup_url=HANGUP_URL,

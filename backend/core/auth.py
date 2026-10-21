@@ -52,7 +52,7 @@ def _resolve_jwt_secret() -> str:
         if txt:
             return txt
     except OSError as e:
-        ephemeral = hashlib.sha256(f"VERN_JWT_EPHEMERAL-{time.time()}".encode()).hexdigest()
+        ephemeral = hashlib.sha256(f"AICALL_JWT_EPHEMERAL-{time.time()}".encode()).hexdigest()
         logger.error(
             "JWT_SECRET_KEY unset and cannot write {}; using ephemeral JWT secret (tokens break on restart): {}",
             secrets_path,
@@ -60,7 +60,7 @@ def _resolve_jwt_secret() -> str:
         )
         return ephemeral
 
-    ephemeral = hashlib.sha256(f"VERN_JWT_EPHEMERAL-{time.time()}".encode()).hexdigest()
+    ephemeral = hashlib.sha256(f"AICALL_JWT_EPHEMERAL-{time.time()}".encode()).hexdigest()
     logger.error(
         ".jwt_secret empty after race — using ephemeral JWT secret; set JWT_SECRET_KEY or retry."
     )
@@ -100,7 +100,7 @@ _VALID_USERS = {
         "password_hash": b"$2b$12$RMCIHT.O24Avwb4VfXxn9u39Qask7XxrQXK4nfJyQkJz4VlEzzQVO",
         "role": "sales_1",
     },
-    "admin@aicall.com": {
+    "admin@aicall.ai": {
         # AICall@2026
         "password_hash": b"$2b$12$Y7WS94n7jx9Dl19YWc4k9udK//XY8Tdh0kN/4AteWuHpR2FjdA6Je",
         "role": "sales_1",
@@ -222,8 +222,17 @@ async def get_current_user(
             return {
                 "email": payload.get("email"),
                 "role": payload.get("role"),
+                "tenant_id": payload.get("tenant_id") or "",
+                "user_id": payload.get("user_id"),
             }
-        return {"email": OPEN_ACCESS_EMAIL, "role": "sales_1"}
+        from core.tenancy import current_tenant_id
+
+        return {
+            "email": OPEN_ACCESS_EMAIL,
+            "role": "sales_1",
+            "tenant_id": current_tenant_id(),
+            "user_id": None,
+        }
 
     if not credentials:
         raise HTTPException(status_code=401, detail="Not authenticated")
@@ -235,6 +244,8 @@ async def get_current_user(
     return {
         "email": payload.get("email"),
         "role": payload.get("role"),
+        "tenant_id": payload.get("tenant_id") or "",
+        "user_id": payload.get("user_id"),
     }
 
 
@@ -245,15 +256,36 @@ async def get_current_user_optional(
     if credentials:
         payload = _decode_jwt(credentials.credentials)
         if payload:
-            return {"email": payload.get("email"), "role": payload.get("role")}
+            return {
+                "email": payload.get("email"),
+                "role": payload.get("role"),
+                "tenant_id": payload.get("tenant_id") or "",
+                "user_id": payload.get("user_id"),
+            }
     if not AUTH_REQUIRED:
-        return {"email": OPEN_ACCESS_EMAIL, "role": "sales_1"}
+        from core.tenancy import current_tenant_id
+
+        return {
+            "email": OPEN_ACCESS_EMAIL,
+            "role": "sales_1",
+            "tenant_id": current_tenant_id(),
+            "user_id": None,
+        }
     return None
 
 
-def create_token(email: str, role: str) -> dict:
-    """Create a JWT token and return it."""
-    token = _encode_jwt({"email": email, "role": role})
+def create_token(email: str, role: str, tenant_id: str = "", user_id=None) -> dict:
+    """Create a JWT token and return it.
+
+    The token carries the tenant, so every request is scoped without the
+    client having to name the tenant anywhere.
+    """
+    payload = {"email": email, "role": role}
+    if tenant_id:
+        payload["tenant_id"] = tenant_id
+    if user_id is not None:
+        payload["user_id"] = user_id
+    token = _encode_jwt(payload)
     return {"token": token, "expires_in": TOKEN_EXPIRY_HOURS * 3600}
 
 

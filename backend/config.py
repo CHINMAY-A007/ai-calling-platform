@@ -218,7 +218,7 @@ class Settings:
     # Opening/greeting line for outbound calls
     vobiz_opening_line_default: str = os.getenv("VOBIZ_OPENING_LINE_DEFAULT", "").strip()
 
-    # Demo — auto book discovery call + WhatsApp Meet link (aicall / Interested only)
+    # AICall — auto book discovery call + WhatsApp Meet link (aicall / Interested only)
     whatsapp_proxy_enabled: bool = _b("WHATSAPP_PROXY_ENABLED", False)
     whatsapp_proxy_url: str = os.getenv("WHATSAPP_PROXY_URL", "http://127.0.0.1:3001").strip()
     whatsapp_proxy_secret: str = os.getenv("WHATSAPP_PROXY_SECRET", "").strip()
@@ -230,7 +230,7 @@ class Settings:
     whatsapp_inbound_leads_enabled: bool = _b("WHATSAPP_INBOUND_LEADS_ENABLED", True)
     whatsapp_auto_dial_demo: bool = _b("WHATSAPP_AUTO_DIAL_DEMO", False)
 
-    # Demo WhatsApp QR / wa.me link
+    # AICall WhatsApp QR / wa.me link
     demo_whatsapp_number: str = os.getenv("DEMO_WHATSAPP_NUMBER", "").strip()
     demo_whatsapp_qr_message: str = os.getenv("DEMO_WHATSAPP_QR_MESSAGE", "").strip()
 

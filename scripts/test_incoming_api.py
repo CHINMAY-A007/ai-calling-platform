@@ -3,7 +3,7 @@ import urllib.request, json
 # Test API
 req = urllib.request.Request(
     'http://127.0.0.1:8000/api/login',
-    data=json.dumps({"password": "ServiceCenter@123"}).encode(),
+    data=json.dumps({"password": "AICall@123"}).encode(),
     headers={'Content-Type': 'application/json'},
     method='POST'
 )

@@ -436,7 +436,7 @@ Old names must not be visible to a user at any point, even during the overlap.
 
 ## 10. Rebrand checklist
 
-Every trace of AICall, AICall, AICall and Demo Motors goes, across UI text, page titles,
+Every trace of AICall, AICall, AICall and AICall goes, across UI text, page titles,
 footer, strapline, emails, error messages, favicons, images, fonts, code strings, comments, docs,
 container and compose names, env keys, seed data, default tenant names and sample prompts that
 name another business. The file list is SYSTEM_MAP section 13 and is the working checklist.

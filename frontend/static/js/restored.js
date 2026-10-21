@@ -860,7 +860,7 @@ function renderTranscript(rawText, opts) {
 }
 
 function getAgentNameForRole(role) {
-    return 'Demo Motors';
+    return 'AICall Auto Link';
 }
 
 function renderTranscriptTo(transEl, rawText, opts) {

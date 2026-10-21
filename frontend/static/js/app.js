@@ -40,13 +40,13 @@ function _loginRole() {
     return normalizeRole(localStorage.getItem('aicall_role') || 'sales_1');
 }
 
-function _isDataEdgeCounselorSession() {
+function _isAICallCounselorSession() {
     return _loginRole() === 'sales_1';
 }
 
 /** After login, align UI + storage with JWT so stale ``aicall_role=sellers`` cannot hijack the dashboard. */
 function _applyLockedLoginRole() {
-    const sess = window.__VERN_SESSION__;
+    const sess = window.__AICALL_SESSION__;
     if (sess && sess.dashboard_role && (!sess.can_switch_roles || sess.locked)) {
         currentRole = normalizeRole(sess.dashboard_role);
         localStorage.setItem('aicall_role', currentRole);
@@ -80,7 +80,7 @@ function _updateRoleToggleVisibility() {
 }
 
 function roleFriendlyName(role) {
-    return 'Demo Motors';
+    return 'AICall Auto Link';
 }
 
 async function switchRole(role) {
@@ -675,7 +675,7 @@ document.addEventListener('DOMContentLoaded', () => {
             currentRole = _initialConsoleRole();
         }
         _applyLockedLoginRole();
-        if (!window.__VERN_SESSION__) {
+        if (!window.__AICALL_SESSION__) {
             currentRole = _initialConsoleRole();
             _applyLockedLoginRole();
         }
@@ -807,7 +807,7 @@ function updateRoleLabels() {
     });
 
     const badge = document.getElementById('role-badge');
-    const sess = window.__VERN_SESSION__;
+    const sess = window.__AICALL_SESSION__;
     if (badge) {
         const company = normalizeRole(currentRole) === 'sales_2' ? 'AICall' : 'AICall';
         badge.innerHTML = '<span style="font-size:10px;opacity:0.7;">' + company + '</span>';

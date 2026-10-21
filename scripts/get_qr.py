@@ -3,7 +3,7 @@ import urllib.request, json, base64, os
 # Get QR from OpenWA
 api_key = "REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 session_id = "00000000-0000-0000-0000-000000000002"
-out_dir = "/opt/data-edge/Data-Edge/frontend/static"
+out_dir = "/opt/data-edge/AICall/frontend/static"
 
 req = urllib.request.Request(
     f"http://127.0.0.1:2785/api/sessions/{session_id}/qr",

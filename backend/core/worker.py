@@ -688,7 +688,7 @@ def _read_transcript_jsonl(role: str, log_id: str) -> str:
         for legacy_base in (
             "/root/aicall/backend/data",
             "/root/aicall/agent/data",
-            "/root/DataEdge/backend/data",
+            "/root/AICall/backend/data",
         ):
             _add_log_dir(legacy_base, date_hint)
 
@@ -1976,6 +1976,8 @@ async def _campaign_sub_worker_role(role: str, phone_number: str, phone_index: i
 
     while True:
         try:
+            from core.tenancy import ensure_tenant_context
+            ensure_tenant_context()
             if not _CAMPAIGN_TASKS.get(role):
                 logger.info(f"Campaign task cancelled for {role} (sub-worker {phone_index}).")
                 break
@@ -2596,6 +2598,8 @@ async def _scheduler_loop():
     _last_quiet_hours_state = None
     while True:
         try:
+            from core.tenancy import ensure_tenant_context
+            ensure_tenant_context()
             now = time.time()
 
             try:

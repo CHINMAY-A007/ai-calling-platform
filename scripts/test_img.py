@@ -33,7 +33,7 @@ body2 = json.dumps({
     "chatId": "919999999999@c.us",
     "base64": png_b64,
     "mimetype": "application/pdf",
-    "filename": "Demo_Brochure.pdf"
+    "filename": "AICall_Brochure.pdf"
 }).encode()
 
 req2 = urllib.request.Request(
