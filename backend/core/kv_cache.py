@@ -117,7 +117,7 @@ def invalidate_cross_vps() -> None:
 
 
 def invalidate_role(role: str) -> None:
-    """Remove cached entries for a given role (e.g. ``campaign_state:service_center``)."""
+    """Remove cached entries for a given role (e.g. ``campaign_state:sales_1``)."""
     prefix = f"campaign_state:{role}"
     _lock.acquire()
     try:

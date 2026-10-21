@@ -23,7 +23,7 @@ for r in rows:
     print(f"  id={r[0]} role={r[1]} phone={r[2]} name={r[3]} log_id={r[4]} status={r[5]}")
 
 print("\n=== LEAD COUNTS ===")
-for role in ["service_center", "sales_1", "sales_2"]:
+for role in ["sales_1", "sales_2"]:
     total = conn.execute("SELECT COUNT(*) FROM leads WHERE role=?", (role,)).fetchone()[0]
     called = conn.execute("SELECT COUNT(*) FROM leads WHERE role=? AND (status='completed' OR status='interested' OR status='not_interested' OR status='callback_scheduled')", (role,)).fetchone()[0]
     print(f"  {role}: total={total}, called={called}")

@@ -3,7 +3,7 @@
 Per-role calling windows:
   - sales_1 (AICall): calls allowed 11:00–17:00 local only (quiet outside)
   - sales_2 (AICall): calls allowed 09:30–18:30 local only (quiet outside)
-  - any other role (service_center, …): unchanged global quiet window 19:30–09:30 local
+  - any other role (any other role): unchanged global quiet window 19:30–09:30 local
 """
 
 from __future__ import annotations

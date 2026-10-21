@@ -237,7 +237,7 @@ async def whatsapp_send_dummy(payload: dict):
     phone = (payload.get("phone") or "").strip()
     if not phone:
         raise HTTPException(status_code=400, detail="phone is required")
-    result = await send_whatsapp_project_details(phone, "Test — Demo Service Center Details")
+    result = await send_whatsapp_project_details(phone, "Test — Project Details")
     if not result.get("sent"):
         raise HTTPException(status_code=502, detail=result.get("error", "send failed"))
     return {"status": "ok", "result": result}
@@ -252,7 +252,7 @@ async def whatsapp_send_details(payload: dict):
     phone = (payload.get("phone") or "").strip()
     if not phone:
         raise HTTPException(status_code=400, detail="phone is required")
-    summary = (payload.get("summary") or "Demo Service Center — Service Details").strip()
+    summary = (payload.get("summary") or "Project details").strip()
     result = await send_whatsapp_project_details(phone, summary)
     if not result.get("sent"):
         raise HTTPException(status_code=502, detail=result.get("error", "send failed"))

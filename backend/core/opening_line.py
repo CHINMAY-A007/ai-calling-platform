@@ -20,7 +20,7 @@ def packaged_fallback_greeting(role: str) -> str:
 
     ``VOBIZ_OPENING_LINE_DEFAULT`` (when set) overrides the packaged per-role
     opener so a deployment can ship a client-specific greeting without editing
-    code — e.g. the AICall Example insurance line.
+    code — e.g. the configured insurance line.
     """
     try:
         from config import settings
