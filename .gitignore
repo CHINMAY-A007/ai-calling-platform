@@ -35,3 +35,7 @@ desktop.ini
 # ── Local ops scratch ───────────────────────────────────────────────────────
 _create_agents.ps1
 *.log
+
+# Duplicates of scripts/ and tests/ that get copied into the container
+backend/scripts/
+backend/tests/
