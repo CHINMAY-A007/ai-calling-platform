@@ -25,6 +25,8 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY backend /app/backend
 COPY frontend /app/frontend
+# Tests live outside backend/ because backend/ is bind mounted at runtime.
+COPY tests /app/tests
 
 WORKDIR /app/backend
 

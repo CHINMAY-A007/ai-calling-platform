@@ -298,7 +298,7 @@ something to show. It uses the reserved 555-01xx phone range, and it is removed 
 ### 6. Tests
 
 ```bash
-docker exec aicall-bridge sh -c "cd /app/backend && python tests/test_tenancy.py"
+docker exec aicall-bridge python /app/tests/test_tenancy.py
 ```
 
 Proves that tenant A cannot read or write tenant B, including prompt state, notifications,
