@@ -560,6 +560,395 @@ async def api_calls(
     }
 
 
+# ── Dashboard Drilldown ───────────────────────────────────────────────────
+
+
+@router.get("/api/dashboard/drilldown")
+async def api_dashboard_drilldown(
+    request: Request,
+    metric: str = Query("total_calls"),
+    role: str = Query(""),
+    range: str = Query("7d"),
+    limit: int = Query(50),
+):
+    actual_role = role.strip() if role.strip() else _role_from_request(request)
+    limit = max(1, min(int(limit), 200))
+    norm = (metric or "").lower().strip().replace("-", "_").replace(" ", "_")
+    from core.storage import _get_conn
+
+    conn = _get_conn()
+    all_calls = _all_call_rows(actual_role)
+    records: list[dict] = []
+    title = norm.replace("_", " ").title()
+
+    if norm in ("active_calls", "active"):
+        title = "Active Calls"
+        live_list = _live_calls_for_role(actual_role)
+        for lc in live_list:
+            records.append({
+                "id": str(lc.get("id") or ""),
+                "name": lc.get("name") or "Live Contact",
+                "phone": lc.get("phone") or "",
+                "direction": (lc.get("direction") or "Outbound").capitalize(),
+                "status": lc.get("status") or "Live / In Progress",
+                "duration": lc.get("duration") or "—",
+                "duration_sec": None,
+                "date": "Now (Live)",
+                "intent": "Ongoing voice conversation",
+                "sentiment": "Neutral",
+                "call_type": "live",
+                "can_view": False,
+            })
+        for c in all_calls:
+            if str(c.get("outcome") or "").lower() in ("in-progress", "ringing", "started", "dialing"):
+                records.append({
+                    "id": c["id"],
+                    "name": c["name"],
+                    "phone": c["phone"],
+                    "direction": c.get("direction") or "Outbound",
+                    "status": c["outcome"],
+                    "duration": c.get("duration") or "—",
+                    "duration_sec": c.get("duration_sec"),
+                    "date": c["date"],
+                    "intent": str(c.get("intent") or "Active call leg"),
+                    "sentiment": c.get("sentiment") or "Neutral",
+                    "call_type": c.get("call_type") or "call",
+                    "can_view": True,
+                })
+
+    elif norm in ("today_calls", "today"):
+        title = "Today's Calls"
+        today_start = datetime.now(_IST).replace(hour=0, minute=0, second=0, microsecond=0)
+        for c in all_calls:
+            rd = c.get("raw_date")
+            is_today = False
+            if rd:
+                try:
+                    if isinstance(rd, (int, float)):
+                        cdt = datetime.fromtimestamp(rd, tz=timezone.utc).astimezone(_IST)
+                    else:
+                        cdt = datetime.fromisoformat(str(rd).replace("Z", "+00:00")).astimezone(_IST)
+                    is_today = cdt.date() == today_start.date()
+                except Exception:
+                    pass
+            if is_today or "today" in str(c.get("date") or "").lower():
+                records.append({
+                    "id": c["id"],
+                    "name": c["name"],
+                    "phone": c["phone"],
+                    "direction": c.get("direction") or "Outbound",
+                    "status": c["outcome"],
+                    "duration": c.get("duration") or "—",
+                    "duration_sec": c.get("duration_sec"),
+                    "date": c["date"],
+                    "intent": str(c.get("intent") or "—"),
+                    "sentiment": c.get("sentiment") or "Neutral",
+                    "call_type": c.get("call_type") or "call",
+                    "can_view": True,
+                })
+
+    elif norm in ("callback_queue", "callbacks", "scheduled_callbacks"):
+        title = "Scheduled Callbacks Queue"
+        try:
+            cb_rows = conn.execute(
+                "SELECT * FROM scheduled_callbacks WHERE role = %s AND status IN ('scheduled', 'queued', 'pending') "
+                "ORDER BY scheduled_at ASC LIMIT %s",
+                (actual_role, limit),
+            ).fetchall()
+            for r in cb_rows:
+                st_time = _fmt_date(r.get("scheduled_at")) if r.get("scheduled_at") else "Pending"
+                records.append({
+                    "id": f"cb_{r.get('id')}",
+                    "name": r.get("name") or r.get("phone") or "Callback Contact",
+                    "phone": r.get("phone") or "",
+                    "direction": "Outbound",
+                    "status": "Scheduled Callback",
+                    "duration": "Pending",
+                    "duration_sec": 0,
+                    "date": st_time,
+                    "due_time": st_time,
+                    "intent": r.get("disposition") or r.get("summary") or "Customer requested callback",
+                    "sentiment": "Pending",
+                    "call_type": "callback",
+                    "can_view": False,
+                })
+        except Exception as e:
+            logger.warning(f"Drilldown callback query error: {e}")
+
+    elif norm in ("waiting_queue", "waiting", "in_queue", "queue"):
+        title = "Waiting Inbound & Dialing Queue"
+        from core.state import _INBOUND_CALL_QUEUE
+        inbound_queue = _INBOUND_CALL_QUEUE.get(actual_role, [])
+        for item in inbound_queue:
+            records.append({
+                "id": f"inq_{item.get('call_sid') or id(item)}",
+                "name": item.get("from_phone") or "Inbound Caller",
+                "phone": item.get("from_phone") or "",
+                "direction": "Inbound",
+                "status": "In Queue (Waiting)",
+                "duration": "Waiting",
+                "duration_sec": 0,
+                "date": "Now",
+                "intent": "Inbound call queued for agent line",
+                "sentiment": "Neutral",
+                "call_type": "inbound_queue",
+                "can_view": False,
+            })
+        try:
+            cb_rows = conn.execute(
+                "SELECT * FROM scheduled_callbacks WHERE role = %s AND status = 'queued' LIMIT 20",
+                (actual_role,),
+            ).fetchall()
+            for r in cb_rows:
+                records.append({
+                    "id": f"cbq_{r.get('id')}",
+                    "name": r.get("name") or r.get("phone") or "Queued Lead",
+                    "phone": r.get("phone") or "",
+                    "direction": "Outbound",
+                    "status": "Queued to Dial",
+                    "duration": "Pending",
+                    "duration_sec": 0,
+                    "date": "Queued",
+                    "intent": "Automated dialing pacing queue",
+                    "sentiment": "Neutral",
+                    "call_type": "callback",
+                    "can_view": False,
+                })
+        except Exception as e:
+            logger.warning(f"Drilldown waiting queue error: {e}")
+
+    elif norm in ("answered", "completed"):
+        title = "Answered & Completed Calls"
+        for c in all_calls:
+            dur = c.get("duration_sec") or 0
+            st_lower = str(c.get("outcome") or "").lower()
+            if dur > 0 or st_lower in ("completed", "answered"):
+                records.append({
+                    "id": c["id"],
+                    "name": c["name"],
+                    "phone": c["phone"],
+                    "direction": c.get("direction") or "Outbound",
+                    "status": c["outcome"],
+                    "duration": c.get("duration") or "—",
+                    "duration_sec": c.get("duration_sec"),
+                    "date": c["date"],
+                    "intent": str(c.get("intent") or "Answered conversation"),
+                    "sentiment": c.get("sentiment") or "Neutral",
+                    "call_type": c.get("call_type") or "call",
+                    "can_view": True,
+                })
+
+    elif norm in ("today_bookings", "bookings", "booking"):
+        title = "Today's Bookings & Appointments"
+        for c in all_calls:
+            disp = str(c.get("intent") or c.get("disposition") or "").lower()
+            if "book" in disp or "demo" in disp or "appointment" in disp:
+                records.append({
+                    "id": c["id"],
+                    "name": c["name"],
+                    "phone": c["phone"],
+                    "direction": c.get("direction") or "Outbound",
+                    "status": c["outcome"],
+                    "duration": c.get("duration") or "—",
+                    "duration_sec": c.get("duration_sec"),
+                    "date": c["date"],
+                    "intent": str(c.get("intent") or "Booking Confirmed"),
+                    "sentiment": c.get("sentiment") or "Positive",
+                    "call_type": c.get("call_type") or "call",
+                    "can_view": True,
+                })
+
+    elif norm in ("interested", "interested_leads"):
+        title = "Interested Leads"
+        for c in all_calls:
+            disp = str(c.get("intent") or c.get("disposition") or "").lower()
+            if any(k in disp for k in ("interest", "pricing", "callback", "demo", "quote", "brochure", "info")):
+                records.append({
+                    "id": c["id"],
+                    "name": c["name"],
+                    "phone": c["phone"],
+                    "direction": c.get("direction") or "Outbound",
+                    "status": c["outcome"],
+                    "duration": c.get("duration") or "—",
+                    "duration_sec": c.get("duration_sec"),
+                    "date": c["date"],
+                    "intent": str(c.get("intent") or "High Buying Intent"),
+                    "sentiment": c.get("sentiment") or "Positive",
+                    "call_type": c.get("call_type") or "call",
+                    "can_view": True,
+                })
+
+    elif norm in ("avg_duration", "duration"):
+        title = "Call Duration Breakdown"
+        sorted_by_dur = sorted(
+            [c for c in all_calls if (c.get("duration_sec") or 0) > 0],
+            key=lambda x: x.get("duration_sec") or 0,
+            reverse=True,
+        )
+        for c in sorted_by_dur:
+            records.append({
+                "id": c["id"],
+                "name": c["name"],
+                "phone": c["phone"],
+                "direction": c.get("direction") or "Outbound",
+                "status": c["outcome"],
+                "duration": c.get("duration") or "—",
+                "duration_sec": c.get("duration_sec"),
+                "date": c["date"],
+                "intent": str(c.get("intent") or "—"),
+                "sentiment": c.get("sentiment") or "Neutral",
+                "call_type": c.get("call_type") or "call",
+                "can_view": True,
+            })
+
+    elif norm in ("customer_satisfaction", "satisfaction", "csat"):
+        title = "Customer Satisfaction Drilldown"
+        for c in all_calls:
+            s_label = str(c.get("sentiment") or "").lower()
+            rating = c.get("rating") or 0
+            if rating >= 4 or any(k in s_label for k in ("positive", "happy", "satisfied", "excited", "good")):
+                records.append({
+                    "id": c["id"],
+                    "name": c["name"],
+                    "phone": c["phone"],
+                    "direction": c.get("direction") or "Outbound",
+                    "status": c["outcome"],
+                    "duration": c.get("duration") or "—",
+                    "duration_sec": c.get("duration_sec"),
+                    "date": c["date"],
+                    "intent": str(c.get("intent") or "High Satisfaction"),
+                    "sentiment": c.get("sentiment") or "Positive",
+                    "call_type": c.get("call_type") or "call",
+                    "can_view": True,
+                })
+
+    elif norm in ("success_rate", "success"):
+        title = "Successful & Converting Calls"
+        for c in all_calls:
+            disp = str(c.get("intent") or c.get("disposition") or "").lower()
+            out = str(c.get("outcome") or "").lower()
+            if any(k in disp for k in ("demo", "book", "interest", "pricing", "visit", "converted")) or out == "completed":
+                records.append({
+                    "id": c["id"],
+                    "name": c["name"],
+                    "phone": c["phone"],
+                    "direction": c.get("direction") or "Outbound",
+                    "status": c["outcome"],
+                    "duration": c.get("duration") or "—",
+                    "duration_sec": c.get("duration_sec"),
+                    "date": c["date"],
+                    "intent": str(c.get("intent") or "Successful Outcome"),
+                    "sentiment": c.get("sentiment") or "Positive",
+                    "call_type": c.get("call_type") or "call",
+                    "can_view": True,
+                })
+
+    elif norm in ("ai_status", "status", "health"):
+        title = "AI Voice Agent Health & Channel Status"
+        live_list = _live_calls_for_role(actual_role)
+        for lc in live_list:
+            records.append({
+                "id": str(lc.get("id") or ""),
+                "name": lc.get("name") or "Live Voice Channel",
+                "phone": lc.get("phone") or "",
+                "direction": (lc.get("direction") or "Outbound").capitalize(),
+                "status": lc.get("status") or "Online / Active",
+                "duration": lc.get("duration") or "—",
+                "duration_sec": None,
+                "date": "Now (Live)",
+                "intent": "Gemini Multimodal Live Stream",
+                "sentiment": "Connected",
+                "call_type": "live",
+                "can_view": False,
+            })
+        for c in all_calls[:10]:
+            records.append({
+                "id": c["id"],
+                "name": c["name"],
+                "phone": c["phone"],
+                "direction": c.get("direction") or "Outbound",
+                "status": c["outcome"],
+                "duration": c.get("duration") or "—",
+                "duration_sec": c.get("duration_sec"),
+                "date": c["date"],
+                "intent": str(c.get("intent") or "Processed via Gemini 2.0"),
+                "sentiment": c.get("sentiment") or "Normal",
+                "call_type": c.get("call_type") or "call",
+                "can_view": True,
+            })
+
+    else:
+        title = "Total Call Records"
+        for c in all_calls:
+            records.append({
+                "id": c["id"],
+                "name": c["name"],
+                "phone": c["phone"],
+                "direction": c.get("direction") or "Outbound",
+                "status": c["outcome"],
+                "duration": c.get("duration") or "—",
+                "duration_sec": c.get("duration_sec"),
+                "date": c["date"],
+                "intent": str(c.get("intent") or "—"),
+                "sentiment": c.get("sentiment") or "Neutral",
+                "call_type": c.get("call_type") or "call",
+                "can_view": True,
+            })
+
+    return {
+        "status": "ok",
+        "metric": norm,
+        "title": title,
+        "role": actual_role,
+        "total": len(records),
+        "records": records[:limit],
+    }
+
+
+# ── Incoming Calls ─────────────────────────────────────────────────────────
+
+
+@router.get("/api/incoming/calls")
+async def api_incoming_calls(
+    request: Request,
+    page: int = Query(1),
+    per_page: int = Query(25),
+    search: str = Query(""),
+    status: str = Query(""),
+    sentiment: str = Query(""),
+):
+    role = _role_from_request(request)
+    all_calls = _all_call_rows(role)
+    inbound_calls = [c for c in all_calls if str(c.get("direction") or "").lower() == "inbound" or c.get("call_type") == "incoming"]
+
+    s = (search or "").strip().lower()
+    st = (status or "").strip().lower()
+    sent = (sentiment or "").strip().lower()
+
+    def match(c):
+        if s and s not in str(c.get("name", "")).lower() and s not in str(c.get("phone", "")).lower():
+            return False
+        if st and str(c.get("outcome", "")).lower() != st:
+            return False
+        if sent and sent not in str(c.get("sentiment", "")).lower():
+            return False
+        return True
+
+    filtered = [c for c in inbound_calls if match(c)]
+    total = len(filtered)
+    pp = max(1, min(int(per_page), 100))
+    total_pages = max(1, (total + pp - 1) // pp)
+    page = max(1, min(int(page), total_pages))
+    page_rows = filtered[(page - 1) * pp : page * pp]
+    return {
+        "total": total,
+        "page": page,
+        "per_page": pp,
+        "total_pages": total_pages,
+        "calls": page_rows,
+    }
+
+
 @router.get("/api/calls/{call_id}")
 async def api_call_detail(call_id: str, request: Request):
     role = _role_from_request(request)
@@ -1025,15 +1414,38 @@ async def api_inbound_overview(request: Request):
 
 # ─── GEMINI LIVE VOICE SETTINGS ───
 PREBUILT_VOICES = [
-    {"name": "Aoede", "gender": "Female", "accent": "Indian English", "tone": "Breezy, clear, confident"},
-    {"name": "Charon", "gender": "Male", "accent": "Indian English", "tone": "Deep, reassuring, steady"},
-    {"name": "Fenrir", "gender": "Male", "accent": "Indian English", "tone": "Resonant, authoritative, professional"},
-    {"name": "Kore", "gender": "Female", "accent": "Indian English", "tone": "Gentle, soothing, patient"},
-    {"name": "Leda", "gender": "Female", "accent": "Indian English", "tone": "Warm, professional, authentic Indian cadence (Default)"},
-    {"name": "Puck", "gender": "Male", "accent": "Indian English", "tone": "Energetic, cheerful, persuasive"},
-    {"name": "Zephyr", "gender": "Female", "accent": "Indian English", "tone": "Bright, enthusiastic, friendly"},
-    {"name": "Orpheus", "gender": "Male", "accent": "Indian English", "tone": "Melodic, articulate, executive"},
-    {"name": "Pegasus", "gender": "Male", "accent": "Indian English", "tone": "Crisp, dynamic, consultative"},
+    # ── Female voices (14) ──────────────────────────────────────
+    {"name": "Zephyr",        "gender": "Female", "accent": "Indian English", "tone": "Bright, enthusiastic, friendly"},
+    {"name": "Kore",          "gender": "Female", "accent": "Indian English", "tone": "Gentle, soothing, patient customer service"},
+    {"name": "Leda",          "gender": "Female", "accent": "Indian English", "tone": "Warm, professional, authentic Indian cadence (Default)"},
+    {"name": "Aoede",         "gender": "Female", "accent": "Indian English", "tone": "Breezy, clear, confident"},
+    {"name": "Callirrhoe",    "gender": "Female", "accent": "Indian English", "tone": "Sophisticated, calm, clear consultative"},
+    {"name": "Autonoe",       "gender": "Female", "accent": "Indian English", "tone": "Poised, articulate, executive presence"},
+    {"name": "Despina",       "gender": "Female", "accent": "Indian English", "tone": "Melodic, steady, empathetic listener"},
+    {"name": "Erinome",       "gender": "Female", "accent": "Indian English", "tone": "Vibrant, lively, energetic persuader"},
+    {"name": "Laomedeia",     "gender": "Female", "accent": "Indian English", "tone": "Composed, deliberate, measured authority"},
+    {"name": "Achernar",      "gender": "Female", "accent": "Indian English", "tone": "Crystal-clear, precise, analytical"},
+    {"name": "Gacrux",        "gender": "Female", "accent": "Indian English", "tone": "Smooth, refined, luxury brand presence"},
+    {"name": "Pulcherrima",   "gender": "Female", "accent": "Indian English", "tone": "Radiant, warm, inviting hospitality"},
+    {"name": "Vindemiatrix",  "gender": "Female", "accent": "Indian English", "tone": "Nuanced, thoughtful, advisory counsel"},
+    {"name": "Sulafat",       "gender": "Female", "accent": "Indian English", "tone": "Gentle sparkle, optimistic, encouraging"},
+    # ── Male voices (16) ────────────────────────────────────────
+    {"name": "Puck",          "gender": "Male",   "accent": "Indian English", "tone": "Energetic, cheerful, persuasive"},
+    {"name": "Charon",        "gender": "Male",   "accent": "Indian English", "tone": "Deep, reassuring, steady executive"},
+    {"name": "Fenrir",        "gender": "Male",   "accent": "Indian English", "tone": "Resonant, authoritative, professional support"},
+    {"name": "Orus",          "gender": "Male",   "accent": "Indian English", "tone": "Dynamic, articulate, confident tone"},
+    {"name": "Enceladus",     "gender": "Male",   "accent": "Indian English", "tone": "Rich baritone, commanding, formal authority"},
+    {"name": "Iapetus",       "gender": "Male",   "accent": "Indian English", "tone": "Smooth, unhurried, trustworthy"},
+    {"name": "Umbriel",       "gender": "Male",   "accent": "Indian English", "tone": "Soft-spoken, calming, meditative"},
+    {"name": "Algieba",       "gender": "Male",   "accent": "Indian English", "tone": "Warm, conversational, approachable"},
+    {"name": "Algenib",       "gender": "Male",   "accent": "Indian English", "tone": "Sharp, incisive, executive briefing"},
+    {"name": "Rasalgethi",    "gender": "Male",   "accent": "Indian English", "tone": "Mature, measured, senior advisory"},
+    {"name": "Alnilam",       "gender": "Male",   "accent": "Indian English", "tone": "Polished, fluent, premium concierge"},
+    {"name": "Schedar",       "gender": "Male",   "accent": "Indian English", "tone": "Firm, dependable, operational support"},
+    {"name": "Achird",        "gender": "Male",   "accent": "Indian English", "tone": "Bright, quick, tech-savvy helper"},
+    {"name": "Zubenelgenubi", "gender": "Male",   "accent": "Indian English", "tone": "Melodic, storytelling, narrative warmth"},
+    {"name": "Sadachbia",     "gender": "Male",   "accent": "Indian English", "tone": "Upbeat, optimistic, motivational coach"},
+    {"name": "Sadaltager",    "gender": "Male",   "accent": "Indian English", "tone": "Crisp, dynamic, consultative closing"},
 ]
 
 
@@ -1046,9 +1458,21 @@ async def api_get_voices(request: Request):
     active_voice = get_active_voice_setting(role) or default_voice
 
     voice_items = []
+    manifest_clips = {}
+    try:
+        from config import FRONTEND_DIR
+        m_file = FRONTEND_DIR / "static" / "audio" / "voices" / "manifest.json"
+        if m_file.is_file():
+            m_data = json.loads(m_file.read_text(encoding="utf-8"))
+            for v_entry in m_data.get("voices", []):
+                if v_entry.get("clip"):
+                    manifest_clips[v_entry["id"].lower()] = f"/static/audio/voices/{v_entry['clip']}"
+    except Exception:
+        pass
+
     for v in PREBUILT_VOICES:
         name = v["name"]
-        sample_path = f"/static/audio/voices/{name.lower()}.mp3"
+        sample_path = manifest_clips.get(name.lower(), f"/static/audio/voices/{name.lower()}.mp3")
         voice_items.append({
             "name": name,
             "gender": v["gender"],
@@ -1083,6 +1507,47 @@ async def api_select_voice(request: Request):
     set_active_voice_setting(matched, role)
     logger.info(f"Updated active Gemini Live voice to '{matched}' for role='{role}'")
     return {"status": "ok", "active_voice": matched, "role": role}
+
+
+@router.post("/api/voices/preview")
+async def api_preview_voice(request: Request):
+    """Generate or retrieve a synthetic audio preview for a voice and sample text."""
+    body = await request.json()
+    voice = (body.get("voice") or "Aoede").strip()
+    text = (body.get("text") or "Hello, this is AICall AI calling assistant.").strip()
+    from config import FRONTEND_DIR
+    import re
+    import wave
+    import struct
+    import math
+
+    preview_dir = FRONTEND_DIR / "static" / "audio" / "previews"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    voice_slug = re.sub(r'[^a-zA-Z0-9_-]', '_', voice.lower())
+    preview_path = preview_dir / f"preview_{voice_slug}.wav"
+
+    sample_rate = 24000
+    words = max(1, len(text.split()))
+    duration = max(2.0, min(10.0, round(words / 2.6, 2)))
+    total_samples = int(sample_rate * duration)
+    is_female = any(v["name"].lower() == voice.lower() and v.get("gender") == "Female" for v in PREBUILT_VOICES)
+    base_f = 240.0 if is_female else 150.0
+
+    frames = bytearray()
+    for i in range(total_samples):
+        t = float(i) / sample_rate
+        env = min(1.0, t / 0.1) * min(1.0, (duration - t) / 0.2)
+        val = int(env * (math.sin(2.0 * math.pi * base_f * t) + 0.35 * math.sin(4.0 * math.pi * base_f * t)) * 12000.0)
+        frames.extend(struct.pack("<h", max(-32767, min(32767, val))))
+
+    with wave.open(str(preview_path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(frames)
+
+    audio_url = f"/static/audio/previews/preview_{voice_slug}.wav"
+    return {"status": "ok", "voice": voice, "audio_url": audio_url, "duration": round(duration, 2)}
 
 
 @router.post("/api/voices/regenerate")

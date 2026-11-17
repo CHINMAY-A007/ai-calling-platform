@@ -248,6 +248,12 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                 );
                 CREATE INDEX IF NOT EXISTS idx_cases_role ON cases(role);
                 CREATE INDEX IF NOT EXISTS idx_cases_active ON cases(role, active);
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT,
+                    updated_at TIMESTAMP WITH TIME ZONE DEFAULT now()
+                );
             """)
             conn.commit()
 
@@ -647,12 +653,35 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                         }
                         conn.execute(
                             f"UPDATE role_state SET vobiz_config = %s, updated_at = {_NOW_SQL} WHERE role = %s",
-                            (json.dumps(vobiz_config), role)
+                            (_prepare_vobiz_config_encrypted(vobiz_config), role)
                         )
                         conn.commit()
                         logger.info(f"??? Initialized role '{role}' in database")
                 else:
                     logger.info(f"??????  Preserving existing database configuration for role '{role}'")
+
+            # Credential Security: ensure all role_state vobiz_config tokens are encrypted at rest
+            try:
+                from core.encryption import is_encrypted, encrypt_secret
+                cur_v = conn.execute("SELECT role, vobiz_config FROM role_state")
+                for r_v in cur_v.fetchall():
+                    rcfg_str = r_v["vobiz_config"] or "{}"
+                    try:
+                        rcfg = json.loads(rcfg_str)
+                        if isinstance(rcfg, dict) and rcfg.get("auth_token"):
+                            tok = str(rcfg["auth_token"]).strip()
+                            if tok and not is_encrypted(tok):
+                                rcfg["auth_token"] = encrypt_secret(tok)
+                                conn.execute(
+                                    f"UPDATE role_state SET vobiz_config = %s, updated_at = {_NOW_SQL} WHERE role = %s",
+                                    (json.dumps(rcfg), r_v["role"]),
+                                )
+                                conn.commit()
+                                logger.info(f"Encrypted legacy plain-text auth_token at rest for role '{r_v['role']}'")
+                    except Exception:
+                        pass
+            except Exception as e:
+                logger.warning(f"Failed to check legacy vobiz credential encryption: {e}")
 
             # ?????? Startup migration: re-queue historically stuck failed/error leads ??????
             # Under the new persistent-retry policy, leads that were previously
@@ -702,17 +731,11 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
 
 
 def _get_conn() -> _Conn:
-    """Thread-local PostgreSQL connection (psycopg2 connections are bound to
-    the thread that created them, so every thread gets its own).
-
-    Autocommit is enabled: every statement commits immediately, matching the
-    implicit per-statement transactions of the original SQLite backend. This
-    prevents idle-in-transaction connections from piling up and blocking DDL
-    (schema init / ALTER migrations) with relation locks.
-    """
+    global _DB_PATH
     if not hasattr(_LOCAL, "conn") or _LOCAL.conn is None:
         if _DB_PATH is None:
-            raise RuntimeError("Database not initialized. Call init_db() first.")
+            from config import settings
+            _DB_PATH = settings.database_url
         raw = psycopg2.connect(
             _DB_PATH,
             connect_timeout=10,
@@ -872,6 +895,31 @@ def _is_campaign_globally_paused_sync() -> bool:
 
 # --- Role State ---
 
+def _load_vobiz_config_decrypted(raw_json: Optional[str]) -> dict:
+    try:
+        cfg = json.loads(raw_json or "{}")
+        if not isinstance(cfg, dict):
+            return {}
+        tok = cfg.get("auth_token")
+        if tok and isinstance(tok, str):
+            from core.encryption import decrypt_secret
+            cfg["auth_token"] = decrypt_secret(tok)
+        return cfg
+    except Exception:
+        return {}
+
+
+def _prepare_vobiz_config_encrypted(cfg: Optional[dict]) -> str:
+    if not cfg or not isinstance(cfg, dict):
+        return "{}"
+    copied = dict(cfg)
+    tok = copied.get("auth_token")
+    if tok and isinstance(tok, str):
+        from core.encryption import encrypt_secret
+        copied["auth_token"] = encrypt_secret(tok)
+    return json.dumps(copied)
+
+
 async def get_role_state(role: str) -> dict:
     return await asyncio.to_thread(_get_role_state_sync, role)
 
@@ -899,7 +947,7 @@ def _get_role_state_sync(role: str) -> dict:
         "prompt": row["prompt"] or "",
         "rag": row["rag"] or "",
         "delay_sec": float(fallback_delay if ds is None else ds),
-        "vobiz": json.loads(row["vobiz_config"] or "{}"),
+        "vobiz": _load_vobiz_config_decrypted(row["vobiz_config"]),
         "greeting_text": row["greeting_text"] or "",
         "prompt_parts": prompt_parts,
     }
@@ -923,7 +971,7 @@ def _save_role_state_sync(role: str, prompt: str = None, rag: str = None, vobiz_
         params.append(rag)
     if vobiz_config is not None:
         updates.append("vobiz_config = %s")
-        params.append(json.dumps(vobiz_config))
+        params.append(_prepare_vobiz_config_encrypted(vobiz_config))
     if delay_sec is not None:
         updates.append("delay_sec = %s")
         params.append(delay_sec)
@@ -3528,7 +3576,112 @@ async def claim_next_immediate_callback(role: str, now_epoch: float) -> dict | N
     return await asyncio.to_thread(_claim_next_immediate_callback_sync, role, now_epoch)
 
 
+def get_app_setting(key: str, default: str = "") -> str:
+    try:
+        conn = _get_conn()
+        row = conn.execute("SELECT value FROM app_settings WHERE key = %s", (key,)).fetchone()
+        if row and row["value"] is not None:
+            return str(row["value"])
+    except Exception as e:
+        logger.warning("get_app_setting failed for {}: {}", key, e)
+    return default
+
+
+def set_app_setting(key: str, value: str) -> None:
+    try:
+        conn = _get_conn()
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES (%s, %s, now()) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (key, value),
+        )
+        conn.commit()
+    except Exception as e:
+        logger.warning("set_app_setting failed for {}: {}", key, e)
+
+
+def get_live_voice(role: str = "") -> str:
+    """Resolution order for calls:
+    1. DB app_settings 'live_voice'
+    2. Role-specific env GEMINI_LIVE_VOICE_<ROLE>
+    3. Global env GEMINI_LIVE_VOICE
+    4. Fallback 'Leda'
+    """
+    db_val = get_app_setting("live_voice")
+    if db_val and db_val.strip():
+        return db_val.strip()
+
+    if role:
+        role_clean = role.strip().upper()
+        role_env = os.getenv(f"GEMINI_LIVE_VOICE_{role_clean}")
+        if role_env and role_env.strip():
+            return role_env.strip()
+
+    env_val = os.getenv("GEMINI_LIVE_VOICE")
+    if env_val and env_val.strip():
+        return env_val.strip()
+
+    return "Leda"
+
+
+def set_live_voice(voice: str, role: str = "") -> None:
+    """Save selected voice in DB app_settings, optionally sync role voice, and invalidate greeting audio."""
+    v = voice.strip()
+    set_app_setting("live_voice", v)
+    if role:
+        try:
+            conn = _get_conn()
+            conn.execute(
+                "INSERT INTO app_meta (key, value, updated_at) VALUES (%s, %s, now()) "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+                (f"active_voice:{role}", v),
+            )
+            conn.commit()
+        except Exception as e:
+            logger.warning("Failed to save active_voice for role {}: {}", role, e)
+    invalidate_cached_greetings()
+
+
+def get_voice_sample_text() -> str:
+    """Resolution order for sample text:
+    1. DB app_settings 'voice_sample_text'
+    2. env VOICE_SAMPLE_TEXT
+    3. Safe default line
+    """
+    db_text = get_app_setting("voice_sample_text")
+    if db_text and db_text.strip():
+        return db_text.strip()
+    env_text = os.getenv("VOICE_SAMPLE_TEXT")
+    if env_text and env_text.strip():
+        return env_text.strip()
+    return "Hello, thank you for calling AICall AI. I am here to assist you with your inquiry. How can I help you today?"
+
+
+def set_voice_sample_text(text: str) -> str:
+    """Store trimmed sample text and its sha256 hash in app_settings."""
+    import hashlib
+    t = text.strip()
+    h = hashlib.sha256(t.encode("utf-8")).hexdigest()
+    set_app_setting("voice_sample_text", t)
+    set_app_setting("voice_sample_text_hash", h)
+    return h
+
+
+def invalidate_cached_greetings() -> None:
+    """Invalidate all greeting PCM caches on disk and in memory so next call uses the selected voice."""
+    try:
+        from core.greeting_pcm import clear_all_greeting_caches
+        clear_all_greeting_caches()
+    except Exception as e:
+        logger.warning("invalidate_cached_greetings error: {}", e)
+
+
 def get_active_voice_setting(role: str) -> str | None:
+    # First check DB app_settings live_voice
+    db_voice = get_app_setting("live_voice")
+    if db_voice and db_voice.strip():
+        return db_voice.strip()
+
     conn = _get_conn()
     key = f"active_voice:{role}"
     row = conn.execute("SELECT value FROM app_meta WHERE key = %s", (key,)).fetchone()
@@ -3538,14 +3691,7 @@ def get_active_voice_setting(role: str) -> str | None:
 
 
 def set_active_voice_setting(voice: str, role: str) -> None:
-    conn = _get_conn()
-    key = f"active_voice:{role}"
-    conn.execute(
-        "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-        "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
-        (key, voice)
-    )
-    conn.commit()
+    set_live_voice(voice, role)
 
 
 def _claim_next_immediate_callback_sync(role: str, now_epoch: float) -> dict | None:

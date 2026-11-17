@@ -15,9 +15,12 @@ call ``POST /api/mcp/inbound/leads`` with the shared secret of the connector.
 """
 
 import inspect
+import ipaddress
 import json
+import socket
 import uuid
 from typing import Any, Callable, Optional
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -497,6 +500,7 @@ async def mcp_manifest(user: dict = Depends(get_current_user)):
 # ── inbound: a CRM that pushes leads to us ─────────────────────────────────
 
 class InboundLeads(BaseModel):
+    connector_id: str = ""
     campaign_id: str = ""
     secret: str = ""
     leads: list = []
@@ -505,9 +509,13 @@ class InboundLeads(BaseModel):
 @router.post("/api/mcp/inbound/leads")
 async def inbound_leads(data: InboundLeads):
     """Receive leads pushed by another CRM, authenticated by a connector secret."""
+    target_id = (data.connector_id or data.campaign_id or "").strip()
+    if not target_id:
+        raise HTTPException(status_code=400, detail="Connector ID or Campaign ID is required")
     conn = _conn()
     row = conn.execute(
-        "SELECT id, role, secret FROM mcp_connectors WHERE id = %s", (data.campaign_id or "",)
+        "SELECT id, campaign_id, secret FROM mcp_connectors WHERE id = %s OR campaign_id = %s",
+        (target_id, target_id),
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Unknown connector")
@@ -516,8 +524,11 @@ async def inbound_leads(data: InboundLeads):
         raise HTTPException(status_code=401, detail="That connector secret is not valid")
     if not data.leads:
         raise HTTPException(status_code=400, detail="No leads were sent")
+    campaign_id = connector.get("campaign_id") or data.campaign_id
+    if not campaign_id:
+        raise HTTPException(status_code=400, detail="No campaign is linked to this connector")
     result = _tool_import_leads(
-        {"email": "inbound"}, {"campaign_id": data.campaign_id, "leads": data.leads}
+        {"email": "inbound"}, {"campaign_id": campaign_id, "leads": data.leads}
     )
     return {"status": "accepted", **result}
 
@@ -552,12 +563,63 @@ async def list_connectors(user: dict = Depends(get_current_user)):
     return {"connectors": out}
 
 
+def validate_safe_url(url: str) -> None:
+    """Validate that an outbound MCP URL does not target loopback, private RFC 1918,
+    link-local, cloud metadata, or internal networks (SSRF defense)."""
+    if not url or not isinstance(url, str):
+        raise HTTPException(status_code=400, detail="A valid connector URL is required")
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https"):
+        raise HTTPException(status_code=400, detail="URL scheme must be http or https")
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise HTTPException(status_code=400, detail="Invalid connector URL: missing hostname")
+
+    host_lower = hostname.lower()
+    if (
+        host_lower in ("localhost", "127.0.0.1", "0.0.0.0", "::1", "metadata.google.internal", "instance-data", "metadata", "169.254.169.254")
+        or host_lower.endswith((".localhost", ".local", ".internal", ".lan", ".corp"))
+    ):
+        raise HTTPException(status_code=400, detail=f"Blocked target: hostname '{hostname}' is not permitted")
+
+    # If hostname is already an IP address, validate directly without DNS
+    try:
+        parsed_ip = ipaddress.ip_address(hostname.strip("[]"))
+        ips = {str(parsed_ip)}
+    except ValueError:
+        try:
+            addr_infos = socket.getaddrinfo(hostname, None)
+            ips = {ai[4][0] for ai in addr_infos}
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Could not resolve hostname '{hostname}': {e}")
+
+    for ip_str in ips:
+        try:
+            ip = ipaddress.ip_address(ip_str)
+            if (
+                ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_reserved
+                or ip.is_multicast
+                or ip.is_unspecified
+                or str(ip).startswith("169.254.")
+                or str(ip).startswith("100.64.")
+                or str(ip) == "100.100.100.200"
+            ):
+                raise HTTPException(status_code=400, detail=f"Blocked target IP: {ip} is in a restricted network range (SSRF defense)")
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid IP address resolved: {ip_str}")
+
+
 @router.post("/api/mcp/connectors")
 async def create_connector(data: ConnectorCreate, user: dict = Depends(get_current_user)):
     name = (data.name or "").strip()
     url = (data.url or "").strip()
     if not name or not url:
         raise HTTPException(status_code=400, detail="A connector needs a name and a URL")
+    validate_safe_url(url)
     connector_id = "mcp_" + uuid.uuid4().hex[:10]
     secret = data.secret or uuid.uuid4().hex
     conn = _conn()
@@ -587,10 +649,11 @@ async def delete_connector(connector_id: str, user: dict = Depends(get_current_u
 
 
 async def _remote_call(url: str, api_key: str, method: str, params: dict) -> dict:
+    validate_safe_url(url)
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    async with httpx.AsyncClient(timeout=20) as client:
+    async with httpx.AsyncClient(timeout=20, follow_redirects=False) as client:
         response = await client.post(
             url, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers=headers
         )
@@ -609,12 +672,15 @@ async def test_connector(connector_id: str, user: dict = Depends(get_current_use
     if not row:
         raise HTTPException(status_code=404, detail="That connector does not exist")
     item = dict(row) if isinstance(row, dict) else {}
+    validate_safe_url(item.get("url") or "")
     try:
         await _remote_call(
             item["url"], item.get("api_key") or "", "initialize",
             {"protocolVersion": MCP_PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": "aicall", "version": "1.0.0"}},
         )
         listed = await _remote_call(item["url"], item.get("api_key") or "", "tools/list", {})
+    except HTTPException:
+        raise
     except Exception as exc:
         conn.execute(
             "UPDATE mcp_connectors SET last_error = %s WHERE id = %s", (str(exc)[:400], connector_id)
@@ -639,15 +705,29 @@ async def sync_connector(connector_id: str, user: dict = Depends(get_current_use
     if not row:
         raise HTTPException(status_code=404, detail="That connector does not exist")
     item = dict(row) if isinstance(row, dict) else {}
+    validate_safe_url(item.get("url") or "")
+    campaign_id = (item.get("campaign_id") or "").strip()
+    if not campaign_id:
+        raise HTTPException(
+            status_code=400, detail="This connector is not linked to any campaign"
+        )
     tool = item.get("lead_tool") or ""
     if not tool:
-        listed = await _remote_call(item["url"], item.get("api_key") or "", "tools/list", {})
-        tools = ((listed or {}).get("result") or {}).get("tools") or []
-        for candidate in tools:
-            name = str(candidate.get("name") or "").lower()
-            if "lead" in name:
-                tool = candidate.get("name")
-                break
+        try:
+            listed = await _remote_call(item["url"], item.get("api_key") or "", "tools/list", {})
+            tools = ((listed or {}).get("result") or {}).get("tools") or []
+            for candidate in tools:
+                name = str(candidate.get("name") or "").lower()
+                if "lead" in name:
+                    tool = candidate.get("name")
+                    break
+        except HTTPException:
+            raise
+        except Exception as exc:
+            conn.execute(
+                "UPDATE mcp_connectors SET last_error = %s WHERE id = %s", (str(exc)[:400], connector_id)
+            )
+            raise HTTPException(status_code=400, detail=f"Could not reach that server: {exc}")
     if not tool:
         raise HTTPException(
             status_code=400, detail="Choose the tool on their server that returns leads"
@@ -655,6 +735,8 @@ async def sync_connector(connector_id: str, user: dict = Depends(get_current_use
     try:
         result = await _remote_call(item["url"], item.get("api_key") or "", "tools/call",
                                    {"name": tool, "arguments": {}})
+    except HTTPException:
+        raise
     except Exception as exc:
         conn.execute(
             "UPDATE mcp_connectors SET last_error = %s WHERE id = %s", (str(exc)[:400], connector_id)

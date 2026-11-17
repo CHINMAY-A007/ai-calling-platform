@@ -630,14 +630,10 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
         pass
 
     try:
+        from core.storage import get_live_voice
+        voice = get_live_voice(role)
         if sandbox_voice:
             voice = sandbox_voice
-        elif role == "sales_2" and (settings.gemini_live_voice_sales_2 or "").strip():
-            voice = settings.gemini_live_voice_sales_2.strip()
-        elif role == "sales_1" and (settings.gemini_live_voice_sales_1 or "").strip():
-            voice = settings.gemini_live_voice_sales_1.strip()
-        else:
-            voice = (settings.gemini_live_voice or "Leda").strip()
     except Exception:
         voice = "Leda"
 
@@ -694,6 +690,7 @@ async def _run_gemini_live(
                         "responseModalities": ["AUDIO"],
                         "speechConfig": {
                             "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}},
+                            "languageCode": "en-IN",
                         },
                     },
                     "tools": [

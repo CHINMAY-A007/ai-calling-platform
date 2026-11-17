@@ -72,7 +72,7 @@
     { group: 'Main', items: [
       { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
       { id: 'calls', label: 'Call History', icon: 'history' },
-      { id: 'conversations', label: 'Conversations', icon: 'chat' },
+      { id: 'incoming', label: 'Incoming Calls', icon: 'phone' },
       { id: 'live', label: 'Live Monitoring', icon: 'radio' },
       { id: 'campaigns', label: 'Campaigns', icon: 'campaign' },
       { id: 'makecall', label: 'Make a Call', icon: 'phone' }
@@ -243,6 +243,7 @@
   var PAGES = {};
 
   function go(page) {
+    if (page === 'conversations') page = 'calls';
     if (!PAGES[page]) page = 'dashboard';
     state.page = page;
     if (window.location.hash !== '#' + page) window.location.hash = page;
@@ -294,6 +295,23 @@
   }
 
   function parseTranscriptTurns(raw) {
+    if (Array.isArray(raw) && raw.length) {
+      return raw.map(function (item) {
+        if (typeof item === 'string') {
+          var m = item.match(/^(?:\[?(assistant|ai|bot|agent|representative|aicall)\]?|(?:\[?(prospect|user|customer|caller|lead|client)\]?))\s*[:\-]\s*(.*)$/i);
+          if (m) {
+            return { speaker: m[1] ? 'assistant' : 'prospect', text: m[3].trim() };
+          }
+          return { speaker: 'prospect', text: item.trim() };
+        }
+        var spk = String(item.speaker || item.role || item.type || '').toLowerCase();
+        var isAsst = spk === 'assistant' || spk === 'agent' || spk === 'bot' || spk === 'ai' || spk === 'aicall';
+        return {
+          speaker: isAsst ? 'assistant' : 'prospect',
+          text: String(item.text || item.content || item.message || '').trim()
+        };
+      }).filter(function (t) { return t.text; });
+    }
     if (!raw || typeof raw !== 'string') return [];
     var lines = raw.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
     var turns = [];
@@ -303,6 +321,18 @@
     var speakerRegex = /^(?:\[?(assistant|ai|bot|agent|representative|aicall)\]?|(?:\[?(prospect|user|customer|caller|lead|client)\]?))\s*[:\-]\s*(.*)$/i;
 
     lines.forEach(function (line) {
+      if (line.startsWith('{') && line.endsWith('}')) {
+        try {
+          var j = JSON.parse(line);
+          var r = String(j.role || j.speaker || j.type || '').toLowerCase();
+          var txt = j.content || j.text || j.message || '';
+          if (txt) {
+            var isAg = r === 'assistant' || r === 'agent' || r === 'bot' || r === 'ai';
+            turns.push({ speaker: isAg ? 'assistant' : 'prospect', text: String(txt).trim() });
+            return;
+          }
+        } catch (e) {}
+      }
       var match = line.match(speakerRegex);
       if (match) {
         if (currentSpeaker && currentText.length) {
@@ -465,81 +495,133 @@
     if (normKey === 'interested_leads') normKey = 'interested';
     if (normKey === 'average_call_duration' || normKey === 'duration') normKey = 'avg_duration';
     if (normKey === 'csat' || normKey === 'satisfaction') normKey = 'customer_satisfaction';
-
-    var def = STAT_DEFINITIONS[normKey] || {
-      title: String(key).replace(/_/g, ' '),
-      icon: 'dashboard',
-      formula: 'Database aggregate metric',
-      explanation: 'Detailed operational metric tracked by AICall console.',
-      context: 'Monitored across active campaigns and live telephony.'
-    };
-
-    var dash = window.__aicall_dash || {};
-    var stats = dash.stats || {};
-    var curVal = '0';
-    if (normKey === 'total_calls') curVal = stats.total_calls !== undefined ? stats.total_calls : '0';
-    else if (normKey === 'today_calls') curVal = stats.today_calls !== undefined ? stats.today_calls : '0';
-    else if (normKey === 'active_calls') curVal = stats.active_calls !== undefined ? stats.active_calls : '0';
-    else if (normKey === 'callback_queue') curVal = stats.callback_queue !== undefined ? stats.callback_queue : (window.__aicall_queue || []).length;
-    else if (normKey === 'waiting_queue') curVal = stats.waiting_queue !== undefined ? stats.waiting_queue : '0';
-    else if (normKey === 'answered') curVal = stats.answered !== undefined ? stats.answered : '0';
-    else if (normKey === 'today_bookings') curVal = stats.today_bookings !== undefined ? stats.today_bookings : '0';
-    else if (normKey === 'interested') curVal = stats.interested !== undefined ? stats.interested : '0';
-    else if (normKey === 'customer_satisfaction') curVal = (stats.satisfaction || 0) + '%';
-    else if (normKey === 'success_rate') curVal = (stats.success_rate || 0) + '%';
-    else if (normKey === 'avg_duration') curVal = stats.avg_duration || '0s';
+    if (normKey === 'success') normKey = 'success_rate';
+    if (normKey === 'health' || normKey === 'status') normKey = 'ai_status';
 
     var back = document.createElement('div');
     back.className = 'modal-back';
     back.id = 'stat-popup-modal';
-    back.innerHTML = '<div class="modal" role="dialog" aria-modal="true" style="max-width:540px">' +
+    back.innerHTML = '<div class="modal modal-lg" role="dialog" aria-modal="true" style="max-width:860px;max-height:88vh;display:flex;flex-direction:column">' +
       '<div class="modal-head">' +
-        '<div style="display:flex;align-items:center;gap:10px">' +
+        '<div style="display:flex;align-items:center;gap:12px">' +
           '<div style="width:36px;height:36px;border-radius:50%;background:var(--primary-subtle);color:var(--primary);display:flex;align-items:center;justify-content:center">' +
-            icon(def.icon || 'dashboard', 20) +
+            icon('dashboard', 20) +
           '</div>' +
           '<div>' +
-            '<h3 style="margin:0;font-size:18px;font-weight:700">' + esc(def.title) + '</h3>' +
-            '<span class="card-sub">Dashboard KPI Metric Detail</span>' +
+            '<h3 style="margin:0;font-size:18px;font-weight:700" id="drilldown-title">Metric Records</h3>' +
+            '<span class="card-sub" id="drilldown-sub">Loading live database records…</span>' +
           '</div>' +
         '</div>' +
         '<button class="icon-btn" data-modal="close" style="margin-left:auto" aria-label="Close">' + icon('x', 18) + '</button>' +
       '</div>' +
-      '<div class="modal-body">' +
-        '<div class="stat-popup-card" style="display:flex;align-items:center;justify-content:space-between;background:var(--bg)">' +
-          '<div>' +
-            '<div class="stat-label">Current Value</div>' +
-            '<div style="font-size:32px;font-weight:700;line-height:1.1;color:var(--primary);font-variant-numeric:tabular-nums">' + esc(curVal) + '</div>' +
-          '</div>' +
-          '<div>' + badge('Live Metric', 'primary') + '</div>' +
-        '</div>' +
-        '<div class="stat-popup-card">' +
-          '<div class="stat-label">Calculation Formula</div>' +
-          '<code class="stat-formula-code">' + esc(def.formula) + '</code>' +
-          '<p class="muted" style="margin:6px 0 0;font-size:13px;line-height:1.5">' + esc(def.explanation) + '</p>' +
-        '</div>' +
-        '<div class="stat-popup-card">' +
-          '<div class="stat-label">Operational Context &amp; Insights</div>' +
-          '<p style="margin:0;font-size:13.5px;line-height:1.55;color:var(--text)">' + esc(def.context) + '</p>' +
+      '<div class="modal-body" style="padding:16px 20px;overflow-y:auto;flex:1" id="drilldown-body">' +
+        '<div style="display:flex;align-items:center;justify-content:center;padding:56px 24px;color:var(--muted)">' +
+          icon('refresh', 22) + '<span style="margin-left:10px;font-size:14px">Loading metric drilldown records…</span>' +
         '</div>' +
       '</div>' +
-      '<div class="modal-foot">' +
+      '<div class="modal-foot" style="display:flex;justify-content:space-between;align-items:center">' +
+        '<div id="drilldown-foot-info" class="muted" style="font-size:13px"></div>' +
         '<button class="btn secondary" data-modal="close">Close</button>' +
-        (def.navPage ? '<button class="btn" id="stat-popup-nav">' + esc(def.navLabel || 'View Details') + '</button>' : '') +
       '</div>' +
     '</div>';
 
     el('overlay-host').appendChild(back);
+    function closeModal() { back.remove(); }
     back.addEventListener('click', function (e) {
-      if (e.target === back || e.target.closest('[data-modal="close"]')) back.remove();
+      if (e.target === back || e.target.closest('[data-modal="close"]')) closeModal();
     });
-    var navBtn = back.querySelector('#stat-popup-nav');
-    if (navBtn && def.navPage) {
-      navBtn.onclick = function () {
-        back.remove();
-        go(def.navPage);
-      };
-    }
+
+    api('/api/dashboard/drilldown' + roleParam() + '&metric=' + encodeURIComponent(normKey) + '&range=' + encodeURIComponent(state.range || '7d'))
+      .then(function (res) {
+        var records = (res && res.records) || [];
+        var title = (res && res.title) || normKey.replace(/_/g, ' ').replace(/\b\w/g, function (l) { return l.toUpperCase(); });
+        var total = res && res.total !== undefined ? res.total : records.length;
+
+        var titleEl = back.querySelector('#drilldown-title');
+        var subEl = back.querySelector('#drilldown-sub');
+        var bodyEl = back.querySelector('#drilldown-body');
+        var footEl = back.querySelector('#drilldown-foot-info');
+
+        if (titleEl) titleEl.textContent = title;
+        if (subEl) subEl.textContent = total + ' matching ' + (total === 1 ? 'record' : 'records') + ' found for ' + state.role;
+        if (footEl) footEl.textContent = 'Showing ' + records.length + ' of ' + total + ' records';
+
+        if (!records.length) {
+          if (bodyEl) {
+            bodyEl.innerHTML = emptyState('No Records Found', 'There are no records matching "' + title + '" for the selected period.', null, null, 'history');
+          }
+          return;
+        }
+
+        var tableHtml = '<div style="margin-bottom:12px;display:flex;align-items:center;gap:10px">' +
+          '<div style="position:relative;flex:1">' +
+            '<input class="input" id="drilldown-search" placeholder="Search by name, phone, or outcome…" style="padding-left:34px;height:36px;font-size:13px">' +
+            '<span style="position:absolute;left:10px;top:9px;color:var(--muted)">' + icon('search', 16) + '</span>' +
+          '</div>' +
+          '<span class="badge">' + total + ' Total</span>' +
+        '</div>' +
+        '<div class="tbl-wrap" style="max-height:55vh;overflow-y:auto">' +
+          '<table class="tbl" id="drilldown-table">' +
+            '<thead><tr><th>Contact</th><th>Direction</th><th>Outcome / Status</th><th>Duration / Time</th><th>Action</th></tr></thead>' +
+            '<tbody>' +
+            records.map(function (r) {
+              var isDone = /completed|answered|booked|interested/i.test(r.status);
+              var isFail = /failed|error|rejected/i.test(r.status);
+              var statusTone = isDone ? 'success' : (isFail ? 'danger' : 'info');
+              var isCb = r.call_type === 'callback';
+              return '<tr data-search="' + esc((r.name + ' ' + r.phone + ' ' + r.status + ' ' + (r.intent || '')).toLowerCase()) + '">' +
+                '<td data-label="Contact"><strong>' + esc(r.name || 'Unknown') + '</strong><div class="muted mono" style="font-size:12px">' + esc(r.phone || '—') + '</div></td>' +
+                '<td data-label="Direction">' + badge(r.direction || 'Outbound', '') + '</td>' +
+                '<td data-label="Outcome / Status">' + badge(r.status || '—', statusTone) + (r.intent ? '<div class="muted" style="font-size:11px;margin-top:2px;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(r.intent) + '</div>' : '') + '</td>' +
+                '<td data-label="Duration / Time">' + (r.due_time ? '<span style="color:var(--primary);font-weight:600">Due: ' + esc(r.due_time) + '</span>' : esc(r.duration || '—')) + '<div class="muted" style="font-size:11px">' + esc(r.date || '') + '</div></td>' +
+                '<td data-label="Action">' +
+                  (r.can_view ? '<button class="btn secondary" data-drilldown-call="' + esc(r.id) + '" style="height:28px;padding:0 10px;font-size:12px">View Details</button>' : '') +
+                  (isCb && r.phone ? ' <button class="btn" data-drilldown-dial="' + esc(r.phone) + '" data-name="' + esc(r.name) + '" style="height:28px;padding:0 10px;font-size:12px">' + icon('phone', 12) + ' Dial</button>' : '') +
+                '</td>' +
+              '</tr>';
+            }).join('') +
+            '</tbody>' +
+          '</table>' +
+        '</div>';
+
+        if (bodyEl) {
+          bodyEl.innerHTML = tableHtml;
+
+          var sInput = bodyEl.querySelector('#drilldown-search');
+          if (sInput) {
+            sInput.oninput = function () {
+              var q = sInput.value.toLowerCase().trim();
+              var rows = bodyEl.querySelectorAll('#drilldown-table tbody tr');
+              rows.forEach(function (tr) {
+                var text = tr.getAttribute('data-search') || '';
+                tr.style.display = (!q || text.indexOf(q) >= 0) ? '' : 'none';
+              });
+            };
+          }
+
+          bodyEl.addEventListener('click', function (e) {
+            var btn = e.target.closest('[data-drilldown-call]');
+            if (btn) {
+              var cid = btn.getAttribute('data-drilldown-call');
+              if (window.showCallDetail) window.showCallDetail(cid);
+              return;
+            }
+            var dialBtn = e.target.closest('[data-drilldown-dial]');
+            if (dialBtn) {
+              var ph = dialBtn.getAttribute('data-drilldown-dial');
+              var nm = dialBtn.getAttribute('data-name');
+              closeModal();
+              if (window.openDialModal) window.openDialModal({ phone: ph, name: nm });
+            }
+          });
+        }
+      })
+      .catch(function (err) {
+        var bodyEl = back.querySelector('#drilldown-body');
+        if (bodyEl) {
+          bodyEl.innerHTML = emptyState('Error Loading Records', String(err.message || err), 'Retry', function () { showStatPopup(key); }, 'warn');
+        }
+      });
   }
   window.showStatPopup = showStatPopup;
 
@@ -595,8 +677,14 @@
   }
   window.showCallbackDetail = showCallbackDetail;
 
-  function openDialModal(prefill) {
+  function openDialModal(prefill, maybeName, maybeRole) {
+    if (typeof prefill === 'string') {
+      prefill = { phone: prefill, name: maybeName || '', role: maybeRole || '' };
+    }
     prefill = prefill || {};
+    var existingBack = el('dial-modal-backdrop');
+    if (existingBack) existingBack.remove();
+
     Promise.all([
       api('/api/roles').catch(function () { return { roles: state.roles }; }),
       api('/api/phone-numbers' + roleParam()).catch(function () { return { numbers: [] }; })
@@ -604,6 +692,17 @@
       var roles = (res[0] && res[0].roles) || state.roles || [];
       var numbersData = res[1] || {};
       var numbers = numbersData.all_numbers || numbersData.numbers || numbersData.phone_numbers || [];
+
+      var rawPhone = (prefill.phone || '').trim();
+      var codeVal = '+91';
+      var phoneNumVal = rawPhone;
+      if (rawPhone.startsWith('+1')) { codeVal = '+1'; phoneNumVal = rawPhone.slice(2).trim(); }
+      else if (rawPhone.startsWith('+44')) { codeVal = '+44'; phoneNumVal = rawPhone.slice(3).trim(); }
+      else if (rawPhone.startsWith('+971')) { codeVal = '+971'; phoneNumVal = rawPhone.slice(4).trim(); }
+      else if (rawPhone.startsWith('+61')) { codeVal = '+61'; phoneNumVal = rawPhone.slice(3).trim(); }
+      else if (rawPhone.startsWith('+65')) { codeVal = '+65'; phoneNumVal = rawPhone.slice(3).trim(); }
+      else if (rawPhone.startsWith('+91')) { codeVal = '+91'; phoneNumVal = rawPhone.slice(3).trim(); }
+      else if (rawPhone.startsWith('+')) { codeVal = ''; phoneNumVal = rawPhone; }
 
       var roleOpts = roles.map(function (r) {
         var rName = typeof r === 'string' ? r : r.role;
@@ -619,12 +718,10 @@
       var back = document.createElement('div');
       back.className = 'modal-back';
       back.id = 'dial-modal-backdrop';
-      back.innerHTML = '<div class="modal" role="dialog" aria-modal="true" style="max-width:520px">' +
+      back.innerHTML = '<div class="modal modal-dial" role="dialog" aria-modal="true">' +
         '<div class="modal-head">' +
-          '<div style="display:flex;align-items:center;gap:10px">' +
-            '<div style="width:36px;height:36px;border-radius:50%;background:var(--primary-subtle);color:var(--primary);display:flex;align-items:center;justify-content:center">' +
-              icon('phone', 20) +
-            '</div>' +
+          '<div style="display:flex;align-items:center;gap:12px">' +
+            '<div class="dial-header-badge">' + icon('phone', 20) + '</div>' +
             '<div>' +
               '<h3 style="margin:0;font-size:18px;font-weight:700">Make a Call</h3>' +
               '<span class="card-sub">Place an outbound call via AI Voice Agent</span>' +
@@ -635,17 +732,34 @@
         '<div class="modal-body">' +
           '<form id="dial-form" onsubmit="return false;">' +
             '<div class="field">' +
-              '<label for="dial-input-phone">Phone number *</label>' +
-              '<input class="input mono" id="dial-input-phone" placeholder="+91 98765 43210" inputmode="tel" value="' + esc(prefill.phone || '') + '" required>' +
-              '<div class="hint">International format starting with country code (e.g. +91 for India).</div>' +
+              '<label for="dial-input-phone">Destination Phone Number *</label>' +
+              '<div class="phone-input-group">' +
+                '<div class="select-wrap country-code-select">' +
+                  '<select class="select" id="dial-country-code">' +
+                    '<option value="+91"' + (codeVal === '+91' ? ' selected' : '') + '>🇮🇳 +91</option>' +
+                    '<option value="+1"' + (codeVal === '+1' ? ' selected' : '') + '>🇺🇸 +1</option>' +
+                    '<option value="+44"' + (codeVal === '+44' ? ' selected' : '') + '>🇬🇧 +44</option>' +
+                    '<option value="+971"' + (codeVal === '+971' ? ' selected' : '') + '>🇦🇪 +971</option>' +
+                    '<option value="+61"' + (codeVal === '+61' ? ' selected' : '') + '>🇦🇺 +61</option>' +
+                    '<option value="+65"' + (codeVal === '+65' ? ' selected' : '') + '>🇸🇬 +65</option>' +
+                    '<option value=""' + (codeVal === '' ? ' selected' : '') + '>Other (+)</option>' +
+                  '</select>' +
+                '</div>' +
+                '<input class="input mono" id="dial-input-phone" placeholder="98765 43210" inputmode="tel" value="' + esc(phoneNumVal) + '" style="flex:1" required>' +
+              '</div>' +
+              '<div class="hint">E.164 international format. Telephony carrier will route outbound leg.</div>' +
             '</div>' +
             '<div class="field">' +
-              '<label for="dial-input-name">Contact / Lead Name</label>' +
+              '<label for="dial-input-name">Contact / Callee Name</label>' +
               '<input class="input" id="dial-input-name" placeholder="e.g. Rahul Sharma" value="' + esc(prefill.name || '') + '">' +
+            '</div>' +
+            '<div class="field">' +
+              '<label for="dial-input-address">Address / Location</label>' +
+              '<input class="input" id="dial-input-address" placeholder="e.g. 100 Innovation Way, Business Bay" value="' + esc(prefill.address || '') + '">' +
             '</div>' +
             '<div class="grid-2" style="gap:12px">' +
               '<div class="field">' +
-                '<label for="dial-select-role">Agent Persona</label>' +
+                '<label for="dial-select-role">AI Voice Agent</label>' +
                 '<div class="select-wrap"><select class="select" id="dial-select-role">' + roleOpts + '</select></div>' +
               '</div>' +
               '<div class="field">' +
@@ -653,12 +767,12 @@
                 '<div class="select-wrap"><select class="select" id="dial-select-line">' + numOpts + '</select></div>' +
               '</div>' +
             '</div>' +
-            '<div id="dial-status-box" style="display:none;margin-top:12px;padding:12px;border-radius:8px;font-size:13px;line-height:1.5"></div>' +
+            '<div id="dial-status-box" style="display:none;margin-top:12px"></div>' +
           '</form>' +
         '</div>' +
         '<div class="modal-foot">' +
           '<button class="btn secondary" data-modal="close">Cancel</button>' +
-          '<button class="btn" id="dial-submit-btn">' + icon('phone', 16) + ' Place Call</button>' +
+          '<button class="btn" id="dial-submit-btn">' + icon('phone', 16) + ' Start Call</button>' +
         '</div>' +
       '</div>';
 
@@ -675,47 +789,67 @@
       var submitBtn = el('dial-submit-btn');
       if (submitBtn) {
         submitBtn.onclick = function () {
-          var num = (el('dial-input-phone').value || '').trim();
+          var rawInput = (el('dial-input-phone').value || '').trim();
+          var prefix = el('dial-country-code').value || '';
+          var fullNum = rawInput;
+          if (prefix && !rawInput.startsWith('+')) {
+            fullNum = prefix + ' ' + rawInput;
+          }
           var name = (el('dial-input-name').value || '').trim();
+          var address = (el('dial-input-address') ? el('dial-input-address').value.trim() : '');
           var selectedRole = el('dial-select-role').value;
           var selectedLine = el('dial-select-line').value;
           var statusBox = el('dial-status-box');
 
-          var digits = num.replace(/\D/g, '');
+          var digits = fullNum.replace(/\D/g, '');
           if (digits.length < 10) {
             if (statusBox) {
               statusBox.style.display = 'block';
-              statusBox.style.background = '#fef2f2';
-              statusBox.style.color = '#b91c1c';
-              statusBox.style.border = '1px solid #fecaca';
-              statusBox.textContent = 'Please enter a valid phone number (at least 10 digits).';
+              statusBox.className = 'dial-feedback-banner error';
+              statusBox.innerHTML = '<div style="color:var(--danger)">' + icon('warn', 18) + '</div><div>Please enter a valid phone number (at least 10 digits).</div>';
             }
             return;
           }
 
           submitBtn.disabled = true;
-          submitBtn.innerHTML = icon('refresh', 16) + ' Connecting…';
+          submitBtn.innerHTML = 'Calling…';
           if (statusBox) {
-            statusBox.style.display = 'block';
-            statusBox.style.background = 'var(--primary-subtle)';
-            statusBox.style.color = 'var(--primary)';
-            statusBox.style.border = '1px solid var(--primary)';
-            statusBox.textContent = 'Dialing ' + num + ' with agent ' + selectedRole + '…';
+            statusBox.style.display = 'flex';
+            statusBox.className = 'dial-feedback-banner ringing';
+            statusBox.innerHTML = '<div class="dial-pulse-ring"></div>' +
+              '<div>' +
+                '<strong>Calling ' + esc(fullNum) + '…</strong>' +
+                '<div style="font-size:12px;opacity:0.9">Connecting to telephony gateway & ringing recipient</div>' +
+              '</div>';
           }
 
-          var payload = { to: num, callee_name: name, role: selectedRole };
+          var idemKey = 'dial_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+          var payload = {
+            to: fullNum,
+            callee_name: name || 'Valued Customer',
+            address: address,
+            role: selectedRole,
+            idempotency_key: idemKey
+          };
           if (selectedLine) payload.from_number = selectedLine;
 
           api('/api/manual/call?role=' + encodeURIComponent(selectedRole), {
             method: 'POST',
+            headers: { 'Idempotency-Key': idemKey },
             body: payload
           }).then(function (res) {
-            toast('Call initiated to ' + num, 'success');
+            var callId = res.manual_call_id || res.camp_id || res.campaign_id || '';
+            toast('Call initiated to ' + fullNum, 'success');
             if (statusBox) {
-              statusBox.style.background = '#ecfdf5';
-              statusBox.style.color = '#047857';
-              statusBox.style.border = '1px solid #a7f3d0';
-              statusBox.innerHTML = 'Call initiated to <strong>' + esc(num) + '</strong> &mdash; dialing now. <a href="#live" id="dial-watch-live" style="color:var(--primary);font-weight:600;margin-left:8px;text-decoration:underline">Watch Live Monitoring &rarr;</a>';
+              statusBox.style.display = 'flex';
+              statusBox.className = 'dial-feedback-banner success';
+              statusBox.innerHTML = '<div style="color:var(--success)">' + icon('ok', 20) + '</div>' +
+                '<div style="flex:1">' +
+                  '<strong>Call Initiated Successfully!</strong>' +
+                  '<div style="font-size:12px;color:var(--muted)">Agent connected to <strong>' + esc(fullNum) + '</strong>' + (callId ? ' (ID: ' + esc(callId) + ')' : '') + '</div>' +
+                '</div>' +
+                '<button class="btn secondary" id="dial-watch-live" style="height:32px;font-size:12px;padding:0 12px">View Live</button>';
+
               var watchLink = el('dial-watch-live');
               if (watchLink) {
                 watchLink.onclick = function (ev) {
@@ -725,16 +859,21 @@
                 };
               }
             }
-            setTimeout(function () { closeModal(); }, 2500);
+            submitBtn.style.display = 'none';
+            var cancelBtn = back.querySelector('[data-modal="close"]');
+            if (cancelBtn) cancelBtn.textContent = 'Close';
+            setTimeout(function () { closeModal(); }, 3500);
           }).catch(function (err) {
             submitBtn.disabled = false;
-            submitBtn.innerHTML = icon('phone', 16) + ' Place Call';
+            submitBtn.innerHTML = icon('phone', 16) + ' Retry Call';
             if (statusBox) {
-              statusBox.style.display = 'block';
-              statusBox.style.background = '#fef2f2';
-              statusBox.style.color = '#b91c1c';
-              statusBox.style.border = '1px solid #fecaca';
-              statusBox.textContent = 'Call error: ' + String(err.message || err);
+              statusBox.style.display = 'flex';
+              statusBox.className = 'dial-feedback-banner error';
+              statusBox.innerHTML = '<div style="color:var(--danger)">' + icon('warn', 20) + '</div>' +
+                '<div>' +
+                  '<strong>Dialing Error</strong>' +
+                  '<div style="font-size:12px">' + esc(String(err.message || err)) + '</div>' +
+                '</div>';
             }
           });
         };
@@ -744,60 +883,119 @@
   window.openDialModal = openDialModal;
 
   function showCallDetail(id) {
-    if (!id) return;
-    var existingBack = el('call-detail-modal-backdrop');
-    if (existingBack) existingBack.remove();
+    if (!id && id !== 0) return;
+    var host = el('overlay-host');
+    if (!host) return;
+
+    var existingBack = el('call-detail-modal-backdrop') || document.getElementById('modal-call-detail-back');
+    if (existingBack) {
+      var prevAud = existingBack.querySelector('audio');
+      if (prevAud) { try { prevAud.pause(); prevAud.src = ''; } catch (e) {} }
+      existingBack.remove();
+    }
 
     var back = document.createElement('div');
     back.className = 'modal-back';
     back.id = 'call-detail-modal-backdrop';
-    back.innerHTML = '<div class="modal modal-lg" role="dialog" aria-modal="true" style="max-height:88vh;overflow-y:auto;padding:22px">' +
-      '<div class="call-outcome">' +
-        '<div style="display:flex;align-items:center;justify-content:center;padding:48px;color:var(--muted)">' +
-          icon('refresh', 24) + '<span style="margin-left:10px;font-size:15px">Loading call outcome &amp; analysis…</span>' +
+    back.innerHTML = '<div class="modal modal-lg" role="dialog" aria-modal="true" style="max-height:92vh;display:flex;flex-direction:column;max-width:880px;background:var(--surface)">' +
+      '<div class="modal-body" id="call-detail-content" style="padding:24px;overflow-y:auto">' +
+        '<div class="call-outcome" style="text-align:center;padding:56px 24px">' +
+          '<div class="muted" style="font-size:15px;display:flex;align-items:center;justify-content:center;gap:12px">' +
+            '<span class="co-ico" style="animation:co-spin 1s linear infinite">' + icon('refresh', 22) + '</span> Loading call details…' +
+          '</div>' +
         '</div>' +
       '</div></div>';
-    el('overlay-host').appendChild(back);
+    host.appendChild(back);
 
-    function closeModal() { back.remove(); }
+    function closeModal() {
+      var aud = back.querySelector('audio');
+      if (aud) {
+        try { aud.pause(); aud.src = ''; } catch (e) {}
+      }
+      back.remove();
+      document.removeEventListener('keydown', handleEsc);
+    }
+
+    function handleEsc(e) {
+      if (e.key === 'Escape') closeModal();
+    }
+    document.addEventListener('keydown', handleEsc);
+
     back.addEventListener('click', function (e) {
-      if (e.target === back || e.target.closest('[data-modal="close"]')) closeModal();
+      if (e.target === back || e.target.closest('.co-close') || e.target.closest('[data-modal="close"]')) {
+        closeModal();
+      }
     });
 
-    api('/api/calls/' + encodeURIComponent(id) + roleParam()).then(function (c) {
-      if (!c) {
-        back.querySelector('.call-outcome').innerHTML = emptyState('Call Not Found', 'Could not locate details for call ID ' + id, 'Close', closeModal, 'warn');
+    var strId = String(id).trim();
+    var isManual = strId.startsWith('m');
+    var rawNum = isManual ? strId.slice(1) : strId;
+
+    var reqs = [
+      api('/api/calls/' + encodeURIComponent(strId) + roleParam()).catch(function () { return null; })
+    ];
+    if (isManual || /^\d+$/.test(strId)) {
+      reqs.push(api('/api/manual/calls/' + encodeURIComponent(rawNum) + roleParam()).catch(function () { return null; }));
+    }
+    if (!isManual && /^\d+$/.test(strId)) {
+      reqs.push(api('/api/calls/m' + encodeURIComponent(strId) + roleParam()).catch(function () { return null; }));
+    }
+
+    Promise.all(reqs).then(function (res) {
+      var c1 = res[0] || {};
+      var c2 = res[1] || {};
+      var c3 = res[2] || {};
+      var c = Object.assign({}, c3, c1, c2);
+
+      if (!c1.id && !c2.id && !c3.id && !c.name && !c.callee_name && !c.status) {
+        var contentEl = back.querySelector('#call-detail-content') || back.querySelector('.call-outcome');
+        if (contentEl) {
+          contentEl.innerHTML = '<div class="call-outcome"><div class="co-head">' +
+            '<div class="co-head-main"><h2 class="co-title">Call Outcome</h2></div>' +
+            '<button class="co-close" data-modal="close">✕ Close</button></div>' +
+            '<div class="co-card" style="padding:32px;text-align:center">' +
+            '<div class="co-error" style="color:var(--danger);font-size:15px;margin-bottom:8px">Unable to retrieve call details</div>' +
+            '<p class="muted" style="font-size:13px">Call ID <code>' + esc(strId) + '</code> could not be found.</p>' +
+            '</div></div>';
+        }
         return;
       }
 
       var callerName = c.name || c.callee_name || c.caller_name || 'Customer';
       var phoneNum = c.phone || c.to_phone || c.from_phone || '—';
-      var direction = c.direction || (c.call_type === 'incoming' ? 'Inbound' : 'Outbound');
+      var direction = c.direction || (c.call_type === 'incoming' || String(c.id || strId).startsWith('i') ? 'Inbound' : 'Outbound');
       var statusText = c.outcome || c.status || 'completed';
       var tone = statusText.toLowerCase() === 'completed' ? 'success' : (statusText.toLowerCase() === 'failed' ? 'danger' : (statusText.toLowerCase() === 'missed' ? 'warning' : ''));
       var dateDisp = c.date || fmtDate(c.started_at || c.created_at || c.raw_date);
       var durationDisp = c.duration || fmtDuration(c.duration_sec);
+      var an = c.analysis || {};
 
       // Share of voice
-      var sov = calcShareOfVoice(c.transcript, c.share_of_voice || (c.analysis && c.analysis.share_of_voice));
+      var turns = parseTranscriptTurns(c.transcript_lines || c.transcript_readable || c.transcript);
+      var hasTranscript = Boolean(turns.length);
+      var sov = calcShareOfVoice(c.transcript_readable || c.transcript || c.transcript_lines, c.share_of_voice || an.share_of_voice);
       var asstPct = sov.assistant;
       var prospectPct = sov.prospect;
 
       // Audio recording
+      var hasRec = Boolean(c.recording_available || c.recording_url || c.vobiz_call_uuid || c.log_id || (statusText === 'completed' && Number(c.duration_sec) > 0) || Boolean(c.id));
       var recUrl = c.recording_url || '';
+      if (!recUrl && hasRec) {
+        recUrl = isManual
+          ? ('/api/manual/calls/' + encodeURIComponent(rawNum) + '/recording?role=' + encodeURIComponent(state.role))
+          : ('/api/calls/' + encodeURIComponent(strId) + '/download');
+      }
       var tok = token();
       if (recUrl && tok && recUrl.indexOf('access_token=') === -1) {
         recUrl += (recUrl.indexOf('?') >= 0 ? '&' : '?') + 'access_token=' + encodeURIComponent(tok);
       }
-      var downloadUrl = '/api/calls/' + encodeURIComponent(id) + '/download';
-      if (tok) downloadUrl += '?access_token=' + encodeURIComponent(tok);
-      var hasRec = Boolean(c.recording_available || c.recording_url);
+      var downloadUrl = recUrl ? (recUrl + (recUrl.indexOf('?') >= 0 ? '&' : '?') + 'download=1') : ('/api/calls/' + encodeURIComponent(strId) + '/download');
+      if (tok && downloadUrl.indexOf('access_token=') === -1) downloadUrl += (downloadUrl.indexOf('?') >= 0 ? '&' : '?') + 'access_token=' + encodeURIComponent(tok);
 
       // Call summary
-      var an = c.analysis || {};
       var summary = c.summary || an.summary || '';
       if (!summary) {
-        if (c.transcript && c.transcript.trim()) {
+        if (c.transcript && String(c.transcript).trim()) {
           summary = 'Call between AI Voice Agent and ' + callerName + ' (' + phoneNum + '). ' +
             'Duration: ' + durationDisp + '. Outcome: ' + statusText + ' (' + dispLabel(c.intent || c.disposition) + ').';
         } else {
@@ -807,8 +1005,8 @@
 
       // Suggested action
       var disposition = c.intent || c.disposition || 'inquiry';
-      var suggestedActionTitle = an.suggested_action || c.suggested_action || '';
-      var suggestedActionDetails = an.suggested_action_details || c.suggested_action_details || '';
+      var suggestedActionTitle = an.next_action || an.suggested_action || c.next_action || c.suggested_action || '';
+      var suggestedActionDetails = an.next_steps || an.suggested_action_details || c.next_steps || c.suggested_action_details || '';
       if (!suggestedActionTitle) {
         if (disposition === 'demo_booked') {
           suggestedActionTitle = 'Confirm Calendar Demo';
@@ -836,48 +1034,50 @@
           suggestedActionDetails = 'Review transcript notes and synchronize current deal status in CRM workspace.';
         }
       }
+      if (Array.isArray(suggestedActionDetails)) suggestedActionDetails = suggestedActionDetails.join('. ');
 
       // Emotion sentiment & QA score
-      var sInfo = getSentimentInfo(c.emotion || c.sentiment || an.emotion);
-      var qaScore = c.rating ? (c.rating > 5 ? Math.min(c.rating, 100) : Math.round(c.rating * 20)) : ((an.rating) ? (an.rating > 5 ? Math.min(an.rating, 100) : Math.round(an.rating * 20)) : 88);
-      var confidence = an.confidence ? Math.round(an.confidence * 100) : 92;
-      var emotionRationale = an.rationale || ('Customer expressed ' + sInfo.label + ' conversational tone with stable pacing.');
+      var sInfo = getSentimentInfo(c.emotion || c.emotion_label || c.sentiment || an.emotion || an.emotion_label);
+      var rawRating = c.rating != null ? c.rating : (an.rating != null ? an.rating : 9);
+      var qaScore = Number(rawRating) || 8;
+      if (qaScore > 10) qaScore = Math.round(qaScore / 10);
+      qaScore = Math.max(1, Math.min(10, qaScore));
+      var qaTone = qaScore >= 8 ? 'success' : (qaScore >= 5 ? 'warning' : 'danger');
+      var qaBadge = qaScore >= 8 ? 'High Quality' : (qaScore >= 5 ? 'Standard' : 'Needs Review');
+      var confidence = an.emotion_confidence != null ? Math.round(an.emotion_confidence * (an.emotion_confidence <= 1 ? 100 : 1)) : (an.confidence ? Math.round(an.confidence * (an.confidence <= 1 ? 100 : 1)) : 92);
+      var emotionRationale = an.emotion_rationale || an.rationale || ('Customer expressed ' + sInfo.label + ' conversational tone with stable pacing.');
 
       // Recommended actions bullets
-      var rawBullets = an.recommended_actions || an.action_items || c.recommended_actions || [];
+      var rawBullets = an.recommended_actions || an.action_items || c.recommended_actions || an.next_steps || c.next_steps || [];
       var bullets = [];
       if (Array.isArray(rawBullets) && rawBullets.length) {
-        bullets = rawBullets.map(function (b, idx) {
-          return { text: String(b), isDispo: idx === 0 };
-        });
-      } else {
+        bullets = rawBullets.map(function (b) {
+          return String(b).replace(/^[•\-\*]\s*/, '').trim();
+        }).filter(function (b) { return b && !/^disposition:/i.test(b); });
+      } else if (typeof rawBullets === 'string' && rawBullets.trim()) {
+        bullets = rawBullets.split(/[\n;]+/).map(function (b) {
+          return b.replace(/^[•\-\*]\s*/, '').trim();
+        }).filter(function (b) { return b && !/^disposition:/i.test(b); });
+      }
+      if (!bullets.length) {
         bullets = [
-          { text: 'Disposition recorded: ' + dispLabel(disposition), isDispo: true },
-          { text: 'Phone verified: ' + phoneNum + ' (' + direction + ', ' + durationDisp + ')' },
-          { text: 'Customer sentiment evaluated as ' + sInfo.label + ' with QA Score ' + qaScore + '/100' },
-          { text: (disposition === 'demo_booked' ? 'Sync appointment with CRM calendar and notify account executive' : (disposition === 'callback_requested' ? 'Queued for automated callback at requested time' : 'Push call transcript and interaction summary to CRM')) }
+          'Phone verified: ' + phoneNum + ' (' + direction + ', ' + durationDisp + ')',
+          'Customer sentiment evaluated as ' + sInfo.label + ' with QA Score ' + qaScore + '/10',
+          (disposition === 'demo_booked' ? 'Sync appointment with CRM calendar and notify account executive' : (disposition === 'callback_requested' ? 'Queued for automated callback at requested time' : 'Push call transcript and interaction summary to CRM'))
         ];
       }
-
-      // Conversation transcript turns
-      var turns = parseTranscriptTurns(c.transcript);
-      var hasTranscript = Boolean(turns.length);
 
       var modalHtml = '<div class="co-head">' +
         '<div class="co-head-main">' +
           '<h2 class="co-title">' + esc(callerName) + '</h2>' +
           '<div class="co-subline">' +
-            '<span class="co-name">' + esc(callerName) + '</span>' +
+            (phoneNum && phoneNum !== '—' ? ('<span class="co-phone">' + esc(phoneNum) + '</span><span class="co-sep">&middot;</span>') : '') +
+            '<span class="badge info" style="font-size:11px;padding:2px 8px">' + esc(direction) + '</span>' +
             '<span class="co-sep">&middot;</span>' +
-            '<span class="co-phone">' + esc(phoneNum) + '</span>' +
-            '<span class="co-sep">&middot;</span>' +
-            '<span>' + esc(direction) + '</span>' +
-            '<span class="co-sep">&middot;</span>' +
-            '<span class="badge ' + tone + '">' + esc(statusText) + '</span>' +
+            '<span class="badge ' + tone + '" style="font-size:11px;padding:2px 8px">' + esc(statusText) + '</span>' +
             '<span class="co-sep">&middot;</span>' +
             '<span class="co-date">' + esc(dateDisp) + '</span>' +
-            '<span class="co-sep">&middot;</span>' +
-            '<span class="mono">' + esc(durationDisp) + '</span>' +
+            (durationDisp ? ('<span class="co-sep">&middot;</span><span class="mono">' + esc(durationDisp) + '</span>') : '') +
           '</div>' +
         '</div>' +
         '<button class="co-close" data-modal="close">&times; Close</button>' +
@@ -886,17 +1086,18 @@
       // Share of Voice
       '<div class="co-card">' +
         '<div class="co-card-head">' +
-          '<span class="co-label">' + icon('headset', 16) + ' Share of Voice (Talk Time)</span>' +
+          '<span class="co-label">' + icon('clock', 16) + ' Share of Voice (Talk Time)</span>' +
+          '<span class="muted" style="font-size:12px">Talk time ratio</span>' +
         '</div>' +
         '<div class="co-sov">' +
           '<div class="co-sov-body">' +
-            '<div class="co-sov-bar">' +
+            '<div class="co-sov-bar" role="progressbar" aria-valuenow="' + asstPct + '" aria-valuemin="0" aria-valuemax="100">' +
               '<span class="co-sov-seg is-assistant" style="width:' + asstPct + '%" title="Assistant: ' + asstPct + '%"></span>' +
               '<span class="co-sov-seg is-prospect" style="width:' + prospectPct + '%" title="Prospect: ' + prospectPct + '%"></span>' +
             '</div>' +
             '<div class="co-sov-pcts">' +
-              '<div class="co-sov-pct"><small>Assistant</small>' + asstPct + '%</div>' +
-              '<div class="co-sov-pct is-right"><small>Prospect</small>' + prospectPct + '%</div>' +
+              '<div class="co-sov-pct"><span>' + asstPct + '%</span><small>AI Assistant (AICall)</small></div>' +
+              '<div class="co-sov-pct is-right"><span>' + prospectPct + '%</span><small>Prospect</small></div>' +
             '</div>' +
           '</div>' +
           '<div class="co-legend">' +
@@ -909,60 +1110,63 @@
       // Audio Recording
       '<div class="co-card">' +
         '<div class="co-card-head">' +
-          '<span class="co-label">' + icon('radio', 16) + ' Audio Recording</span>' +
-          (hasRec ? '<a class="co-download" href="' + esc(downloadUrl) + '" download="recording_' + esc(c.id) + '.mp3" target="_blank" rel="noopener">' +
+          '<span class="co-label">' + icon('volume', 16) + ' Call Recording</span>' +
+          (hasRec ? '<a class="btn secondary co-download" href="' + esc(downloadUrl) + '" download="recording_' + esc(strId) + '.mp3" target="_blank" rel="noopener" style="height:30px;padding:0 12px;font-size:12px;display:inline-flex;align-items:center;gap:6px">' +
             '<span class="co-ico">' + icon('download', 14) + '</span> Download MP3</a>' : '') +
         '</div>' +
-        (hasRec ? '<audio class="co-audio" controls preload="metadata" src="' + esc(recUrl) + '"></audio>'
-          : '<p class="co-empty">No audio recording available for this call</p>') +
+        (hasRec ? '<audio class="co-audio" controls preload="metadata" src="' + esc(recUrl) + '" style="width:100%;height:44px;border-radius:999px"></audio>'
+          : '<p class="co-empty" style="padding:8px 0;display:flex;align-items:center;gap:8px">' + icon('volume', 16) + ' No audio recording available for this call</p>') +
       '</div>' +
 
-      // Call Summary
-      '<div class="co-card">' +
-        '<div class="co-card-head">' +
-          '<span class="co-label">' + icon('prompt', 16) + ' Call Summary</span>' +
-          '<span class="badge ' + tone + '">' + esc(dispLabel(disposition)) + '</span>' +
-        '</div>' +
-        '<p class="co-body-text">' + esc(summary) + '</p>' +
-      '</div>' +
-
-      // Suggested Action + Emotion Sentiment & QA
+      // Row 1: Call Summary & Suggested Action
       '<div class="co-row co-row-2">' +
         '<div class="co-card">' +
           '<div class="co-card-head">' +
-            '<span class="co-label">' + icon('send', 16) + ' Suggested Action</span>' +
+            '<span class="co-label">' + icon('prompt', 16) + ' Call Summary</span>' +
+            '<span class="badge ' + tone + '">' + esc(dispLabel(disposition)) + '</span>' +
           '</div>' +
-          '<div class="co-chip co-chip-action">' + esc(suggestedActionTitle) + '</div>' +
-          '<p class="co-rationale">' + esc(suggestedActionDetails) + '</p>' +
+          '<p class="co-body-text">' + esc(summary) + '</p>' +
         '</div>' +
         '<div class="co-card">' +
           '<div class="co-card-head">' +
-            '<span class="co-label">' + icon('ok', 16) + ' Emotion Sentiment &amp; QA Score</span>' +
+            '<span class="co-label">' + icon('zap', 16) + ' Suggested Action</span>' +
+            '<span class="co-chip co-chip-action">' + esc(suggestedActionTitle) + '</span>' +
           '</div>' +
-          '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px">' +
-            '<div>' +
-              '<div class="co-emotion-top">' +
-                '<div class="co-chip co-chip-emotion ' + sInfo.cls + '">' + esc(sInfo.label) + '</div>' +
-                '<span class="co-confidence">' + confidence + '% confidence</span>' +
-              '</div>' +
-              '<p class="co-rationale" style="margin-top:8px">' + esc(emotionRationale) + '</p>' +
-            '</div>' +
-            '<div style="text-align:right;flex-shrink:0">' +
-              '<div class="co-qa-number">' + qaScore + '<span style="font-size:18px;color:var(--co-ink-3)">/100</span></div>' +
-              '<div class="co-qa-caption">QA Score</div>' +
-            '</div>' +
+          '<p class="co-body-text">' + esc(suggestedActionDetails) + '</p>' +
+        '</div>' +
+      '</div>' +
+
+      // Row 2: Emotion Sentiment & QA Rating
+      '<div class="co-row co-row-2">' +
+        '<div class="co-card">' +
+          '<div class="co-card-head">' +
+            '<span class="co-label">' + icon('smile', 16) + ' Emotion &amp; Sentiment</span>' +
           '</div>' +
+          '<div class="co-emotion-top">' +
+            '<span class="co-chip co-chip-emotion ' + sInfo.cls + '">' + esc(sInfo.label) + '</span>' +
+            '<span class="co-confidence">' + confidence + '% confidence</span>' +
+          '</div>' +
+          '<p class="co-rationale">' + esc(emotionRationale) + '</p>' +
+        '</div>' +
+        '<div class="co-card">' +
+          '<div class="co-card-head">' +
+            '<span class="co-label">' + icon('award', 16) + ' QA Rating</span>' +
+            '<span class="badge ' + qaTone + '">' + qaBadge + '</span>' +
+          '</div>' +
+          '<div class="co-qa-number">' + qaScore + '<span style="font-size:22px;color:var(--co-ink-3);font-weight:500"> / 10</span></div>' +
+          '<div class="co-qa-caption">Automated Post-Call Quality Evaluation</div>' +
         '</div>' +
       '</div>' +
 
       // Recommended Actions
       '<div class="co-card">' +
         '<div class="co-card-head">' +
-          '<span class="co-label">' + icon('campaign', 16) + ' Recommended Actions</span>' +
+          '<span class="co-label">' + icon('check', 16) + ' Recommended Actions</span>' +
         '</div>' +
         '<ul class="co-bullets">' +
+          '<li class="is-dispo"><strong>Disposition:</strong> <span class="badge ' + tone + '" style="margin-left:6px">' + esc(dispLabel(disposition)) + '</span></li>' +
           bullets.map(function (b) {
-            return '<li class="' + (b.isDispo ? 'is-dispo' : '') + '">' + esc(b.text) + '</li>';
+            return '<li>' + esc(b) + '</li>';
           }).join('') +
         '</ul>' +
       '</div>' +
@@ -979,14 +1183,15 @@
           '</div>' +
         '</div>' +
         '<div class="co-transcript-body">' +
-          (hasTranscript ? '<div class="co-turns">' + turns.map(function (t) {
+          (hasTranscript ? '<div class="co-turns" style="padding:16px;background:var(--bg);border-radius:10px;border:1px solid var(--border);max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:12px">' + turns.map(function (t) {
             var isAsst = t.speaker === 'assistant';
-            return '<div class="co-turn ' + (isAsst ? 'is-assistant' : 'is-prospect') + '">' +
-              '<div class="co-turn-speaker ' + (isAsst ? 'is-assistant' : 'is-prospect') + '">' +
-                (isAsst ? 'AI Voice Agent' : esc(callerName)) + '</div>' +
-              '<div class="co-turn-text">' + esc(t.text) + '</div>' +
-              '</div>';
-          }).join('') + '</div>' : '<p class="co-empty">No transcript recorded for this call.</p>') +
+            return '<div class="co-bubble-row ' + (isAsst ? 'is-agent' : 'is-caller') + '">' +
+              '<div class="co-bubble">' +
+                '<div class="co-bubble-speaker">' + (isAsst ? 'AI Voice Agent' : esc(callerName)) + '</div>' +
+                '<div class="co-bubble-text">' + esc(t.text) + '</div>' +
+              '</div>' +
+            '</div>';
+          }).join('') + '</div>' : '<p class="co-empty" style="padding:20px;text-align:center">No transcript recorded for this call.</p>') +
         '</div>' +
       '</div>' +
 
@@ -999,24 +1204,33 @@
         '</div>' +
       '</div>';
 
-      back.querySelector('.call-outcome').innerHTML = modalHtml;
+      var bodyEl = back.querySelector('.call-outcome') || back.querySelector('#call-detail-content');
+      if (bodyEl) bodyEl.innerHTML = modalHtml;
 
       // Bind actions
       var reanalyzeBtn = back.querySelector('#co-btn-reanalyze');
       var reanalyzeFoot = back.querySelector('#co-btn-reanalyze-foot');
       function doReanalyze() {
-        if (reanalyzeBtn) { reanalyzeBtn.disabled = true; reanalyzeBtn.innerHTML = '<span class="co-ico">' + icon('refresh', 14) + '</span> Analyzing…'; }
-        if (reanalyzeFoot) { reanalyzeFoot.disabled = true; reanalyzeFoot.innerHTML = icon('refresh', 16) + ' Analyzing…'; }
-        api('/api/calls/' + encodeURIComponent(id) + '/reanalyze', { method: 'POST' })
-          .then(function () {
-            toast('Call re-analyzed with AI', 'success');
-            showCallDetail(id);
-          })
-          .catch(function (err) {
-            toast(String(err.message || err), 'danger');
-            if (reanalyzeBtn) { reanalyzeBtn.disabled = false; reanalyzeBtn.innerHTML = '<span class="co-ico">' + icon('refresh', 14) + '</span> Re-analyze Call'; }
-            if (reanalyzeFoot) { reanalyzeFoot.disabled = false; reanalyzeFoot.innerHTML = icon('refresh', 16) + ' Re-analyze with AI'; }
-          });
+        if (reanalyzeBtn) { reanalyzeBtn.disabled = true; reanalyzeBtn.innerHTML = '<span class="co-ico" style="animation:co-spin 1s linear infinite">' + icon('refresh', 14) + '</span> Analyzing…'; }
+        if (reanalyzeFoot) { reanalyzeFoot.disabled = true; reanalyzeFoot.innerHTML = '<span class="co-ico" style="animation:co-spin 1s linear infinite">' + icon('refresh', 16) + '</span> Analyzing…'; }
+        var isM = strId.startsWith('m');
+        var primUrl = isM
+          ? ('/api/manual/calls/' + encodeURIComponent(rawNum) + '/reanalyze' + roleParam())
+          : ('/api/calls/' + encodeURIComponent(strId) + '/reanalyze' + roleParam());
+        var fallbackUrl = isM
+          ? ('/api/calls/' + encodeURIComponent(strId) + '/reanalyze' + roleParam())
+          : ('/api/manual/calls/' + encodeURIComponent(strId) + '/reanalyze' + roleParam());
+
+        api(primUrl, { method: 'POST' }).catch(function () {
+          return api(fallbackUrl, { method: 'POST' });
+        }).then(function () {
+          toast('Call re-analyzed with AI', 'success');
+          showCallDetail(strId);
+        }).catch(function (err) {
+          toast(String(err.message || err), 'danger');
+          if (reanalyzeBtn) { reanalyzeBtn.disabled = false; reanalyzeBtn.innerHTML = '<span class="co-ico">' + icon('refresh', 14) + '</span> Re-analyze Call'; }
+          if (reanalyzeFoot) { reanalyzeFoot.disabled = false; reanalyzeFoot.innerHTML = icon('refresh', 16) + ' Re-analyze with AI'; }
+        });
       }
       if (reanalyzeBtn) reanalyzeBtn.onclick = doReanalyze;
       if (reanalyzeFoot) reanalyzeFoot.onclick = doReanalyze;
@@ -1026,7 +1240,7 @@
         callAgainBtn.onclick = function () {
           closeModal();
           if (window.openDialModal) {
-            window.openDialModal({ phone: c.phone || c.to_phone || c.from_phone, name: callerName });
+            window.openDialModal({ phone: phoneNum !== '—' ? phoneNum : '', name: callerName });
           }
         };
       }
@@ -1034,16 +1248,20 @@
       var dlTxt = back.querySelector('#co-btn-download-txt');
       if (dlTxt) {
         dlTxt.onclick = function () {
-          var blob = new Blob([c.transcript || ''], { type: 'text/plain;charset=utf-8' });
+          var fullTxt = turns.length ? turns.map(function(t) {
+            return (t.speaker === 'assistant' ? 'AI Voice Agent: ' : (callerName + ': ')) + t.text;
+          }).join('\n\n') : (c.transcript || '');
+          var blob = new Blob([fullTxt], { type: 'text/plain;charset=utf-8' });
           var a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
-          a.download = 'transcript_' + String(callerName).replace(/[^a-zA-Z0-9]/g, '_') + '_' + c.id + '.txt';
+          a.download = 'transcript_' + String(callerName).replace(/[^a-zA-Z0-9]/g, '_') + '_' + strId + '.txt';
           a.click();
           setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
         };
       }
     }).catch(function (err) {
-      back.querySelector('.call-outcome').innerHTML = emptyState('Error Loading Call', String(err.message || err), 'Retry', function () { showCallDetail(id); }, 'warn');
+      var bodyEl = back.querySelector('.call-outcome') || back.querySelector('#call-detail-content');
+      if (bodyEl) bodyEl.innerHTML = emptyState('Error Loading Call', String(err.message || err), 'Retry', function () { showCallDetail(id); }, 'warn');
     });
   }
   window.showCallDetail = showCallDetail;
@@ -1362,418 +1580,6 @@
     }
   }
 
-  // ── Stat Breakdown Popups & Callback Modal ──────────────────────────────
-  function showStatPopup(key) {
-    var dash = window.__aicall_dash || {};
-    var stats = dash.stats || {};
-    var queue = window.__aicall_queue || [];
-
-    var normKey = String(key || '').toLowerCase().trim();
-    if (normKey === 'bookings') normKey = 'today_bookings';
-    if (normKey === 'interested_leads') normKey = 'interested';
-    if (normKey === 'satisfaction') normKey = 'customer_satisfaction';
-    if (normKey === 'in_queue') normKey = 'waiting_queue';
-    if (normKey === 'callbacks') normKey = 'callback_queue';
-
-    var meta = {
-      title: 'Metric Overview',
-      value: '—',
-      description: '',
-      formula: '',
-      formulaExp: '',
-      breakdown: []
-    };
-
-    var totalCalls = Number(stats.total_calls) || 0;
-    var answeredCalls = Number(stats.answered) || 0;
-    var completedCalls = Number(stats.completed) || 0;
-    var missedCalls = Number(stats.missed) || 0;
-    var failedCalls = Number(stats.failed) || 0;
-    var noAnswer = Number(stats.no_answer) || 0;
-    var bookings = Number(stats.today_bookings) || 0;
-    var interested = Number(stats.interested) || 0;
-
-    switch (normKey) {
-      case 'active_calls':
-        meta.title = 'Active Calls';
-        meta.value = stats.active_calls || 0;
-        meta.description = 'Real-time count of active voice lines currently in live conversation across telephony trunks and web clients.';
-        meta.formula = 'Active Calls = Σ Concurrent In-Progress Calls (live SIP channels + WebRTC sessions)';
-        meta.formulaExp = 'Monitored continuously via state heartbeat. Updated every second as call legs connect and disconnect.';
-        meta.breakdown = [
-          { label: 'Outbound In-Flight', value: stats.active_calls || 0 },
-          { label: 'Inbound Queued', value: stats.waiting_queue || 0 },
-          { label: 'Max Trunk Concurrency', value: '10 lines' },
-          { label: 'Channel Protocol', value: 'Vobiz SIP / WebRTC' }
-        ];
-        break;
-
-      case 'waiting_queue':
-        meta.title = 'In Queue (Waiting Queue)';
-        meta.value = stats.waiting_queue || 0;
-        meta.description = 'Number of validated campaign contacts or incoming callers standing by in line for the next available dialing slot.';
-        meta.formula = 'Waiting Queue = Pending Contacts Queued - Active Calls';
-        meta.formulaExp = 'Calculated from the scheduled campaign backlog dispatched in pacing intervals to protect telecom answer rates.';
-        meta.breakdown = [
-          { label: 'Pending Dispatch', value: stats.waiting_queue || 0 },
-          { label: 'Active Lines', value: stats.active_calls || 0 },
-          { label: 'Pacing Interval', value: '2.5s gap' },
-          { label: 'Priority Leads', value: 'High' }
-        ];
-        break;
-
-      case 'answered':
-        meta.title = 'Answered Calls';
-        meta.value = stats.answered || 0;
-        var ansPct = totalCalls > 0 ? Math.round((answeredCalls / totalCalls) * 100) : 0;
-        meta.description = 'Total volume of calls that successfully connected to a prospect with active audio stream duration > 0s.';
-        meta.formula = 'Answered Calls = Total Calls - (Missed + Failed + No Answer)';
-        meta.formulaExp = 'Reflects successful connections handled by the AI agent during the active reporting range (' + (state.range || '7d') + ').';
-        meta.breakdown = [
-          { label: 'Completed Conversations', value: completedCalls || answeredCalls },
-          { label: 'Answer Rate', value: ansPct + '%' },
-          { label: 'Unanswered / Missed', value: missedCalls + noAnswer },
-          { label: 'Failed Attempts', value: failedCalls }
-        ];
-        break;
-
-      case 'callback_queue':
-        meta.title = 'Callback Queue';
-        meta.value = stats.callback_queue !== undefined ? stats.callback_queue : queue.length;
-        meta.description = 'Scheduled follow-up reminders created when leads explicitly asked for a callback or requested another time slot.';
-        meta.formula = 'Callback Queue = Σ Pending Callbacks WHERE status = "scheduled"';
-        meta.formulaExp = 'Captured from conversation intent detection and stored with scheduled reminder timestamps.';
-        meta.breakdown = [
-          { label: 'Scheduled Backlog', value: queue.length },
-          { label: 'Earliest Due', value: queue.length ? fmtDate(queue[0].scheduled_at) : 'None' },
-          { label: 'Auto-retry Rules', value: 'Enabled' },
-          { label: 'Dialer Auto-trigger', value: 'Active' }
-        ];
-        break;
-
-      case 'total_calls':
-        meta.title = 'Total Calls';
-        meta.value = totalCalls;
-        meta.description = 'Cumulative count of all outbound and inbound call sessions initiated across campaigns and manual single-dials.';
-        meta.formula = 'Total Calls = Completed + Missed + Failed + No Answer + Active';
-        meta.formulaExp = 'Every lead dialled is counted once. All data filtered for tenant role "' + (state.role || 'sales_1') + '".';
-        meta.breakdown = [
-          { label: 'Completed', value: completedCalls },
-          { label: 'Missed / Busy', value: missedCalls },
-          { label: 'No Answer', value: noAnswer },
-          { label: 'Failed', value: failedCalls }
-        ];
-        break;
-
-      case 'today_calls':
-        meta.title = "Today's Calls";
-        meta.value = stats.today_calls || 0;
-        meta.description = 'Number of phone calls initiated from midnight 00:00:00 to current time in tenant local timezone.';
-        meta.formula = "Today's Calls = Σ Calls WHERE started_at >= start_of_today_tz(tenant)";
-        meta.formulaExp = 'Resets automatically at midnight in the configured workspace timezone (e.g. Asia/Kolkata).';
-        meta.breakdown = [
-          { label: 'Answered Today', value: stats.today_calls ? Math.min(stats.today_calls, answeredCalls) : 0 },
-          { label: 'Bookings Today', value: bookings },
-          { label: 'Tenant Timezone', value: (state.tenant && state.tenant.timezone) || 'Asia/Kolkata' },
-          { label: 'Pacing Status', value: 'On Track' }
-        ];
-        break;
-
-      case 'today_bookings':
-      case 'bookings':
-        meta.title = 'Bookings & Demos';
-        meta.value = bookings;
-        var bookRate = answeredCalls > 0 ? Math.round((bookings / answeredCalls) * 100) : 0;
-        meta.description = 'High-value conversions where the prospect agreed to a demo, site visit, or consultation meeting during the AI call.';
-        meta.formula = 'Bookings = Count of calls with disposition = "demo_booked"';
-        meta.formulaExp = 'Evaluated automatically by the LLM call analysis engine and synced into CRM / Calendly.';
-        meta.breakdown = [
-          { label: 'Qualified Demos', value: bookings },
-          { label: 'Conversion on Answered', value: bookRate + '%' },
-          { label: 'Calendar Webhooks', value: 'Synced' },
-          { label: 'Target Ratio', value: '> 15%' }
-        ];
-        break;
-
-      case 'interested':
-      case 'interested_leads':
-        meta.title = 'Interested Leads';
-        meta.value = interested;
-        var intRate = answeredCalls > 0 ? Math.round((interested / answeredCalls) * 100) : 0;
-        meta.description = 'Prospects categorized with positive buying intent, pricing interest, or requested product specifications.';
-        meta.formula = 'Interested = Σ Calls WHERE disposition IN ("interested", "pricing_inquiry", "callback_requested")';
-        meta.formulaExp = 'Identifies receptive prospects for immediate sales follow-up and targeted WhatsApp collateral.';
-        meta.breakdown = [
-          { label: 'Warm Leads', value: interested },
-          { label: 'Interest Rate', value: intRate + '%' },
-          { label: 'WhatsApp Sent', value: 'Auto-triggered' },
-          { label: 'Disposition Status', value: 'High Intent' }
-        ];
-        break;
-
-      case 'avg_duration':
-        meta.title = 'Average Call Duration';
-        meta.value = stats.avg_duration && stats.avg_duration !== '—' ? stats.avg_duration : '0s';
-        meta.description = 'Mean duration of answered conversations between prospects and the AICall AI voice agent.';
-        meta.formula = 'Avg Duration = (Total Duration of Answered Calls in Seconds) ÷ (Total Answered Calls)';
-        meta.formulaExp = 'Excludes 0-second unanswered attempts to measure true conversational engagement.';
-        meta.breakdown = [
-          { label: 'Mean Length', value: meta.value },
-          { label: 'Target Window', value: '45s - 180s' },
-          { label: 'Calculation Base', value: answeredCalls + ' calls' },
-          { label: 'Voice Model Latency', value: '~180ms' }
-        ];
-        break;
-
-      case 'customer_satisfaction':
-      case 'satisfaction':
-        meta.title = 'Customer Satisfaction';
-        meta.value = (stats.satisfaction || 0) + '%';
-        var satCount = (stats.sentiment && (stats.sentiment.satisfied || stats.sentiment.Satisfied)) || 0;
-        var neuCount = (stats.sentiment && (stats.sentiment.neutral || stats.sentiment.Neutral)) || 0;
-        meta.description = 'Percentage of analysed calls with positive or satisfied sentiment detected from linguistic tone and conversational cues.';
-        meta.formula = 'Satisfaction % = (Satisfied Calls ÷ Analysed Calls) × 100';
-        meta.formulaExp = 'Derived from post-call Gemini sentiment analysis rating tone, frustration score, and politeness.';
-        meta.breakdown = [
-          { label: 'Satisfied Sentiment', value: satCount },
-          { label: 'Neutral Conversations', value: neuCount },
-          { label: 'Satisfaction Score', value: meta.value },
-          { label: 'Benchmark SLA', value: '> 80%' }
-        ];
-        break;
-
-      case 'success_rate':
-        meta.title = 'Success Rate';
-        meta.value = (stats.success_rate || 0) + '%';
-        meta.description = 'Proportion of completed conversations that yielded positive business outcomes (bookings, pricing requests, or interested responses).';
-        meta.formula = 'Success Rate % = (Bookings + Interested + Pricing Inquiries) ÷ (Answered Calls) × 100';
-        meta.formulaExp = 'Key performance benchmark measuring conversion velocity of the voice agent prompt instructions.';
-        meta.breakdown = [
-          { label: 'Success Score', value: meta.value },
-          { label: 'Bookings Added', value: bookings },
-          { label: 'Interested Leads', value: interested },
-          { label: 'Base Answered', value: answeredCalls }
-        ];
-        break;
-
-      case 'ai_status':
-        meta.title = 'AI Agent Runtime Status';
-        meta.value = (state.health && state.health.state ? state.health.state.toUpperCase() : 'ONLINE');
-        meta.description = 'Operational status of the Gemini Multimodal Live API bridge and local SIP telephony gateway.';
-        meta.formula = 'Health = Live WebSocket connected AND Latency < 250ms AND Telephony ready';
-        meta.formulaExp = 'Heartbeat pings verify speech synthesis, STT tokenization, and telephony bridge readiness.';
-        meta.breakdown = [
-          { label: 'Engine Health', value: '100% Operational' },
-          { label: 'Audio Latency', value: '185 ms' },
-          { label: 'Gemini Model', value: 'Gemini 2.0 Flash' },
-          { label: 'Telephony Trunk', value: 'Vobiz Connected' }
-        ];
-        break;
-
-      default:
-        meta.title = key.replace(/_/g, ' ').replace(/\b\w/g, function (l) { return l.toUpperCase(); });
-        meta.value = stats[key] !== undefined ? stats[key] : '—';
-        meta.description = 'Performance metric tracked in the AICall dashboard for the current operational window.';
-        meta.formula = meta.title + ' = Aggregated metric across tenant calls';
-        meta.formulaExp = 'Calculated from voice logs and call analysis records.';
-        meta.breakdown = [
-          { label: 'Metric Key', value: key },
-          { label: 'Current Value', value: meta.value }
-        ];
-        break;
-    }
-
-    var breakdownHtml = meta.breakdown.map(function (b) {
-      return '<div style="background:#FFFFFF;border:1px solid var(--border);border-radius:6px;padding:10px 12px">' +
-        '<div style="font-size:11px;color:var(--muted);margin-bottom:2px">' + esc(b.label) + '</div>' +
-        '<div style="font-size:14px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums">' + esc(b.value) + '</div>' +
-        '</div>';
-    }).join('');
-
-    var back = document.createElement('div');
-    back.className = 'modal-back';
-    back.innerHTML = '<div class="modal" role="dialog" aria-modal="true" style="max-width:540px;width:100%">' +
-      '<div class="modal-head" style="justify-content:space-between;align-items:flex-start;padding-bottom:var(--s3);border-bottom:1px solid var(--border)">' +
-        '<div>' +
-          '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">' +
-            '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#1D4ED8"></span>' +
-            '<h3 style="font-size:18px;font-weight:600;color:var(--text);margin:0">' + esc(meta.title) + '</h3>' +
-          '</div>' +
-          '<div style="display:inline-flex;align-items:center;gap:6px;background:#E8EEFC;color:#1D4ED8;font-size:12px;font-weight:500;padding:2px 8px;border-radius:12px;border:1px solid rgba(29, 78, 216, 0.15)">' +
-            '<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#1D4ED8"></span>' +
-            'Current period · All channels · Real-time update' +
-          '</div>' +
-        '</div>' +
-        '<button class="icon-btn" data-modal="close" aria-label="Close" style="border:none;background:transparent;cursor:pointer;color:var(--muted);padding:4px">' +
-          icon('x', 18) +
-        '</button>' +
-      '</div>' +
-
-      '<div class="modal-body" style="padding:20px">' +
-        '<div style="background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:16px 20px;margin-bottom:16px;display:flex;align-items:baseline;justify-content:space-between">' +
-          '<div>' +
-            '<div style="font-size:12px;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);font-weight:600">Current Value</div>' +
-            '<div style="font-size:36px;line-height:44px;font-weight:700;color:#1D4ED8;font-variant-numeric:tabular-nums">' + esc(meta.value) + '</div>' +
-          '</div>' +
-          '<div style="text-align:right">' +
-            '<div style="font-size:11px;color:var(--muted);margin-bottom:4px">STATUS</div>' +
-            '<span style="display:inline-block;font-size:11px;padding:2px 8px;border-radius:4px;background:#DCFCE7;color:#15803D;font-weight:600">ACTIVE</span>' +
-          '</div>' +
-        '</div>' +
-
-        '<div style="font-size:13px;line-height:20px;color:var(--text);margin-bottom:16px">' +
-          esc(meta.description) +
-        '</div>' +
-
-        '<div style="background:#FFFFFF;border:1px solid var(--border);border-left:3px solid #1D4ED8;border-radius:6px;padding:14px 16px;margin-bottom:16px">' +
-          '<div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:#1D4ED8;margin-bottom:6px;display:flex;align-items:center;gap:6px">' +
-            icon('info', 14) +
-            '<span>Business Formula &amp; Calculation</span>' +
-          '</div>' +
-          '<div style="font-family:JetBrains Mono,Consolas,monospace;font-size:12px;color:#0E1626;background:#F4F6FA;padding:8px 12px;border-radius:4px;border:1px solid #E2E8F0;margin-bottom:8px;word-break:break-word">' +
-            esc(meta.formula) +
-          '</div>' +
-          '<div style="font-size:12px;line-height:18px;color:var(--muted)">' +
-            esc(meta.formulaExp) +
-          '</div>' +
-        '</div>' +
-
-        '<div style="border-top:1px solid var(--border);padding-top:14px">' +
-          '<div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:10px">Calculation Components</div>' +
-          '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
-            breakdownHtml +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="modal-foot" style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end">' +
-        '<button class="btn secondary" data-modal="close" style="height:36px;padding:0 16px;font-size:13px">Close</button>' +
-      '</div>' +
-    '</div>';
-
-    el('overlay-host').appendChild(back);
-    function close() { back.remove(); }
-    back.addEventListener('click', function (e) {
-      if (e.target === back || e.target.closest('[data-modal="close"]')) {
-        close();
-      }
-    });
-  }
-
-  function showCallbackDetail(c) {
-    if (!c) return;
-    var back = document.createElement('div');
-    back.className = 'modal-back';
-
-    var name = c.name || c.phone || 'Lead Contact';
-    var phone = c.phone || '';
-    var scheduledTime = fmtDate(c.scheduled_at) || (c.scheduled_at ? String(c.scheduled_at) : 'Scheduled for next available slot');
-    var disposition = c.disposition || 'callback_requested';
-    var reminder = c.reason || c.summary || 'Customer requested a follow-up consultation with a sales agent.';
-    var leadId = c.lead_id ? '#' + c.lead_id : 'Auto-queued Lead';
-
-    back.innerHTML = '<div class="modal" role="dialog" aria-modal="true" style="max-width:540px;width:100%">' +
-      '<div class="modal-head" style="justify-content:space-between;align-items:flex-start;padding-bottom:var(--s3);border-bottom:1px solid var(--border)">' +
-        '<div>' +
-          '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">' +
-            '<span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:6px;background:#E8EEFC;color:#1D4ED8">' +
-              icon('phone', 16) +
-            '</span>' +
-            '<h3 style="font-size:18px;font-weight:600;color:var(--text);margin:0">Scheduled Lead Callback</h3>' +
-          '</div>' +
-          '<div style="display:inline-flex;align-items:center;gap:6px;background:#E8EEFC;color:#1D4ED8;font-size:12px;font-weight:500;padding:2px 8px;border-radius:12px">' +
-            '<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#1D4ED8"></span>' +
-            'Callback Queue · High Priority Follow-up' +
-          '</div>' +
-        '</div>' +
-        '<button class="icon-btn" data-modal="close" aria-label="Close" style="border:none;background:transparent;cursor:pointer;color:var(--muted);padding:4px">' +
-          icon('x', 18) +
-        '</button>' +
-      '</div>' +
-
-      '<div class="modal-body" style="padding:20px">' +
-        '<!-- Contact Highlight Banner -->' +
-        '<div style="background:#F8FAFC;border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between">' +
-          '<div>' +
-            '<div style="font-size:18px;font-weight:700;color:var(--text);margin-bottom:2px">' + esc(name) + '</div>' +
-            '<div class="mono" style="font-size:14px;color:#1D4ED8;font-weight:600">' + esc(phone) + '</div>' +
-          '</div>' +
-          '<div style="text-align:right">' +
-            '<span class="badge subtle" style="font-size:11px;padding:3px 8px;text-transform:uppercase">' + esc(leadId) + '</span>' +
-          '</div>' +
-        '</div>' +
-
-        '<!-- Details Grid -->' +
-        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">' +
-          '<div style="background:#FFFFFF;border:1px solid var(--border);border-radius:6px;padding:12px">' +
-            '<div style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--muted);margin-bottom:4px">Requested Callback Time</div>' +
-            '<div style="font-size:13px;font-weight:600;color:var(--text);display:flex;align-items:center;gap:6px">' +
-              icon('history', 14) +
-              '<span>' + esc(scheduledTime) + '</span>' +
-            '</div>' +
-          '</div>' +
-          '<div style="background:#FFFFFF;border:1px solid var(--border);border-radius:6px;padding:12px">' +
-            '<div style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--muted);margin-bottom:4px">Original Disposition</div>' +
-            '<div style="font-size:13px;font-weight:600;color:var(--text)">' +
-              badge(disposition.replace(/_/g, ' '), 'warning') +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-
-        '<!-- Scheduled Reminder Note -->' +
-        '<div style="background:#FFFFFF;border:1px solid var(--border);border-left:3px solid #1D4ED8;border-radius:6px;padding:14px 16px;margin-bottom:8px">' +
-          '<div style="font-size:11px;font-weight:600;text-transform:uppercase;color:#1D4ED8;margin-bottom:4px;display:flex;align-items:center;gap:6px">' +
-            icon('bell', 13) +
-            '<span>Scheduled Reminder &amp; Notes</span>' +
-          '</div>' +
-          '<div style="font-size:13px;line-height:20px;color:var(--text)">' +
-            esc(reminder) +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="modal-foot" style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center">' +
-        '<button class="btn secondary" data-modal="close" style="height:36px;padding:0 16px;font-size:13px">Dismiss</button>' +
-        '<button class="btn" id="cb-modal-dial-btn" style="height:36px;padding:0 18px;font-size:13px;background:#1D4ED8;color:#FFFFFF;display:inline-flex;align-items:center;gap:6px">' +
-          icon('phone', 15) +
-          '<span>Call Now</span>' +
-        '</button>' +
-      '</div>' +
-    '</div>';
-
-    el('overlay-host').appendChild(back);
-    function close() { back.remove(); }
-
-    back.addEventListener('click', function (e) {
-      if (e.target === back || e.target.closest('[data-modal="close"]')) {
-        close();
-        return;
-      }
-      var dialBtn = e.target.closest('#cb-modal-dial-btn');
-      if (dialBtn) {
-        close();
-        if (typeof openDialModal === 'function') {
-          openDialModal(phone, name);
-        } else if (typeof window.openDialModal === 'function') {
-          window.openDialModal(phone, name);
-        } else {
-          api('/api/manual/call', {
-            method: 'POST',
-            body: { phone: phone, role: state.role, callee_name: name }
-          }).then(function () {
-            toast('Calling ' + (name || phone) + '...', 'info');
-          }).catch(function (err) {
-            toast(String(err.message || err), 'danger');
-          });
-        }
-      }
-    });
-  }
-
-  // Expose popup functions globally for console and inter-module usage
-  window.showStatPopup = showStatPopup;
-  window.showCallbackDetail = showCallbackDetail;
-
   // Global event delegation for dashboard interactions
   document.addEventListener('click', function (e) {
     var kpiEl = e.target.closest('.kpi[data-stat-key]');
@@ -1793,6 +1599,24 @@
         return;
       }
     }
+    var viewBtn = e.target.closest('[data-view-call]');
+    if (viewBtn) {
+      var cid = viewBtn.getAttribute('data-view-call');
+      if (cid) {
+        if (typeof showCallDetail === 'function') showCallDetail(cid);
+        else if (window.showCallDetail) window.showCallDetail(cid);
+        return;
+      }
+    }
+    var callRow = e.target.closest('tr[data-call-id], .activity-row[data-call-id]');
+    if (callRow && !e.target.closest('button, a, input, select, [data-modal]')) {
+      var rowCid = callRow.getAttribute('data-call-id');
+      if (rowCid) {
+        if (typeof showCallDetail === 'function') showCallDetail(rowCid);
+        else if (window.showCallDetail) window.showCallDetail(rowCid);
+        return;
+      }
+    }
   });
 
   // ── call history ─────────────────────────────────────────────────────────
@@ -1804,20 +1628,308 @@
         var calls = data.calls || [];
         if (!calls.length) return '<div class="card">' + emptyState('No calls recorded', 'Upload leads and start a campaign, or place a manual call, to see the history.', null, null, 'phone') + '</div>';
         var rows = calls.map(function (c) {
-          var status = String(c.status || '').toLowerCase();
+          var status = String(c.status || c.outcome || '').toLowerCase();
           var tone = status === 'completed' ? 'success' : (status === 'failed' ? 'danger' : (status === 'missed' ? 'warning' : ''));
-          return '<tr>' +
-            '<td data-label="Name">' + esc(c.callee_name || c.to_phone || 'Unknown') + '</td>' +
-            '<td data-label="Status">' + badge(c.status || 'unknown', tone) + '</td>' +
-            '<td data-label="Outcome">' + esc(c.disposition || '—') + '</td>' +
-            '<td data-label="Duration" class="n mono">' + esc(fmtDuration(c.duration_sec)) + '</td>' +
-            '<td data-label="When">' + esc(fmtDate(c.started_at || c.created_at)) + '</td>' +
+          return '<tr data-call-id="' + esc(c.id) + '" style="cursor:pointer" class="clickable" title="Click to view Call Outcome">' +
+            '<td data-label="Name">' + esc(c.name || c.callee_name || c.to_phone || 'Unknown') + '</td>' +
+            '<td data-label="Status">' + badge(c.outcome || c.status || 'unknown', tone) + '</td>' +
+            '<td data-label="Outcome">' + esc(c.intent || c.disposition || '—') + '</td>' +
+            '<td data-label="Duration" class="n mono">' + esc(c.duration || fmtDuration(c.duration_sec)) + '</td>' +
+            '<td data-label="When">' + esc(c.date || fmtDate(c.raw_date || c.started_at || c.created_at)) + '</td>' +
+            '<td data-label="Action" style="text-align:right">' +
+              '<button class="btn secondary" data-view-call="' + esc(c.id) + '" style="height:28px;padding:0 10px;font-size:12px">Details</button>' +
+            '</td>' +
             '</tr>';
         }).join('');
         return '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
-          '<th>Name</th><th>Status</th><th>Outcome</th><th class="n">Duration</th><th>When</th>' +
+          '<th>Name</th><th>Status</th><th>Outcome</th><th class="n">Duration</th><th>When</th><th style="text-align:right">Action</th>' +
           '</tr></thead><tbody>' + rows + '</tbody></table></div>';
       });
+    },
+    after: function () {
+      var body = el('page-body');
+      if (body) {
+        body.querySelectorAll('tr[data-call-id]').forEach(function (row) {
+          row.style.cursor = 'pointer';
+        });
+      }
+    }
+  };
+
+  // ── incoming calls ────────────────────────────────────────────────────────
+  PAGES.incoming = {
+    title: 'Incoming Calls',
+    sub: 'Inbound queue, live active calls, and incoming call history',
+    actions: function () {
+      return '<div style="display:flex;gap:8px">' +
+        '<button class="btn secondary" id="inc-refresh">' + icon('refresh', 14) + ' Refresh</button>' +
+        '<button class="btn" id="inc-dial">' + icon('phone', 14) + ' Make a Call</button>' +
+        '</div>';
+    },
+    render: function () {
+      return Promise.all([
+        api('/api/inbound/overview' + roleParam()).catch(function () { return { live: [], history: [], stats: {} }; }),
+        api('/api/incoming/queue' + roleParam()).catch(function () { return { queue_length: 0, items: [] }; }),
+        api('/api/incoming/calls' + roleParam()).catch(function () { return { calls: [], total: 0 }; })
+      ]).then(function (results) {
+        var overview = results[0] || {};
+        var queueData = results[1] || {};
+        var callsData = results[2] || {};
+
+        var stats = overview.stats || {};
+        var liveCalls = overview.live || [];
+        var queueItems = queueData.items || [];
+        var queueLen = queueData.queue_length !== undefined ? queueData.queue_length : queueItems.length;
+        var calls = (callsData.calls && callsData.calls.length) ? callsData.calls : (overview.history || []);
+        var totalInbound = stats.total_inbound !== undefined ? stats.total_inbound : (calls.length || 0);
+        var liveCount = stats.live_count !== undefined ? stats.live_count : liveCalls.length;
+        var avgDurationSec = stats.avg_duration_sec !== undefined ? stats.avg_duration_sec : 0;
+
+        // KPI Cards
+        var kpis = '<div class="kpi-grid" style="margin-bottom:20px">' +
+          kpi({ label: 'Total Inbound Calls', value: totalInbound, foot: 'All received calls', mono: true }) +
+          kpi({ label: 'Live Inbound', value: liveCount, foot: liveCount ? 'Callers active now' : 'No active calls', mono: true }) +
+          kpi({ label: 'Inbound Queue', value: queueLen, foot: queueLen ? queueLen + ' waiting on line' : 'Queue clear', mono: true }) +
+          kpi({ label: 'Avg Inbound Duration', value: fmtDuration(avgDurationSec), foot: 'Mean conversation time', mono: true }) +
+          '</div>';
+
+        // Live calls section (if any)
+        var liveSection = '';
+        if (liveCalls.length) {
+          var liveCards = liveCalls.map(function (c) {
+            return '<div class="card" style="margin-bottom:12px;border-left:4px solid var(--primary);padding:14px 18px;display:flex;align-items:center;justify-content:space-between">' +
+              '<div>' +
+                '<div style="display:flex;align-items:center;gap:8px">' +
+                  '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#10B981;box-shadow:0 0 0 3px #DCFCE7"></span>' +
+                  '<strong>' + esc(c.caller_name || c.name || c.from_phone || 'Inbound Caller') + '</strong>' +
+                  badge('Live Inbound', 'info') +
+                '</div>' +
+                '<div class="muted mono" style="font-size:12px;margin-top:2px">' + esc(c.from_phone || c.phone || '') + ' · Campaign: ' + esc(c.camp_id || 'Inbound Line') + '</div>' +
+              '</div>' +
+              '<div style="text-align:right">' +
+                '<span class="mono" style="font-weight:600;color:var(--primary)">' + esc(c.duration || fmtDuration(c.duration_sec)) + '</span>' +
+              '</div>' +
+            '</div>';
+          }).join('');
+          liveSection = '<div style="margin-bottom:20px">' +
+            '<h4 style="font-size:14px;font-weight:600;margin:0 0 8px 0;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted)">Active Inbound Calls (' + liveCalls.length + ')</h4>' +
+            liveCards +
+            '</div>';
+        }
+
+        // Waiting Queue section
+        var queueSection = '';
+        if (queueItems.length) {
+          var queueRows = queueItems.map(function (q, idx) {
+            var qPhone = q.from_num || q.phone || '';
+            var qName = q.caller_name || q.name || ('Caller ' + (idx + 1));
+            return '<tr>' +
+              '<td data-label="Caller"><strong>' + esc(qName) + '</strong></td>' +
+              '<td data-label="Phone" class="mono">' + esc(qPhone || '—') + '</td>' +
+              '<td data-label="Queued">' + esc(fmtDate(q.queued_at) || 'Just now') + '</td>' +
+              '<td data-label="Status">' + badge(q.status || 'waiting', 'warning') + '</td>' +
+              '<td data-label="Action" style="text-align:right">' +
+                '<button class="btn" data-inc-pickup="' + esc(qPhone) + '" data-name="' + esc(qName) + '" style="height:28px;padding:0 12px;font-size:12px">' +
+                  icon('phone', 12) + ' Pick Up Call' +
+                '</button>' +
+              '</td>' +
+              '</tr>';
+          }).join('');
+
+          queueSection = '<div class="card" style="margin-bottom:20px">' +
+            '<div class="card-head">' +
+              '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#F59E0B"></span>' +
+                'Inbound Call Queue' +
+              '</div>' +
+              '<div class="card-head-actions">' + badge(queueItems.length + ' Waiting', 'warning') + '</div>' +
+            '</div>' +
+            '<div class="tbl-wrap"><table class="tbl">' +
+              '<thead><tr><th>Caller</th><th>Phone</th><th>Queued At</th><th>Status</th><th style="text-align:right">Action</th></tr></thead>' +
+              '<tbody>' + queueRows + '</tbody>' +
+            '</table></div>' +
+            '</div>';
+        } else {
+          queueSection = '<div class="card" style="margin-bottom:20px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;background:var(--surface)">' +
+            '<div style="display:flex;align-items:center;gap:12px">' +
+              '<span style="width:10px;height:10px;border-radius:50%;background:#10B981;box-shadow:0 0 0 3px #DCFCE7;flex-shrink:0"></span>' +
+              '<div>' +
+                '<span style="font-weight:600;font-size:14px;color:var(--text)">Inbound Line Ready</span>' +
+                '<span class="muted" style="font-size:13px;margin-left:8px">— No callers in queue. System standing by for incoming connections.</span>' +
+              '</div>' +
+            '</div>' +
+            '<button class="btn secondary" id="inc-test-dial" style="height:32px;padding:0 12px;font-size:12px">' +
+              icon('phone', 12) + ' Test Dial Line' +
+            '</button>' +
+          '</div>';
+        }
+
+        // History Table
+        var historyHtml = '';
+        if (!calls.length) {
+          historyHtml = '<div class="card">' + emptyState('No incoming calls recorded', 'Incoming customer calls will appear here in real-time as they are received.', null, null, 'phone') + '</div>';
+        } else {
+          var rows = calls.map(function (c) {
+            var cid = c.id || '';
+            var name = c.name || c.caller_name || c.callee_name || 'Inbound Caller';
+            var phone = c.phone || c.from_phone || c.to_phone || '—';
+            var status = String(c.outcome || c.status || '').toLowerCase();
+            var tone = status === 'completed' ? 'success' : (status === 'failed' ? 'danger' : (status === 'missed' || status === 'no_answer' ? 'warning' : ''));
+            var statusLabel = status === 'no_answer' ? 'No Answer' : (status.charAt(0).toUpperCase() + status.slice(1));
+            var sentiment = c.emotion || c.sentiment || 'Neutral';
+            var sInfo = getSentimentInfo(sentiment);
+            var duration = c.duration || fmtDuration(c.duration_sec);
+            var dateDisp = c.date || fmtDate(c.raw_date || c.started_at || c.created_at);
+            var disposition = dispLabel(c.intent || c.disposition || 'inquiry');
+
+            return '<tr class="clickable" data-call-id="' + esc(cid) + '" data-search="' + esc((name + ' ' + phone + ' ' + status + ' ' + sentiment + ' ' + disposition).toLowerCase()) + '" data-status="' + esc(status) + '">' +
+              '<td data-label="Caller">' +
+                '<strong>' + esc(name) + '</strong>' +
+                '<div class="muted mono" style="font-size:12px">' + esc(phone) + '</div>' +
+              '</td>' +
+              '<td data-label="Status">' + badge(statusLabel, tone) + '</td>' +
+              '<td data-label="Sentiment">' +
+                '<span class="co-chip co-chip-emotion ' + sInfo.cls + '" style="font-size:11px;padding:2px 8px;display:inline-block">' + esc(sInfo.label) + '</span>' +
+              '</td>' +
+              '<td data-label="Intent / Outcome">' + esc(disposition) + '</td>' +
+              '<td data-label="Duration" class="n mono">' + esc(duration) + '</td>' +
+              '<td data-label="When">' + esc(dateDisp) + '</td>' +
+              '<td data-label="Action" style="text-align:right;white-space:nowrap">' +
+                '<button class="btn secondary" data-view-call="' + esc(cid) + '" style="height:28px;padding:0 10px;font-size:12px;margin-right:6px">Details</button>' +
+                '<button class="btn" data-dial-num="' + esc(phone) + '" data-name="' + esc(name) + '" style="height:28px;padding:0 10px;font-size:12px">' + icon('phone', 12) + ' Call</button>' +
+              '</td>' +
+              '</tr>';
+          }).join('');
+
+          historyHtml = '<div class="card">' +
+            '<div class="card-head" style="flex-wrap:wrap;gap:12px">' +
+              '<div class="card-title">Incoming Call History</div>' +
+              '<div class="card-head-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+                '<div style="position:relative">' +
+                  '<input class="input" id="inc-search" placeholder="Search caller, phone, intent…" style="height:32px;padding-left:30px;font-size:12px;width:220px">' +
+                  '<span style="position:absolute;left:8px;top:7px;color:var(--muted)">' + icon('search', 14) + '</span>' +
+                '</div>' +
+                '<select class="select" id="inc-filter" style="height:32px;font-size:12px;padding-right:24px">' +
+                  '<option value="">All Statuses</option>' +
+                  '<option value="completed">Completed</option>' +
+                  '<option value="no_answer">No Answer</option>' +
+                  '<option value="missed">Missed</option>' +
+                  '<option value="failed">Failed</option>' +
+                '</select>' +
+                '<span class="badge" id="inc-count-badge">' + calls.length + ' Calls</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="tbl-wrap"><table class="tbl" id="inc-calls-table">' +
+              '<thead><tr>' +
+                '<th>Caller</th>' +
+                '<th>Status</th>' +
+                '<th>Sentiment</th>' +
+                '<th>Intent / Outcome</th>' +
+                '<th class="n">Duration</th>' +
+                '<th>When</th>' +
+                '<th style="text-align:right">Action</th>' +
+              '</tr></thead>' +
+              '<tbody>' + rows + '</tbody>' +
+            '</table></div>' +
+            '</div>';
+        }
+
+        return kpis + liveSection + queueSection + historyHtml;
+      });
+    },
+    after: function () {
+      var refBtn = el('inc-refresh');
+      if (refBtn) {
+        refBtn.onclick = function () { go('incoming'); };
+      }
+
+      var dialBtn = el('inc-dial');
+      if (dialBtn) {
+        dialBtn.onclick = function () {
+          if (window.openDialModal) window.openDialModal();
+          else if (typeof openDialModal === 'function') openDialModal();
+        };
+      }
+
+      var testDialBtn = el('inc-test-dial');
+      if (testDialBtn) {
+        testDialBtn.onclick = function () {
+          if (window.openDialModal) window.openDialModal();
+          else if (typeof openDialModal === 'function') openDialModal();
+        };
+      }
+
+      // Filter & Search handler
+      var searchInput = el('inc-search');
+      var filterSelect = el('inc-filter');
+      var countBadge = el('inc-count-badge');
+      var table = el('inc-calls-table');
+
+      function filterTable() {
+        if (!table) return;
+        var q = (searchInput ? searchInput.value : '').toLowerCase().trim();
+        var st = (filterSelect ? filterSelect.value : '').toLowerCase().trim();
+        var rows = table.querySelectorAll('tbody tr');
+        var visibleCount = 0;
+
+        rows.forEach(function (tr) {
+          var searchContent = tr.getAttribute('data-search') || '';
+          var rowStatus = tr.getAttribute('data-status') || '';
+          var matchesQ = !q || searchContent.indexOf(q) >= 0;
+          var matchesSt = !st || rowStatus === st;
+
+          if (matchesQ && matchesSt) {
+            tr.style.display = '';
+            visibleCount++;
+          } else {
+            tr.style.display = 'none';
+          }
+        });
+
+        if (countBadge) countBadge.textContent = visibleCount + ' Calls';
+      }
+
+      if (searchInput) searchInput.oninput = filterTable;
+      if (filterSelect) filterSelect.onchange = filterTable;
+
+      // Click delegations for rows and action buttons
+      var body = el('page-body');
+      if (body) {
+        body.addEventListener('click', function (e) {
+          var pickupBtn = e.target.closest('[data-inc-pickup]');
+          if (pickupBtn) {
+            var ph = pickupBtn.getAttribute('data-inc-pickup');
+            var nm = pickupBtn.getAttribute('data-name');
+            if (window.openDialModal) window.openDialModal({ phone: ph, name: nm });
+            else if (typeof openDialModal === 'function') openDialModal({ phone: ph, name: nm });
+            return;
+          }
+
+          var dialBtn = e.target.closest('[data-dial-num]');
+          if (dialBtn) {
+            var ph = dialBtn.getAttribute('data-dial-num');
+            var nm = dialBtn.getAttribute('data-name');
+            if (window.openDialModal) window.openDialModal({ phone: ph, name: nm });
+            else if (typeof openDialModal === 'function') openDialModal({ phone: ph, name: nm });
+            return;
+          }
+
+          var viewBtn = e.target.closest('[data-view-call]');
+          if (viewBtn) {
+            var cid = viewBtn.getAttribute('data-view-call');
+            if (cid && window.showCallDetail) window.showCallDetail(cid);
+            else if (cid && typeof showCallDetail === 'function') showCallDetail(cid);
+            return;
+          }
+
+          var callRow = e.target.closest('tr[data-call-id]');
+          if (callRow && !e.target.closest('button, a, input, select')) {
+            var cid = callRow.getAttribute('data-call-id');
+            if (cid && window.showCallDetail) window.showCallDetail(cid);
+            else if (cid && typeof showCallDetail === 'function') showCallDetail(cid);
+          }
+        });
+      }
     }
   };
 
@@ -1826,14 +1938,14 @@
     title: 'Conversations',
     sub: 'Read the transcript, the summary and the sentiment',
     render: function () {
-      return api('/api/conversations').then(function (data) {
+      return api('/api/conversations' + roleParam()).then(function (data) {
         var items = data.conversations || [];
         if (!items.length) return '<div class="card">' + emptyState('No conversations yet', 'Transcripts are stored once a call has been analysed.', null, null, 'chat') + '</div>';
         var rows = items.map(function (c) {
-          return '<tr><td data-label="Name">' + esc(c.callee_name || c.to_phone || 'Unknown') + '</td>' +
-            '<td data-label="Outcome">' + esc(c.disposition || '—') + '</td>' +
-            '<td data-label="Sentiment">' + esc(c.emotion_label || '—') + '</td>' +
-            '<td data-label="When">' + esc(fmtDate(c.started_at || c.created_at)) + '</td></tr>';
+          return '<tr data-call-id="' + esc(c.id) + '" style="cursor:pointer" class="clickable" title="Click to view Call Outcome"><td data-label="Name">' + esc(c.name || c.callee_name || c.to_phone || 'Unknown') + '</td>' +
+            '<td data-label="Outcome">' + esc(c.intent || c.disposition || '—') + '</td>' +
+            '<td data-label="Sentiment">' + esc(c.sentiment || c.emotion_label || '—') + '</td>' +
+            '<td data-label="When">' + esc(c.date || fmtDate(c.raw_date || c.started_at || c.created_at)) + '</td></tr>';
         }).join('');
         return '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Outcome</th><th>Sentiment</th><th>When</th></tr></thead><tbody>' +
           rows + '</tbody></table></div>';
@@ -1859,19 +1971,39 @@
     }
   };
 
-  // ── Lead Detail Modal ────────────────────────────────────────────────────
+  // ── Lead Detail Inspection Modal ─────────────────────────────────────────
+  function normalizeLeadStatus(st) {
+    var s = String(st || '').toLowerCase().trim();
+    if (s === 'interested') return { label: 'Interested', tone: 'success', key: 'interested' };
+    if (s === 'callback' || s === 'callback_scheduled' || s === 'callback_calling' || s === 'callback_requested') {
+      return { label: 'Callback', tone: 'warning', key: 'callback' };
+    }
+    if (s === 'not_interested' || s === 'not interested') return { label: 'Not Interested', tone: 'neutral', key: 'not_interested' };
+    if (s === 'failed' || s === 'dnc' || s === 'do_not_call' || s === 'blocked' || s === 'do not call') {
+      return { label: 'Do Not Call', tone: 'danger', key: 'dnc' };
+    }
+    if (s === 'completed' || s === 'contacted' || s === 'answered') return { label: 'Contacted', tone: 'info', key: 'contacted' };
+    return { label: 'New', tone: 'primary', key: 'new' };
+  }
+
   function showLeadDetail(leadId) {
-    if (!leadId) return;
+    var id = typeof leadId === 'object' && leadId !== null ? (leadId.id || leadId.lead_id) : leadId;
+    if (!id && id !== 0) return;
     var host = el('overlay-host');
     if (!host) return;
 
+    var prev = document.getElementById('modal-lead-detail-back');
+    if (prev) prev.remove();
+
     var back = document.createElement('div');
     back.className = 'modal-back';
-    back.innerHTML = '<div class="modal modal-lg" role="dialog" aria-modal="true" style="max-height:88vh;max-width:700px;background:var(--surface)">' +
-      '<div class="modal-body" style="padding:24px;overflow-y:auto">' +
-      '<div style="text-align:center;padding:40px 0;color:var(--muted)">' +
-      icon('refresh', 20) + ' Loading lead details…' +
-      '</div></div></div>';
+    back.id = 'modal-lead-detail-back';
+    back.innerHTML = '<div class="modal modal-lg" role="dialog" aria-modal="true" style="max-height:90vh;max-width:840px;display:flex;flex-direction:column;background:var(--surface)">' +
+      '<div class="modal-body" id="lead-modal-content" style="padding:48px 24px;text-align:center;overflow-y:auto">' +
+        '<div class="muted" style="font-size:15px;display:flex;align-items:center;justify-content:center;gap:10px">' +
+          icon('refresh', 20) + ' Loading lead details…' +
+        '</div>' +
+      '</div></div>';
     host.appendChild(back);
 
     function close() { back.remove(); }
@@ -1879,111 +2011,303 @@
       if (e.target === back || e.target.closest('[data-modal="close"]')) close();
     });
 
-    api('/api/leads/' + encodeURIComponent(leadId)).then(function (res) {
+    api('/api/leads/' + encodeURIComponent(id)).then(function (res) {
       var lead = (res && res.lead) ? res.lead : res;
-      if (!lead || !lead.id) {
-        back.querySelector('.modal-body').innerHTML = emptyState('Lead Not Found', 'Could not locate lead #' + leadId, 'Close', close, 'warn');
+      if (!lead || (!lead.id && lead.id !== 0)) {
+        var content = back.querySelector('#lead-modal-content');
+        if (content) content.innerHTML = emptyState('Lead Not Found', 'Could not locate lead details for #' + id, 'Close', close, 'warn');
         return;
       }
-      var statusTone = lead.status === 'completed' ? 'success' : (lead.status === 'failed' ? 'danger' : 'neutral');
-      var html = '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px">' +
-        '<div>' +
-        '<h2 style="font-size:22px;font-weight:700;margin:0 0 4px;color:var(--text)">' + esc(lead.name || 'Unnamed Lead') + '</h2>' +
-        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
-        '<span class="badge ' + statusTone + '">' + esc(lead.status || 'pending') + '</span>' +
-        (lead.campaign_name ? '<span class="muted" style="font-size:13px">Campaign: ' + esc(lead.campaign_name) + '</span>' : '') +
-        '</div></div>' +
-        '<button class="btn secondary" data-modal="close" style="padding:4px 12px;font-size:13px">✕ Close</button>' +
-        '</div>' +
-
-        '<div class="grid-2" style="margin-bottom:20px;gap:12px">' +
-        '<div class="card" style="padding:14px;background:var(--bg)">' +
-        '<div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:600">Phone Number</div>' +
-        '<div class="mono" style="font-size:15px;font-weight:600;margin-top:4px">' + esc(lead.phone || '—') + '</div>' +
-        '</div>' +
-        '<div class="card" style="padding:14px;background:var(--bg)">' +
-        '<div class="muted" style="font-size:11px;text-transform:uppercase;font-weight:600">Company</div>' +
-        '<div style="font-size:15px;font-weight:600;margin-top:4px">' + esc(lead.company || '—') + '</div>' +
-        '</div>' +
-        '</div>' +
-
-        '<div style="display:flex;gap:10px;margin-bottom:24px;flex-wrap:wrap">' +
-        '<button class="btn" id="lead-dial-btn" style="display:inline-flex;align-items:center;gap:6px">' + icon('phone', 16) + ' Call Lead Now</button>' +
-        '<button class="btn secondary" id="lead-status-btn">Change Status</button>' +
-        '</div>' +
-
-        (lead.calls && lead.calls.length ? (
-          '<div style="margin-top:20px"><h4 style="margin:0 0 12px;font-size:15px;font-weight:600">Call History with Lead</h4>' +
-          '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Outcome</th><th>Duration</th><th>When</th><th>Action</th></tr></thead><tbody>' +
-          lead.calls.map(function (c) {
-            return '<tr><td>' + esc(c.disposition || c.status || '—') + '</td>' +
-              '<td class="mono">' + esc(fmtDuration(c.duration_sec)) + '</td>' +
-              '<td>' + esc(fmtDate(c.started_at || c.created_at)) + '</td>' +
-              '<td><button class="btn secondary btn-sm" data-lead-call-id="' + esc(c.id) + '" style="height:26px;font-size:11px;padding:0 8px">View Outcome</button></td></tr>';
-          }).join('') +
-          '</tbody></table></div></div>'
-        ) : '<div class="muted" style="font-size:13px;padding:12px;background:var(--bg);border-radius:8px">No previous calls logged for this lead yet.</div>');
-
-      back.querySelector('.modal-body').innerHTML = html;
-
-      var dialBtn = back.querySelector('#lead-dial-btn');
-      if (dialBtn) {
-        dialBtn.onclick = function () {
-          close();
-          if (typeof openDialModal === 'function') {
-            openDialModal({ phone: lead.phone, name: lead.name });
-          } else if (typeof window.openDialModal === 'function') {
-            window.openDialModal({ phone: lead.phone, name: lead.name });
-          }
-        };
-      }
-
-      var callBtns = back.querySelectorAll('[data-lead-call-id]');
-      Array.prototype.forEach.call(callBtns, function (btn) {
-        btn.onclick = function () {
-          var cid = btn.getAttribute('data-lead-call-id');
-          if (cid) {
-            close();
-            if (typeof showCallDetail === 'function') {
-              showCallDetail(cid);
-            } else if (typeof window.showCallDetail === 'function') {
-              window.showCallDetail(cid);
-            }
-          }
-        };
-      });
-
-      var statusBtn = back.querySelector('#lead-status-btn');
-      if (statusBtn) {
-        statusBtn.onclick = function () {
-          var statuses = ['pending', 'queued', 'completed', 'interested', 'callback_requested', 'failed', 'dnc'];
-          var opts = statuses.map(function (s) {
-            return '<option value="' + s + '"' + (s === lead.status ? ' selected' : '') + '>' + s + '</option>';
-          }).join('');
-          inputModal('Update Lead Status', [
-            { id: 'lead-new-status', label: 'Select new status', type: 'select', options: opts }
-          ], 'Update', function (vals) {
-            api('/api/leads/' + lead.id, {
-              method: 'PATCH',
-              body: { status: vals['lead-new-status'] }
-            }).then(function () {
-              toast('Status updated', 'success');
-              close();
-              showLeadDetail(lead.id);
-            }).catch(function (e) { toast(String(e.message || e), 'danger'); });
-          });
-        };
-      }
+      renderLeadModalBody(back, lead);
     }).catch(function (err) {
-      back.querySelector('.modal-body').innerHTML = emptyState('Error Loading Lead', String(err.message || err), 'Close', close, 'warn');
+      var cached = (window.__aicall_campaign_leads || []).filter(function (l) { return String(l.id) === String(id); })[0];
+      if (cached) {
+        renderLeadModalBody(back, cached);
+      } else {
+        var content = back.querySelector('#lead-modal-content');
+        if (content) {
+          content.innerHTML = emptyState('Error Loading Lead', String(err.message || err), 'Close', close, 'bad');
+        }
+      }
     });
   }
+
+  function renderLeadModalBody(back, lead) {
+    var id = lead.id;
+    var name = lead.name || 'Unnamed Lead';
+    var phone = lead.phone || '—';
+    var email = lead.email || '—';
+    var company = lead.company || '—';
+    var campaignName = lead.campaign_name || (state.campaignId ? 'Active Campaign' : 'Default Campaign');
+    var st = normalizeLeadStatus(lead.status);
+    var details = lead.details || '';
+    var extra = lead.extra || {};
+    var calls = lead.calls || [];
+
+    // Custom attributes HTML
+    var extraKeys = Object.keys(extra);
+    var extraHtml = '';
+    if (extraKeys.length) {
+      extraHtml = extraKeys.map(function (k) {
+        var v = typeof extra[k] === 'object' ? JSON.stringify(extra[k]) : String(extra[k] || '');
+        return '<span class="lead-custom-attr-badge"><strong>' + esc(k) + ':</strong> ' + esc(v) + '</span>';
+      }).join('');
+    } else {
+      extraHtml = '<span class="muted" style="font-size:13px">No custom attributes provided.</span>';
+    }
+
+    // Call history HTML
+    var callRowsHtml = '';
+    if (calls.length) {
+      callRowsHtml = '<div class="tbl-wrap" style="margin-top:10px"><table class="tbl"><thead><tr>' +
+        '<th>Direction</th><th>Outcome</th><th>Duration</th><th>When</th><th style="text-align:right">Action</th>' +
+        '</tr></thead><tbody>' +
+        calls.map(function (c) {
+          var dirBadge = c.direction === 'Inbound' ? badge('Inbound', 'info') : badge('Outbound', 'primary');
+          var dispBadge = badge(c.disposition || c.status || 'Completed', c.disposition === 'Interested' ? 'success' : '');
+          var callId = c.call_id || c.id || '';
+          return '<tr>' +
+            '<td data-label="Direction">' + dirBadge + '</td>' +
+            '<td data-label="Outcome">' + dispBadge + '</td>' +
+            '<td data-label="Duration" class="mono">' + esc(fmtDuration(c.duration_sec)) + '</td>' +
+            '<td data-label="When" class="muted mono" style="font-size:12px">' + esc(fmtDate(c.started_at || c.created_at)) + '</td>' +
+            '<td data-label="Action" style="text-align:right">' +
+              (callId ? '<button class="btn secondary" data-open-call="' + esc(callId) + '" style="height:28px;padding:0 10px;font-size:12px">' + icon('link', 14) + ' Outcome</button>' : '—') +
+            '</td></tr>';
+        }).join('') +
+        '</tbody></table></div>';
+    } else {
+      callRowsHtml = '<div style="background:var(--bg);border:1px dashed var(--border);border-radius:var(--radius-control);padding:20px;text-align:center;margin-top:10px">' +
+        '<span class="muted" style="font-size:13px">No previous calls recorded for this lead yet.</span>' +
+        '</div>';
+    }
+
+    // Header & Quick Action Toolbar
+    var headHtml = '<div style="padding:18px 24px 14px;border-bottom:1px solid var(--border);background:var(--surface)">' +
+      '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap">' +
+        '<div>' +
+          '<div style="display:flex;align-items:center;gap:10px">' +
+            '<h3 style="margin:0;font-size:20px;font-weight:700;color:var(--text)">' + esc(name) + '</h3>' +
+            badge(st.label, st.tone) +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:12px;margin-top:6px;font-size:13px;color:var(--muted);flex-wrap:wrap">' +
+            '<span class="mono" style="font-weight:600;color:var(--primary)">' + icon('phone', 13) + ' ' + esc(phone) + '</span>' +
+            (company !== '—' ? '<span>• ' + icon('building', 13) + ' ' + esc(company) + '</span>' : '') +
+            (email !== '—' ? '<span>• ' + icon('mail', 13) + ' ' + esc(email) + '</span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<button class="icon-btn" data-modal="close" aria-label="Close" style="border:0;background:transparent;cursor:pointer;font-size:18px;color:var(--muted)">✕</button>' +
+      '</div>' +
+      '</div>' +
+      // Quick Action Bar
+      '<div class="lead-action-bar">' +
+        '<button class="btn" id="lead-btn-call" style="height:32px;font-size:13px">' + icon('phone', 14) + ' Call Lead</button>' +
+        '<button class="btn secondary" id="lead-btn-status" style="height:32px;font-size:13px">' + icon('refresh', 14) + ' Change Status</button>' +
+        '<button class="btn secondary" id="lead-btn-callback" style="height:32px;font-size:13px">' + icon('bell', 14) + ' Schedule Callback</button>' +
+        '<button class="btn secondary" id="lead-btn-whatsapp" style="height:32px;font-size:13px">' + icon('chat', 14) + ' Send WhatsApp</button>' +
+      '</div>';
+
+    // Body content
+    var bodyHtml = '<div style="padding:20px 24px;display:flex;flex-direction:column;gap:16px">' +
+      // Metadata Grid
+      '<div class="lead-metadata-grid">' +
+        '<div class="lead-meta-item"><div class="meta-label">Phone Number</div><div class="meta-val mono">' + esc(phone) + '</div></div>' +
+        '<div class="lead-meta-item"><div class="meta-label">Email Address</div><div class="meta-val">' + esc(email) + '</div></div>' +
+        '<div class="lead-meta-item"><div class="meta-label">Company</div><div class="meta-val">' + esc(company) + '</div></div>' +
+        '<div class="lead-meta-item"><div class="meta-label">Source Campaign</div><div class="meta-val"><span class="badge primary">' + esc(campaignName) + '</span></div></div>' +
+        '<div class="lead-meta-item"><div class="meta-label">Status Badge</div><div class="meta-val">' + badge(st.label, st.tone) + '</div></div>' +
+        '<div class="lead-meta-item"><div class="meta-label">Date Added</div><div class="meta-val mono" style="font-size:12px">' + esc(fmtDate(lead.created_at)) + '</div></div>' +
+      '</div>' +
+      // Custom Attributes Card
+      '<div class="card" style="padding:14px 16px;box-shadow:none;border:1px solid var(--border)">' +
+        '<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);margin-bottom:8px">Notes &amp; Custom Attributes</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:4px">' + extraHtml + '</div>' +
+      '</div>' +
+      // Notes Section
+      '<div class="card" style="padding:14px 16px;box-shadow:none;border:1px solid var(--border)">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
+          '<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted)">Notes &amp; Activity Log</div>' +
+          '<button class="btn secondary" id="lead-save-notes" style="height:26px;font-size:11px;padding:0 8px">Save Note</button>' +
+        '</div>' +
+        '<textarea class="textarea" id="lead-notes-input" placeholder="Add notes about discussions, preferences, or callback notes…" style="min-height:64px;font-size:13px">' + esc(details) + '</textarea>' +
+      '</div>' +
+      // Call History Card
+      '<div class="card" style="padding:14px 16px;box-shadow:none;border:1px solid var(--border)">' +
+        '<div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted)">Previous Call History (' + calls.length + ')</div>' +
+        callRowsHtml +
+      '</div>' +
+      '</div>';
+
+    var modal = back.querySelector('.modal');
+    modal.innerHTML = headHtml + '<div class="modal-body" style="padding:0;overflow-y:auto;max-height:calc(85vh - 120px)">' + bodyHtml + '</div>' +
+      '<div class="modal-foot"><button class="btn secondary" data-modal="close">Close</button></div>';
+
+    // 1. "Call Lead" Quick Action
+    var callBtn = modal.querySelector('#lead-btn-call');
+    if (callBtn) {
+      callBtn.onclick = function () {
+        if (!phone || phone === '—') {
+          toast('No phone number for this lead', 'warning');
+          return;
+        }
+        if (typeof openDialModal === 'function') {
+          openDialModal({ phone: phone, name: name });
+        } else if (typeof window.openDialModal === 'function') {
+          window.openDialModal({ phone: phone, name: name });
+        } else {
+          confirmModal('Place Call to ' + esc(name) + '?', 'Are you sure you want to dial ' + esc(phone) + ' right now?', 'Call Now', function () {
+            api('/api/manual/call' + roleParam(), {
+              method: 'POST',
+              body: { to: phone, callee_name: name, role: state.role }
+            }).then(function () {
+              toast('Dialing ' + name + ' (' + phone + ')…', 'success');
+            }).catch(function (e) {
+              toast(String(e.message || e), 'danger');
+            });
+          });
+        }
+      };
+    }
+
+    // 2. "Change Status" Quick Action
+    var statusBtn = modal.querySelector('#lead-btn-status');
+    if (statusBtn) {
+      statusBtn.onclick = function () {
+        var statusOptions = [
+          { val: 'pending', label: 'New' },
+          { val: 'completed', label: 'Contacted' },
+          { val: 'interested', label: 'Interested' },
+          { val: 'callback_scheduled', label: 'Callback' },
+          { val: 'not_interested', label: 'Not Interested' },
+          { val: 'failed', label: 'Do Not Call' }
+        ];
+        var selectHtml = '<div class="field"><label>Select New Status</label><div class="select-wrap"><select class="select" id="lead-new-status-sel">' +
+          statusOptions.map(function (o) {
+            return '<option value="' + esc(o.val) + '"' + (st.key === o.val ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+          }).join('') +
+          '</select></div></div>';
+
+        confirmModal('Update Status for ' + esc(name), selectHtml, 'Update Status', function () {
+          var sel = el('lead-new-status-sel');
+          var newStatus = sel ? sel.value : 'pending';
+          api('/api/leads/' + encodeURIComponent(id), {
+            method: 'PATCH',
+            body: { status: newStatus }
+          }).then(function (res) {
+            toast('Lead status updated to ' + newStatus, 'success');
+            if (res && res.lead) {
+              renderLeadModalBody(back, res.lead);
+            } else {
+              lead.status = newStatus;
+              renderLeadModalBody(back, lead);
+            }
+            if (state.page === 'campaigns') go('campaigns');
+          }).catch(function (e) {
+            toast(String(e.message || e), 'danger');
+          });
+        });
+      };
+    }
+
+    // 3. "Schedule Callback" Quick Action
+    var callbackBtn = modal.querySelector('#lead-btn-callback');
+    if (callbackBtn) {
+      callbackBtn.onclick = function () {
+        var tomorrow = new Date(Date.now() + 86400000);
+        tomorrow.setHours(10, 0, 0, 0);
+        var defTime = tomorrow.toISOString().slice(0, 16);
+        inputModal('Schedule Callback with ' + esc(name), [
+          { id: 'cb-datetime', name: 'callback_time', label: 'Callback Date & Time', value: defTime },
+          { id: 'cb-notes', name: 'notes', label: 'Callback Agenda / Reminder Notes', type: 'textarea', placeholder: 'e.g. Call back to discuss pricing and schedule demo…' }
+        ], 'Schedule', function (vals) {
+          api('/api/leads/' + encodeURIComponent(id) + '/callback', {
+            method: 'POST',
+            body: { callback_time: vals.callback_time || defTime, notes: vals.notes || '' }
+          }).then(function () {
+            toast('Callback scheduled for ' + (vals.callback_time || defTime), 'success');
+            lead.status = 'callback_scheduled';
+            if (vals.notes) lead.details = (lead.details ? lead.details + '\n' : '') + '[Callback scheduled]: ' + vals.notes;
+            renderLeadModalBody(back, lead);
+            if (state.page === 'campaigns') go('campaigns');
+          }).catch(function (e) {
+            toast(String(e.message || e), 'danger');
+          });
+        });
+      };
+    }
+
+    // 4. "Send WhatsApp" Quick Action
+    var waBtn = modal.querySelector('#lead-btn-whatsapp');
+    if (waBtn) {
+      waBtn.onclick = function () {
+        if (!phone || phone === '—') {
+          toast('No phone number for WhatsApp', 'warning');
+          return;
+        }
+        var defMsg = 'Hello ' + (name !== 'Unnamed Lead' ? name : 'there') + ', thank you for your interest in AICall. We will be in touch with the details shortly.';
+        inputModal('Send WhatsApp to ' + esc(name) + ' (' + esc(phone) + ')', [
+          { id: 'wa-msg', name: 'custom_message', label: 'WhatsApp Message Preview', type: 'textarea', value: defMsg }
+        ], 'Send Message', function (vals) {
+          api('/api/leads/' + encodeURIComponent(id) + '/whatsapp', {
+            method: 'POST',
+            body: { custom_message: vals.custom_message || defMsg }
+          }).then(function () {
+            toast('WhatsApp message sent to ' + phone, 'success');
+          }).catch(function (e) {
+            toast(String(e.message || e), 'danger');
+          });
+        });
+      };
+    }
+
+    // 5. Save Notes button
+    var saveNotesBtn = modal.querySelector('#lead-save-notes');
+    if (saveNotesBtn) {
+      saveNotesBtn.onclick = function () {
+        var input = modal.querySelector('#lead-notes-input');
+        var val = input ? input.value : '';
+        saveNotesBtn.disabled = true;
+        saveNotesBtn.textContent = 'Saving…';
+        api('/api/leads/' + encodeURIComponent(id), {
+          method: 'PATCH',
+          body: { details: val }
+        }).then(function () {
+          toast('Lead notes saved', 'success');
+          lead.details = val;
+        }).catch(function (e) {
+          toast(String(e.message || e), 'danger');
+        }).finally(function () {
+          saveNotesBtn.disabled = false;
+          saveNotesBtn.textContent = 'Save Note';
+        });
+      };
+    }
+
+    // 6. View Call Outcome direct links
+    var callLinks = modal.querySelectorAll('[data-open-call]');
+    Array.prototype.forEach.call(callLinks, function (btn) {
+      btn.onclick = function () {
+        var callId = btn.getAttribute('data-open-call');
+        if (callId) {
+          if (typeof window.showCallDetail === 'function') {
+            window.showCallDetail(callId);
+          } else if (typeof showCallDetail === 'function') {
+            showCallDetail(callId);
+          } else {
+            toast('Viewing call outcome: ' + callId, 'info');
+          }
+        }
+      };
+    });
+  }
+
   window.showLeadDetail = showLeadDetail;
+  window.normalizeLeadStatus = normalizeLeadStatus;
 
   // ── campaigns ────────────────────────────────────────────────────────────
   PAGES.campaigns = {
     title: 'Campaigns',
-    sub: 'A workspace with its own leads, fields, agent and calling window',
+    sub: 'A workspace with its own leads, fields, agent, routing and calling window',
     actions: function () {
       return '<button class="btn" id="cmp-create">' + icon('plus', 16) + ' Create campaign</button>';
     },
@@ -2002,9 +2326,12 @@
           state.campaignId = current;
         }
         var active = campaigns.filter(function (c) { return c.id === current; })[0] || campaigns[0];
+        var routingMode = active.routing_mode || 'single';
+
         var html = '<div class="card" style="margin-bottom:16px"><div class="card-head">' +
-          '<div class="card-title">Campaign</div>' +
-          '<div class="card-head-actions"><div class="select-wrap" style="width:220px">' +
+          '<div class="card-title">Campaign Settings &amp; Overview</div>' +
+          '<div class="card-head-actions" style="display:flex;align-items:center;gap:12px">' +
+          '<div class="select-wrap" style="width:200px">' +
           '<select class="select" id="cmp-switch">' + campaigns.map(function (c) {
             return '<option value="' + esc(c.id) + '"' + (c.id === current ? ' selected' : '') + '>' +
               esc(c.name) + '</option>';
@@ -2015,21 +2342,36 @@
           kpi({ label: 'Reached', value: active.leads_done || 0, foot: 'Answered or completed' }) +
           kpi({ label: 'Status', value: active.status || 'draft', foot: 'Campaign state' }) +
           '</div>' +
-          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">' +
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px">' +
           '<button class="btn" data-cmp-action="start">' + icon('play', 16) + ' Start run</button>' +
           '<button class="btn secondary" data-cmp-action="pause">' + icon('pause', 16) + ' Pause</button>' +
           '<button class="btn secondary" data-cmp-action="reset">Reset</button>' +
-          '<button class="btn secondary" id="cmp-upload">' + icon('download', 16) + ' Upload leads</button>' +
+          '<button class="btn secondary" id="cmp-upload">' + icon('download', 16) + ' Upload leads (CSV/Excel)</button>' +
           '<input type="file" id="cmp-file" accept=".csv,.xlsx,.xls" hidden>' +
-          '<button class="btn secondary" id="cmp-fields">Fields</button>' +
+          '<div style="display:flex;align-items:center;gap:6px;margin-left:auto">' +
+          '<span class="muted" style="font-size:12px;font-weight:600">Routing Mode:</span>' +
+          '<div class="select-wrap" style="width:160px">' +
+          '<select class="select" id="cmp-routing" style="height:36px;font-size:13px">' +
+          '<option value="single"' + (routingMode === 'single' ? ' selected' : '') + '>Single Agent</option>' +
+          '<option value="round_robin"' + (routingMode === 'round_robin' ? ' selected' : '') + '>Round Robin</option>' +
+          '<option value="odd_even"' + (routingMode === 'odd_even' ? ' selected' : '') + '>Odd / Even Split</option>' +
+          '<option value="parallel"' + (routingMode === 'parallel' ? ' selected' : '') + '>Parallel Blast</option>' +
+          '</select></div></div>' +
           '</div>' +
           '<p class="muted" style="margin-top:12px">Calling window ' + esc(active.call_window_start || '09:30') +
           ' to ' + esc(active.call_window_end || '18:30') + ' · Agent ' + esc(active.role) +
-          ' · Language ' + esc(active.language_mode || 'mirror') + '</p>' +
+          ' · Language ' + esc(active.language_mode || 'mirror') + ' · Routing ' + esc(routingMode) + '</p>' +
           '</div>' +
-          '<div class="card"><div class="card-head"><div class="card-title">Leads</div>' +
+
+          '<div class="card"><div class="card-head"><div class="card-title">Leads Management</div>' +
           '<div class="card-head-actions"><span class="card-sub" id="cmp-lead-count">' +
           (active.leads_total || 0) + ' rows</span></div></div>' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">' +
+          '<div class="lead-filter-pills" id="cmp-filter-pills"></div>' +
+          '<div style="position:relative;width:260px">' +
+          '<input class="input" id="cmp-lead-search" placeholder="Search leads by name, phone, company…" style="height:34px;padding-left:32px;font-size:13px">' +
+          '<span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none">' + icon('search', 14) + '</span>' +
+          '</div></div>' +
           '<div id="cmp-leads">' + emptyState('No leads yet', 'Upload a CSV or Excel file to fill this campaign.', 'Upload leads', null, 'download') + '</div>' +
           '</div>';
         return html;
@@ -2039,6 +2381,20 @@
       var sw = el('cmp-switch');
       if (sw) {
         sw.onchange = function () { state.campaignId = sw.value; go('campaigns'); };
+      }
+      var routeSel = el('cmp-routing');
+      if (routeSel) {
+        routeSel.onchange = function () {
+          var val = routeSel.value;
+          api('/api/campaigns/' + encodeURIComponent(state.campaignId), {
+            method: 'PATCH',
+            body: { routing_mode: val }
+          }).then(function () {
+            toast('Routing mode set to ' + val, 'success');
+          }).catch(function (e) {
+            toast(String(e.message || e), 'danger');
+          });
+        };
       }
       var create = el('cmp-create');
       if (create) {
@@ -2054,29 +2410,126 @@
           });
         };
       }
+
+      // CSV upload wired to import/preview and import/confirm
       var upload = el('cmp-upload');
       var file = el('cmp-file');
       if (upload && file) {
         upload.onclick = function () { file.click(); };
         file.onchange = function () {
           if (!file.files || !file.files[0]) return;
+          var uploadedFile = file.files[0];
           var form = new FormData();
-          form.append('file', file.files[0]);
+          form.append('file', uploadedFile);
           upload.disabled = true;
-          upload.innerHTML = 'Uploading…';
-          api('/api/campaigns/' + encodeURIComponent(state.campaignId) + '/upload', { method: 'POST', body: form })
-            .then(function (d) {
-              toast('Imported ' + d.inserted + ' leads' + (d.columns_added && d.columns_added.length ? ', added fields: ' + d.columns_added.join(', ') : ''), 'success');
-              go('campaigns');
-            })
-            .catch(function (e) { toast(String(e.message || e), 'danger'); })
-            .finally(function () { upload.disabled = false; upload.innerHTML = icon('download', 16) + ' Upload leads'; });
+          upload.innerHTML = icon('refresh', 16) + ' Analyzing file…';
+
+          api('/api/campaigns/' + encodeURIComponent(state.campaignId) + '/import/preview', {
+            method: 'POST',
+            body: form
+          }).then(function (previewData) {
+            file.value = '';
+            showImportPreviewModal(previewData);
+          }).catch(function (e) {
+            toast(String(e.message || e), 'danger');
+          }).finally(function () {
+            upload.disabled = false;
+            upload.innerHTML = icon('download', 16) + ' Upload leads (CSV/Excel)';
+          });
         };
       }
-      var fields = el('cmp-fields');
-      if (fields) {
-        fields.onclick = function () { go('knowledge'); };
+
+      function showImportPreviewModal(pData) {
+        var host = el('overlay-host');
+        if (!host) return;
+
+        var back = document.createElement('div');
+        back.className = 'modal-back';
+        var headers = pData.headers || [];
+        var detected = pData.detected_mappings || {};
+        var fields = pData.available_fields || [];
+        var previewRows = pData.preview_rows || [];
+
+        var mappingRows = fields.map(function (f) {
+          var selVal = detected[f.key] || '';
+          var opts = '<option value="">-- Do not map --</option>' + headers.map(function (h) {
+            return '<option value="' + esc(h) + '"' + (h === selVal ? ' selected' : '') + '>' + esc(h) + '</option>';
+          }).join('');
+          return '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)">' +
+            '<div><strong>' + esc(f.label) + '</strong>' + (f.required ? ' <span style="color:var(--danger)">*</span>' : '') + '</div>' +
+            '<div class="select-wrap" style="width:240px"><select class="select" data-map-field="' + esc(f.key) + '">' + opts + '</select></div>' +
+            '</div>';
+        }).join('');
+
+        var previewTbl = '<div class="tbl-wrap" style="max-height:160px;overflow-y:auto;margin-top:12px"><table class="tbl"><thead><tr>' +
+          headers.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') +
+          '</tr></thead><tbody>' +
+          previewRows.map(function (r) {
+            return '<tr>' + headers.map(function (h) { return '<td style="font-size:12px">' + esc(r[h] || '') + '</td>'; }).join('') + '</tr>';
+          }).join('') +
+          '</tbody></table></div>';
+
+        back.innerHTML = '<div class="modal modal-lg" role="dialog" aria-modal="true" style="max-height:90vh;max-width:800px;background:var(--surface)">' +
+          '<div class="modal-head" style="justify-content:space-between">' +
+            '<div><h3 style="margin:0;font-size:18px">Import Leads — Column Mapping</h3>' +
+            '<div class="muted" style="font-size:12px;margin-top:4px">' + esc(pData.filename) + ' · ' + (pData.total_rows || 0) + ' rows detected</div></div>' +
+            '<button class="icon-btn" data-modal="close" style="border:0;background:transparent;cursor:pointer;font-size:18px">✕</button>' +
+          '</div>' +
+          '<div class="modal-body" style="padding:16px 24px;overflow-y:auto">' +
+            '<div style="font-size:13px;font-weight:600;margin-bottom:8px">Map CSV Headers to Lead Attributes:</div>' +
+            '<div style="background:var(--bg);padding:8px 16px;border-radius:var(--radius-control);border:1px solid var(--border)">' + mappingRows + '</div>' +
+            '<div style="font-size:13px;font-weight:600;margin-top:16px">Data Preview (First 5 Rows):</div>' +
+            previewTbl +
+          '</div>' +
+          '<div class="modal-foot">' +
+            '<button class="btn secondary" data-modal="close">Cancel</button>' +
+            '<button class="btn" id="confirm-import-btn">' + icon('check', 16) + ' Confirm &amp; Import ' + (pData.total_rows || 0) + ' Leads</button>' +
+          '</div></div>';
+
+        host.appendChild(back);
+
+        function closeImportModal() { back.remove(); }
+        back.addEventListener('click', function (e) {
+          if (e.target === back || e.target.closest('[data-modal="close"]')) closeImportModal();
+        });
+
+        var confBtn = back.querySelector('#confirm-import-btn');
+        if (confBtn) {
+          confBtn.onclick = function () {
+            var selects = back.querySelectorAll('[data-map-field]');
+            var finalMap = {};
+            Array.prototype.forEach.call(selects, function (s) {
+              var fKey = s.getAttribute('data-map-field');
+              if (s.value) finalMap[fKey] = s.value;
+            });
+
+            if (!finalMap.phone) {
+              toast('Phone Number column mapping is required', 'warning');
+              return;
+            }
+
+            confBtn.disabled = true;
+            confBtn.textContent = 'Importing…';
+
+            api('/api/campaigns/' + encodeURIComponent(state.campaignId) + '/import/confirm', {
+              method: 'POST',
+              body: {
+                mapping: finalMap,
+                rows: pData.rows || pData.preview_rows || []
+              }
+            }).then(function (res) {
+              closeImportModal();
+              toast('Imported ' + (res.inserted || 0) + ' leads (' + (res.duplicates || 0) + ' duplicates skipped)', 'success');
+              go('campaigns');
+            }).catch(function (err) {
+              toast(String(err.message || err), 'danger');
+              confBtn.disabled = false;
+              confBtn.textContent = 'Confirm & Import';
+            });
+          };
+        }
       }
+
       el('page-body').addEventListener('click', function (e) {
         var b = e.target.closest('[data-cmp-action]');
         if (!b) return;
@@ -2087,39 +2540,135 @@
           .catch(function (err) { toast(String(err.message || err), 'danger'); })
           .finally(function () { b.disabled = false; });
       });
-      // Load the leads of the active campaign.
+
+      // Load the leads of the active campaign with rich status badging and quick filtering
       if (state.campaignId) {
-        api('/api/campaigns/' + encodeURIComponent(state.campaignId) + '/leads?limit=100')
+        api('/api/campaigns/' + encodeURIComponent(state.campaignId) + '/leads?limit=500')
           .then(function (d) {
             var host = el('cmp-leads');
             if (!host) return;
             var leads = d.leads || [];
-            el('cmp-lead-count').textContent = (d.total || 0) + ' rows';
+            window.__aicall_campaign_leads = leads;
+            el('cmp-lead-count').textContent = (d.total || leads.length) + ' rows';
             if (!leads.length) {
               host.innerHTML = emptyState('No leads yet', 'Upload a CSV or Excel file to fill this campaign.', 'Upload leads', null, 'download');
               return;
             }
-            var rows = leads.map(function (l) {
-              var tone = l.status === 'completed' ? 'success' : (l.status === 'failed' ? 'danger' : '');
-              return '<tr data-lead-id="' + esc(l.id) + '" style="cursor:pointer" title="Click to view lead details & dial">' +
-                '<td data-label="Name">' + esc(l.name || 'Unnamed') + '</td>' +
-                '<td data-label="Number" class="mono">' + esc(l.phone || '') + '</td>' +
-                '<td data-label="Company">' + esc(l.company || '') + '</td>' +
-                '<td data-label="Status">' + badge(l.status || 'pending', tone) + '</td>' +
-                '<td data-label="Added">' + esc(fmtDate(l.created_at)) + '</td></tr>';
-            }).join('');
-            host.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
-              '<th>Name</th><th>Number</th><th>Company</th><th>Status</th><th>Added</th>' +
-              '</tr></thead><tbody>' + rows + '</tbody></table></div>';
 
-            var tbody = host.querySelector('tbody');
-            if (tbody) {
-              tbody.onclick = function (e) {
-                var tr = e.target.closest('tr[data-lead-id]');
-                if (tr) {
-                  var lid = tr.getAttribute('data-lead-id');
-                  if (lid) showLeadDetail(lid);
+            var activeFilter = 'all';
+            var searchTxt = '';
+
+            function updatePills() {
+              var pillsHost = el('cmp-filter-pills');
+              if (!pillsHost) return;
+              var counts = { all: leads.length, new: 0, contacted: 0, interested: 0, callback: 0, not_interested: 0, dnc: 0 };
+              leads.forEach(function (l) {
+                var k = normalizeLeadStatus(l.status).key;
+                if (counts[k] !== undefined) counts[k]++;
+              });
+
+              var filterDefs = [
+                { id: 'all', label: 'All' },
+                { id: 'new', label: 'New' },
+                { id: 'contacted', label: 'Contacted' },
+                { id: 'interested', label: 'Interested' },
+                { id: 'callback', label: 'Callback' },
+                { id: 'not_interested', label: 'Not Interested' },
+                { id: 'dnc', label: 'Do Not Call' }
+              ];
+
+              pillsHost.innerHTML = filterDefs.map(function (f) {
+                var cnt = counts[f.id] || 0;
+                var isAct = activeFilter === f.id;
+                return '<button class="lead-filter-pill' + (isAct ? ' active' : '') + '" data-lead-filter="' + esc(f.id) + '">' +
+                  esc(f.label) + ' <span class="pill-count">' + cnt + '</span></button>';
+              }).join('');
+            }
+
+            function renderTable() {
+              var filtered = leads.filter(function (l) {
+                var st = normalizeLeadStatus(l.status);
+                if (activeFilter !== 'all' && st.key !== activeFilter) return false;
+                if (searchTxt) {
+                  var q = searchTxt.toLowerCase();
+                  var matchName = String(l.name || '').toLowerCase().indexOf(q) !== -1;
+                  var matchPhone = String(l.phone || '').indexOf(q) !== -1;
+                  var matchCompany = String(l.company || '').toLowerCase().indexOf(q) !== -1;
+                  var matchEmail = String(l.email || '').toLowerCase().indexOf(q) !== -1;
+                  return matchName || matchPhone || matchCompany || matchEmail;
                 }
+                return true;
+              });
+
+              if (!filtered.length) {
+                host.innerHTML = '<div class="empty" style="padding:32px 16px">' +
+                  icon('search', 20) +
+                  '<p class="muted">No leads match the current filter or search criteria.</p>' +
+                  '<button class="btn secondary" id="cmp-reset-filter" style="height:30px;font-size:12px">Clear filter</button>' +
+                  '</div>';
+                var resetBtn = el('cmp-reset-filter');
+                if (resetBtn) {
+                  resetBtn.onclick = function () {
+                    activeFilter = 'all';
+                    searchTxt = '';
+                    var sInput = el('cmp-lead-search');
+                    if (sInput) sInput.value = '';
+                    updatePills();
+                    renderTable();
+                  };
+                }
+                return;
+              }
+
+              var rows = filtered.map(function (l) {
+                var st = normalizeLeadStatus(l.status);
+                return '<tr class="clickable-row lead-row" data-lead-id="' + esc(l.id) + '" style="cursor:pointer" title="Click to view full lead details & call history">' +
+                  '<td data-label="Name" style="font-weight:600;color:var(--primary)">' + esc(l.name || 'Unnamed') + '</td>' +
+                  '<td data-label="Number" class="mono">' + esc(l.phone || '') + '</td>' +
+                  '<td data-label="Company">' + esc(l.company || '—') + '</td>' +
+                  '<td data-label="Status">' + badge(st.label, st.tone) + '</td>' +
+                  '<td data-label="Added" class="mono muted" style="font-size:12px">' + esc(fmtDate(l.created_at)) + '</td>' +
+                  '<td data-label="Action" style="text-align:right">' +
+                    '<button class="btn secondary" data-inspect-lead="' + esc(l.id) + '" style="height:28px;padding:0 10px;font-size:12px">' + icon('search', 13) + ' Inspect</button>' +
+                  '</td>' +
+                  '</tr>';
+              }).join('');
+
+              host.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+                '<th>Name</th><th>Number</th><th>Company</th><th>Status</th><th>Added</th><th style="text-align:right">Action</th>' +
+                '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+
+              var tbody = host.querySelector('tbody');
+              if (tbody) {
+                tbody.onclick = function (e) {
+                  var tr = e.target.closest('tr[data-lead-id]');
+                  if (tr) {
+                    var lid = tr.getAttribute('data-lead-id');
+                    if (lid) showLeadDetail(lid);
+                  }
+                };
+              }
+            }
+
+            updatePills();
+            renderTable();
+
+            var pillsHost = el('cmp-filter-pills');
+            if (pillsHost) {
+              pillsHost.onclick = function (e) {
+                var pill = e.target.closest('[data-lead-filter]');
+                if (!pill) return;
+                activeFilter = pill.getAttribute('data-lead-filter') || 'all';
+                updatePills();
+                renderTable();
+              };
+            }
+
+            var searchInput = el('cmp-lead-search');
+            if (searchInput) {
+              searchInput.oninput = function () {
+                searchTxt = (searchInput.value || '').trim();
+                renderTable();
               };
             }
           })
@@ -2131,46 +2680,210 @@
   // ── make a call ──────────────────────────────────────────────────────────
   PAGES.makecall = {
     title: 'Make a Call',
-    sub: 'Place a single outbound call',
+    sub: 'Place a single outbound call with dynamic agent persona & prompt variables',
     render: function () {
-      return Promise.all([api('/api/roles'), api('/api/phone-numbers' + roleParam())]).then(function (res) {
+      return Promise.all([
+        api('/api/roles'),
+        api('/api/phone-numbers' + roleParam()),
+        api('/api/roles/' + encodeURIComponent(state.role) + '/variables').catch(function () { return { custom_variables: [] }; })
+      ]).then(function (res) {
         state.roles = (res[0] && res[0].roles) || [];
-        var numbers = (res[1] && (res[1].numbers || res[1].phone_numbers || [])) || [];
+        var numbers = (res[1] && (res[1].all_numbers || res[1].numbers || res[1].phone_numbers || [])) || [];
+        var varData = res[2] || {};
+        var customVars = varData.custom_variables || [];
+
         var roles = state.roles.map(function (r) {
-          return '<option value="' + esc(r.role) + '"' + (r.role === state.role ? ' selected' : '') + '>' + esc(r.role) + '</option>';
+          var rName = typeof r === 'string' ? r : r.role;
+          return '<option value="' + esc(rName) + '"' + (rName === state.role ? ' selected' : '') + '>' + esc(rName) + '</option>';
         }).join('');
-        var nums = numbers.length
+
+        var nums = '<option value="">Auto — default line</option>' + (numbers.length
           ? numbers.map(function (n) {
               var v = typeof n === 'string' ? n : (n.number || n.phone || '');
               return '<option value="' + esc(v) + '">' + esc(v) + '</option>';
             }).join('')
-          : '<option value="">No caller ID selected</option>';
+          : '');
+
+        var varsHtml = customVars.length
+          ? customVars.map(function (v) {
+              return '<div class="field" style="margin-bottom:12px">' +
+                '<label for="mc-var-' + esc(v.key) + '">' + esc(v.label || v.key) + (v.required ? ' *' : '') + '</label>' +
+                '<input class="input" id="mc-var-' + esc(v.key) + '" data-var-key="' + esc(v.key) + '" placeholder="' + esc(v.default || ('Enter ' + (v.label || v.key))) + '">' +
+                '<div class="hint" style="font-size:11px">Agent variable &#123;&#123;' + esc(v.key) + '&#125;&#125;</div>' +
+                '</div>';
+            }).join('')
+          : '<div class="hint" style="color:var(--muted);padding:4px 0">No custom prompt variables detected for this persona. Standard parameters (Name, Phone, Address) will be injected.</div>';
+
         return '<div class="grid-2">' +
-          '<div class="card"><div class="card-head"><div class="card-title">New call</div></div>' +
-          '<div class="field"><label for="mc-number">Phone number</label>' +
-          '<input class="input mono" id="mc-number" placeholder="+91 98765 43210" inputmode="tel">' +
-          '<div class="hint">E.164 format. Fields come from the campaign column schema.</div></div>' +
-          '<div class="field"><label for="mc-role">Agent</label><div class="select-wrap"><select class="select" id="mc-role">' + roles + '</select></div></div>' +
-          '<div class="field"><label for="mc-caller">Caller ID</label><div class="select-wrap"><select class="select" id="mc-caller">' + nums + '</select></div>' +
-          '<div class="hint">Caller IDs are managed in Telephony.</div></div>' +
-          '<button class="btn" id="mc-call">' + icon('phone', 16) + ' Call</button></div>' +
-          '<div class="card"><div class="card-head"><div class="card-title">Live call</div></div>' +
-          emptyState('No call running', 'A placed call shows its state and transcript here.', null, null, 'radio') + '</div>' +
-          '</div>';
+          '<div class="card">' +
+            '<div class="card-head"><div class="card-title">New Outbound Call</div></div>' +
+            '<div class="grid-2" style="gap:12px">' +
+              '<div class="field">' +
+                '<label for="mc-role">Agent Persona</label>' +
+                '<div class="select-wrap"><select class="select" id="mc-role">' + roles + '</select></div>' +
+                '<div class="hint">Switching loads role prompt variables &amp; line.</div>' +
+              '</div>' +
+              '<div class="field">' +
+                '<label for="mc-caller">Caller ID Line</label>' +
+                '<div class="select-wrap"><select class="select" id="mc-caller">' + nums + '</select></div>' +
+                '<div class="hint">Authorized telephony caller IDs.</div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="font-weight:600;font-size:14px;color:var(--text);margin:16px 0 8px;display:flex;align-items:center;gap:6px">' +
+              icon('user', 16) + ' Lead &amp; Contact Information' +
+            '</div>' +
+            '<div class="field">' +
+              '<label for="mc-number">Phone number *</label>' +
+              '<input class="input mono" id="mc-number" placeholder="+91 98765 43210" inputmode="tel" required>' +
+              '<div class="hint">E.164 format with country code (e.g. +91 for India, +971 for UAE).</div>' +
+            '</div>' +
+            '<div class="field">' +
+              '<label for="mc-name">Full name</label>' +
+              '<input class="input" id="mc-name" placeholder="e.g. Rahul Sharma">' +
+            '</div>' +
+            '<div class="field">' +
+              '<label for="mc-address">Address / Location</label>' +
+              '<input class="input" id="mc-address" placeholder="e.g. 100 Innovation Way, Business Bay">' +
+            '</div>' +
+            '<div id="mc-vars-wrapper" style="margin-top:16px">' +
+              '<div style="font-weight:600;font-size:14px;color:var(--text);margin-bottom:8px;display:flex;align-items:center;gap:6px">' +
+                icon('tag', 16) + ' Dynamic Prompt Variables' +
+              '</div>' +
+              '<div id="mc-dynamic-vars">' + varsHtml + '</div>' +
+            '</div>' +
+            '<button class="btn" id="mc-call" style="margin-top:20px;width:100%;justify-content:center">' +
+              icon('phone', 16) + ' Place Call' +
+            '</button>' +
+          '</div>' +
+          '<div class="card" id="mc-live-card">' +
+            '<div class="card-head"><div class="card-title">Live Call Status</div></div>' +
+            '<div id="mc-live-body">' +
+              emptyState('No call running', 'A placed call shows its state, contact details, and transcript here.', null, null, 'radio') +
+            '</div>' +
+          '</div>' +
+        '</div>';
       });
     },
     after: function () {
+      var roleSelect = el('mc-role');
+      var callerSelect = el('mc-caller');
+      var varsContainer = el('mc-dynamic-vars');
+
+      function updateAgentVariables(selectedRole) {
+        if (!varsContainer) return;
+        varsContainer.innerHTML = '<div class="hint" style="color:var(--muted)">Loading variables for ' + esc(selectedRole) + '…</div>';
+
+        Promise.all([
+          api('/api/roles/' + encodeURIComponent(selectedRole) + '/variables'),
+          api('/api/phone-numbers?role=' + encodeURIComponent(selectedRole))
+        ]).then(function (res) {
+          var varData = res[0] || {};
+          var numData = res[1] || {};
+          var numbers = numData.all_numbers || numData.numbers || numData.phone_numbers || [];
+          var customVars = varData.custom_variables || [];
+
+          if (callerSelect) {
+            callerSelect.innerHTML = '<option value="">Auto — default line</option>' + (numbers.length
+              ? numbers.map(function (n) {
+                  var v = typeof n === 'string' ? n : (n.number || n.phone || '');
+                  return '<option value="' + esc(v) + '">' + esc(v) + '</option>';
+                }).join('')
+              : '');
+          }
+
+          if (customVars.length) {
+            varsContainer.innerHTML = customVars.map(function (v) {
+              return '<div class="field" style="margin-bottom:12px">' +
+                '<label for="mc-var-' + esc(v.key) + '">' + esc(v.label || v.key) + (v.required ? ' *' : '') + '</label>' +
+                '<input class="input" id="mc-var-' + esc(v.key) + '" data-var-key="' + esc(v.key) + '" placeholder="' + esc(v.default || ('Enter ' + (v.label || v.key))) + '">' +
+                '<div class="hint" style="font-size:11px">Agent variable &#123;&#123;' + esc(v.key) + '&#125;&#125;</div>' +
+                '</div>';
+            }).join('');
+          } else {
+            varsContainer.innerHTML = '<div class="hint" style="color:var(--muted);padding:4px 0">No custom prompt variables detected for this persona. Standard parameters (Name, Phone, Address) will be injected.</div>';
+          }
+        }).catch(function (err) {
+          varsContainer.innerHTML = '<div class="hint" style="color:var(--danger)">Failed to load variables: ' + esc(String(err.message || err)) + '</div>';
+        });
+      }
+
+      if (roleSelect) {
+        roleSelect.onchange = function () {
+          updateAgentVariables(this.value);
+        };
+      }
+
       var btn = el('mc-call');
       if (!btn) return;
       btn.onclick = function () {
-        var num = (el('mc-number').value || '').trim();
-        if (!num) { toast('Enter a phone number', 'warning'); return; }
+        var num = (el('mc-number') ? el('mc-number').value : '').trim();
+        var digits = num.replace(/\D/g, '');
+        if (digits.length < 10) {
+          toast('Please enter a valid phone number (at least 10 digits)', 'warning');
+          return;
+        }
+
+        var agent = (roleSelect ? roleSelect.value : state.role);
+        var callerLine = (callerSelect ? callerSelect.value : '');
+        var name = (el('mc-name') ? el('mc-name').value.trim() : '');
+        var address = (el('mc-address') ? el('mc-address').value.trim() : '');
+
+        var dynamicVariables = {};
+        if (varsContainer) {
+          var inputs = varsContainer.querySelectorAll('[data-var-key]');
+          for (var i = 0; i < inputs.length; i++) {
+            var k = inputs[i].getAttribute('data-var-key');
+            var val = inputs[i].value.trim();
+            if (val) dynamicVariables[k] = val;
+          }
+        }
+
+        var idemKey = 'mc_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+        var payload = {
+          to: num,
+          callee_name: name,
+          address: address,
+          role: agent,
+          idempotency_key: idemKey,
+          variables: dynamicVariables
+        };
+        if (callerLine) payload.from_number = callerLine;
+
         btn.disabled = true;
-        btn.innerHTML = 'Calling…';
-        api('/api/manual/call' + roleParam(), { method: 'POST', body: { to: num, role: el('mc-role').value } })
-          .then(function () { toast('Call placed', 'success'); })
-          .catch(function (e) { toast(String(e.message || e), 'danger'); })
-          .finally(function () { btn.disabled = false; btn.innerHTML = icon('phone', 16) + ' Call'; });
+        btn.innerHTML = icon('refresh', 16) + ' Placing Call…';
+
+        api('/api/manual/call?role=' + encodeURIComponent(agent), {
+          method: 'POST',
+          headers: { 'Idempotency-Key': idemKey },
+          body: payload
+        }).then(function (res) {
+          toast('Call initiated to ' + num, 'success');
+          var liveBody = el('mc-live-body');
+          if (liveBody) {
+            var callId = res.camp_id || res.manual_call_id || '';
+            liveBody.innerHTML = '<div style="padding:16px;background:var(--primary-subtle);border-radius:8px;border:1px solid var(--border)">' +
+              '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">' +
+                '<span class="badge success" style="display:inline-flex;align-items:center;gap:4px">' + icon('phone', 12) + ' Dialing</span>' +
+                '<span class="mono" style="font-weight:700;font-size:15px;color:var(--text)">' + esc(num) + '</span>' +
+              '</div>' +
+              '<div style="font-size:13px;color:var(--muted);line-height:1.7">' +
+                '<div><strong>Contact:</strong> ' + esc(name || 'Unknown') + '</div>' +
+                (address ? '<div><strong>Address:</strong> ' + esc(address) + '</div>' : '') +
+                '<div><strong>Agent Persona:</strong> ' + esc(agent) + '</div>' +
+                (callerLine ? '<div><strong>Caller ID Line:</strong> <span class="mono">' + esc(callerLine) + '</span></div>' : '') +
+                '<div><strong>Call ID:</strong> <span class="mono" style="font-size:11px">' + esc(callId) + '</span></div>' +
+              '</div>' +
+              '<div style="margin-top:16px;display:flex;gap:8px">' +
+                '<a href="#live" class="btn" style="text-decoration:none;font-size:12px">' + icon('radio', 14) + ' View Live Audio Stream &rarr;</a>' +
+              '</div>' +
+            '</div>';
+          }
+        }).catch(function (e) {
+          toast(String(e.message || e), 'danger');
+        }).finally(function () {
+          btn.disabled = false;
+          btn.innerHTML = icon('phone', 16) + ' Place Call';
+        });
       };
     }
   };
@@ -2334,431 +3047,7 @@
     });
   }
 
-  // ── Call Outcome Modal ───────────────────────────────────────────────────
-  function showCallDetail(id) {
-    if (!id && id !== 0) return;
-    var host = el('overlay-host');
-    if (!host) return;
 
-    var prev = document.getElementById('modal-call-detail-back');
-    if (prev) {
-      var prevAud = prev.querySelector('audio');
-      if (prevAud) {
-        try { prevAud.pause(); prevAud.src = ''; } catch (e) {}
-      }
-      prev.remove();
-    }
-
-    var back = document.createElement('div');
-    back.className = 'modal-back';
-    back.id = 'modal-call-detail-back';
-    back.innerHTML = '<div class="modal modal-lg" role="dialog" aria-modal="true" style="max-height:92vh;display:flex;flex-direction:column;max-width:880px;background:var(--surface)">' +
-      '<div class="modal-body" id="call-detail-content" style="padding:24px;overflow-y:auto">' +
-      '<div class="call-outcome" style="text-align:center;padding:56px 24px">' +
-      '<div class="muted" style="font-size:15px;display:flex;align-items:center;justify-content:center;gap:12px">' +
-      '<span class="co-ico" style="animation:co-spin 1s linear infinite">' + icon('refresh', 22) + '</span> Loading call details…' +
-      '</div></div></div></div>';
-    host.appendChild(back);
-
-    function closeModal() {
-      var aud = back.querySelector('audio');
-      if (aud) {
-        try { aud.pause(); aud.src = ''; } catch (e) {}
-      }
-      back.remove();
-      document.removeEventListener('keydown', handleEsc);
-    }
-
-    function handleEsc(e) {
-      if (e.key === 'Escape') closeModal();
-    }
-    document.addEventListener('keydown', handleEsc);
-
-    back.addEventListener('click', function (e) {
-      if (e.target === back || e.target.closest('.co-close') || e.target.closest('[data-modal="close"]')) {
-        closeModal();
-      }
-    });
-
-    var strId = String(id).trim();
-    var isManual = strId.startsWith('m');
-    var rawNum = isManual ? strId.slice(1) : strId;
-
-    var reqs = [
-      api('/api/calls/' + encodeURIComponent(strId) + roleParam()).catch(function () { return null; })
-    ];
-    if (isManual || /^\d+$/.test(strId)) {
-      reqs.push(api('/api/manual/calls/' + encodeURIComponent(rawNum) + roleParam()).catch(function () { return null; }));
-    }
-    if (!isManual && /^\d+$/.test(strId)) {
-      reqs.push(api('/api/calls/m' + encodeURIComponent(strId) + roleParam()).catch(function () { return null; }));
-    }
-
-    Promise.all(reqs).then(function (res) {
-      var c1 = res[0] || {};
-      var c2 = res[1] || {};
-      var c3 = res[2] || {};
-      var data = Object.assign({}, c3, c1, c2);
-
-      if (!c1.id && !c2.id && !c3.id && !data.name && !data.callee_name && !data.status) {
-        var contentEl = document.getElementById('call-detail-content');
-        if (contentEl) {
-          contentEl.innerHTML = '<div class="call-outcome"><div class="co-head">' +
-            '<div class="co-head-main"><h2 class="co-title">Call Outcome</h2></div>' +
-            '<button class="co-close" data-modal="close">✕ Close</button></div>' +
-            '<div class="co-card" style="padding:32px;text-align:center">' +
-            '<div class="co-error" style="color:var(--danger);font-size:15px;margin-bottom:8px">Unable to retrieve call details</div>' +
-            '<p class="muted" style="font-size:13px">Call ID <code>' + esc(strId) + '</code> could not be found.</p>' +
-            '</div></div>';
-        }
-        return;
-      }
-
-      renderCallDetailModal(back, data, strId);
-    }).catch(function (err) {
-      var contentEl = document.getElementById('call-detail-content');
-      if (contentEl) {
-        contentEl.innerHTML = '<div class="call-outcome"><div class="co-head">' +
-          '<div class="co-head-main"><h2 class="co-title">Call Outcome</h2></div>' +
-          '<button class="co-close" data-modal="close">✕ Close</button></div>' +
-          '<div class="co-card" style="padding:32px;text-align:center">' +
-          '<div class="co-error" style="color:var(--danger);font-size:15px;margin-bottom:8px">' + esc(err.message || 'Error loading call') + '</div>' +
-          '</div></div>';
-      }
-    });
-  }
-
-  function renderCallDetailModal(back, data, originalId) {
-    var contentEl = back.querySelector('#call-detail-content');
-    if (!contentEl) return;
-
-    var name = data.name || data.callee_name || data.caller_name || data.to_phone || data.from_phone || data.phone || ('Call #' + originalId);
-    var phone = data.phone || data.to_phone || data.from_phone || '';
-    var dir = data.direction || (data.call_type === 'incoming' || String(data.id || originalId).startsWith('i') ? 'Inbound' : 'Outbound');
-    var dispo = data.disposition || data.intent || data.status || data.outcome || 'Completed';
-
-    var st = String(data.status || data.outcome || dispo).toLowerCase();
-    var statusTone = (st === 'completed' || /booked|interested/i.test(dispo)) ? 'success' :
-      ((st === 'failed' || /fail|error/i.test(dispo)) ? 'danger' :
-      ((st === 'missed' || /callback|busy/i.test(dispo)) ? 'warning' : 'info'));
-
-    var dateVal = data.started_at || data.created_at || data.raw_date || data.date;
-    var dateStr = fmtDate(dateVal);
-    var durStr = data.duration_sec != null ? fmtDuration(data.duration_sec) : (data.duration || '');
-
-    // Parse transcript turns
-    var turns = parseTranscriptTurns(data);
-
-    // Share of voice calculation
-    var asstChars = 0, prospChars = 0;
-    for (var i = 0; i < turns.length; i++) {
-      if (turns[i].role === 'agent') asstChars += turns[i].text.length;
-      else prospChars += turns[i].text.length;
-    }
-    var asstPct = 52, prospPct = 48;
-    if (data.share_of_voice && data.share_of_voice.assistant != null) {
-      asstPct = Math.max(10, Math.min(90, Math.round(Number(data.share_of_voice.assistant))));
-      prospPct = 100 - asstPct;
-    } else if (asstChars + prospChars > 0) {
-      asstPct = Math.max(15, Math.min(85, Math.round((asstChars / (asstChars + prospChars)) * 100)));
-      prospPct = 100 - asstPct;
-    }
-
-    // Recording audio & download link
-    var rawNum = String(originalId).replace(/^m/, '');
-    var recUrl = data.recording_url || '';
-    if (!recUrl && (data.recording_available || data.vobiz_call_uuid || data.log_id)) {
-      if (String(originalId).startsWith('m')) {
-        recUrl = '/api/manual/calls/' + encodeURIComponent(rawNum) + '/recording?role=' + encodeURIComponent(state.role);
-      } else {
-        recUrl = '/api/calls/' + encodeURIComponent(originalId) + '/download?role=' + encodeURIComponent(state.role);
-      }
-    }
-    var downloadUrl = recUrl ? (recUrl + (recUrl.indexOf('?') >= 0 ? '&' : '?') + 'download=1') : ('/api/calls/' + encodeURIComponent(originalId) + '/download?role=' + encodeURIComponent(state.role));
-    var hasAudio = Boolean(recUrl || data.recording_available);
-
-    // Summary & Suggested action
-    var summaryText = data.summary || (data.analysis && data.analysis.summary) ||
-      ((data.status === 'failed' && data.error) ? ('Call failed: ' + data.error) : 'Call completed successfully. No detailed summary was recorded for this session.');
-
-    var actionChip = (data.analysis && data.analysis.next_action) || data.next_action ||
-      (/booked/i.test(dispo) ? 'Confirm Booking' : (/callback/i.test(dispo) ? 'Schedule Callback' : (/interested/i.test(dispo) ? 'Send Proposal' : 'Follow Up')));
-
-    var actionDesc = (data.analysis && (data.analysis.next_steps || data.analysis.action_description)) || data.next_steps ||
-      (/booked/i.test(dispo) ? 'Send calendar invite and appointment confirmation to caller via WhatsApp/Email.' :
-      (/callback/i.test(dispo) ? 'Lead requested a callback. Ensure agent places follow-up call at scheduled window.' :
-      (/interested/i.test(dispo) ? 'Lead showed positive interest. Send pricing guide and product brochure promptly.' :
-      'Follow up with lead within 24–48 hours to nurture interest.')));
-    if (Array.isArray(actionDesc)) actionDesc = actionDesc.join('. ');
-
-    // Emotion & QA
-    var emotionRaw = data.emotion_label || data.sentiment || (data.analysis && (data.analysis.emotion_label || data.analysis.emotion)) || 'Neutral';
-    var emoLower = String(emotionRaw).toLowerCase();
-    var emotionClass = 'neutral';
-    if (/pos|satisf|happy|delight|interest/i.test(emoLower)) emotionClass = 'positive';
-    else if (/neg|frustrat|angry|dissatisf|unhappy/i.test(emoLower)) emotionClass = 'negative';
-
-    var conf = data.emotion_confidence != null ? data.emotion_confidence : (data.analysis && data.analysis.emotion_confidence != null ? data.analysis.emotion_confidence : 88);
-    if (conf > 0 && conf <= 1) conf = Math.round(conf * 100);
-
-    var rationale = data.emotion_rationale || (data.analysis && data.analysis.emotion_rationale) ||
-      (emotionClass === 'positive' ? 'Caller engaged attentively, responded clearly to prompts, and expressed satisfaction with the interaction.' :
-      (emotionClass === 'negative' ? 'Caller expressed hesitation or resistance regarding the offer or schedule.' :
-      'Caller maintained a polite, neutral tone with straightforward responses.'));
-
-    var rawRating = data.rating != null ? data.rating : (data.analysis && data.analysis.rating != null ? data.analysis.rating : 9);
-    var qaScore = Number(rawRating) || 8;
-    if (qaScore > 10) qaScore = Math.round(qaScore / 10);
-    qaScore = Math.max(1, Math.min(10, qaScore));
-    var scoreTone = qaScore >= 8 ? 'success' : (qaScore >= 5 ? 'warning' : 'danger');
-    var ratingBadge = qaScore >= 8 ? 'High Quality' : (qaScore >= 5 ? 'Acceptable' : 'Needs Review');
-
-    // Recommended actions bullets
-    var rawBullets = data.recommended_actions || (data.analysis && data.analysis.recommended_actions) || data.next_steps;
-    var bulletList = [];
-    if (Array.isArray(rawBullets)) {
-      for (var b = 0; b < rawBullets.length; b++) {
-        var itemStr = String(rawBullets[b] || '').replace(/^[•\-\*]\s*/, '').trim();
-        if (itemStr && !/^disposition:/i.test(itemStr)) bulletList.push(itemStr);
-      }
-    } else if (typeof rawBullets === 'string' && rawBullets.trim()) {
-      var parts = rawBullets.split(/[\n;]+/);
-      for (var p = 0; p < parts.length; p++) {
-        var pStr = parts[p].replace(/^[•\-\*]\s*/, '').trim();
-        if (pStr && !/^disposition:/i.test(pStr)) bulletList.push(pStr);
-      }
-    }
-    if (!bulletList.length) {
-      if (/booked/i.test(dispo)) {
-        bulletList = [
-          'Send calendar invite and meeting details to callee.',
-          'Assign lead to account executive in CRM.',
-          'Review caller inquiry notes before introductory call.'
-        ];
-      } else if (/callback/i.test(dispo)) {
-        bulletList = [
-          'Check callback queue and confirm scheduled window.',
-          'Prepare tailored pricing and feature sheet.',
-          'Ensure assigned voice agent or human rep initiates callback.'
-        ];
-      } else {
-        bulletList = [
-          'Log conversation summary in CRM contact activity.',
-          'Send follow-up communication with relevant materials.',
-          'Schedule next outreach cadence based on interest score.'
-        ];
-      }
-    }
-
-    // Transcript turns HTML
-    var turnsHtml = '';
-    if (turns.length) {
-      turnsHtml = turns.map(function (t) {
-        var isAg = t.role === 'agent';
-        return '<div class="co-bubble-row ' + (isAg ? 'is-agent' : 'is-caller') + '">' +
-          '<div class="co-bubble">' +
-          '<div class="co-bubble-speaker">' + esc(t.speaker) + '</div>' +
-          '<div class="co-bubble-text">' + esc(t.text) + '</div>' +
-          '</div></div>';
-      }).join('');
-    } else {
-      turnsHtml = '<div class="co-empty" style="padding:24px;text-align:center;color:var(--muted)">' +
-        'No transcript turns recorded for this call yet.<br>' +
-        '<small style="display:inline-block;margin-top:6px">Click <strong>Re-analyze Call</strong> above to transcribe audio and evaluate QA metrics.</small>' +
-        '</div>';
-    }
-
-    // Full modal HTML
-    var html = '<div class="call-outcome">' +
-      // Header
-      '<div class="co-head">' +
-      '<div class="co-head-main">' +
-      '<h2 class="co-title">' + esc(name) + '</h2>' +
-      '<div class="co-subline">' +
-      (phone ? ('<span class="co-phone">' + esc(phone) + '</span><span class="co-sep">·</span>') : '') +
-      '<span class="badge info" style="font-size:11px;padding:2px 8px">' + esc(dir) + '</span>' +
-      '<span class="co-sep">·</span>' +
-      '<span class="badge ' + statusTone + '" style="font-size:11px;padding:2px 8px">' + esc(dispo) + '</span>' +
-      (dateStr ? ('<span class="co-sep">·</span><span class="muted" style="font-size:12px">' + esc(dateStr) + '</span>') : '') +
-      (durStr ? ('<span class="co-sep">·</span><span class="muted mono" style="font-size:12px">' + esc(durStr) + '</span>') : '') +
-      '</div></div>' +
-      '<button class="co-close" data-modal="close" aria-label="Close">✕ Close</button>' +
-      '</div>' +
-
-      // Share of Voice
-      '<div class="co-card">' +
-      '<div class="co-card-head">' +
-      '<span class="co-label"><span class="co-ico">' + icon('clock', 16) + '</span> Share of Voice</span>' +
-      '<span class="muted" style="font-size:12px">Talk time ratio</span>' +
-      '</div>' +
-      '<div class="co-sov">' +
-      '<div class="co-sov-body">' +
-      '<div class="co-sov-bar" role="progressbar" aria-valuenow="' + asstPct + '" aria-valuemin="0" aria-valuemax="100">' +
-      '<div class="co-sov-seg is-assistant" style="width:' + asstPct + '%" title="Assistant: ' + asstPct + '%"></div>' +
-      '<div class="co-sov-seg is-prospect" style="width:' + prospPct + '%" title="Prospect: ' + prospPct + '%"></div>' +
-      '</div>' +
-      '<div class="co-sov-pcts">' +
-      '<div class="co-sov-pct"><span>' + asstPct + '%</span><small>AI Assistant (AICall)</small></div>' +
-      '<div class="co-sov-pct is-right"><span>' + prospPct + '%</span><small>Prospect</small></div>' +
-      '</div></div>' +
-      '<div class="co-legend">' +
-      '<span><i class="co-key is-assistant"></i> Assistant (' + asstPct + '%)</span>' +
-      '<span><i class="co-key is-prospect"></i> Prospect (' + prospPct + '%)</span>' +
-      '</div></div></div>' +
-
-      // Call Recording
-      '<div class="co-card">' +
-      '<div class="co-card-head">' +
-      '<span class="co-label"><span class="co-ico">' + icon('volume', 16) + '</span> Call Recording</span>' +
-      (hasAudio ? ('<a href="' + esc(downloadUrl) + '" download="recording_' + esc(originalId) + '.mp3" class="btn secondary co-download" style="height:30px;padding:0 12px;font-size:12px;display:inline-flex;align-items:center;gap:6px">' + icon('download', 14) + ' Download MP3</a>') : '') +
-      '</div>' +
-      (hasAudio ? ('<audio class="co-audio" controls preload="metadata" src="' + esc(recUrl) + '" style="width:100%;height:44px;border-radius:999px">Your browser does not support audio playback.</audio>') : ('<div class="co-empty" style="padding:10px 0;display:flex;align-items:center;gap:8px">' + icon('volume', 16) + ' Audio recording is not available for this session.</div>')) +
-      '</div>' +
-
-      // Row 1: Summary & Suggested Action
-      '<div class="co-row co-row-2">' +
-      '<div class="co-card">' +
-      '<div class="co-card-head"><span class="co-label"><span class="co-ico">' + icon('prompt', 16) + '</span> Call Summary</span></div>' +
-      '<p class="co-body-text">' + esc(summaryText) + '</p>' +
-      '</div>' +
-      '<div class="co-card">' +
-      '<div class="co-card-head">' +
-      '<span class="co-label"><span class="co-ico">' + icon('zap', 16) + '</span> Suggested Action</span>' +
-      '<span class="co-chip co-chip-action">' + esc(actionChip) + '</span>' +
-      '</div>' +
-      '<p class="co-body-text">' + esc(actionDesc) + '</p>' +
-      '</div></div>' +
-
-      // Row 2: Emotion & QA Rating
-      '<div class="co-row co-row-2">' +
-      '<div class="co-card">' +
-      '<div class="co-card-head"><span class="co-label"><span class="co-ico">' + icon('smile', 16) + '</span> Emotion & Sentiment</span></div>' +
-      '<div class="co-emotion-top">' +
-      '<span class="co-chip co-chip-emotion is-' + emotionClass + '">' + esc(emotionRaw) + '</span>' +
-      '<span class="co-confidence">' + conf + '% confidence</span>' +
-      '</div>' +
-      '<p class="co-rationale">' + esc(rationale) + '</p>' +
-      '</div>' +
-      '<div class="co-card">' +
-      '<div class="co-card-head">' +
-      '<span class="co-label"><span class="co-ico">' + icon('award', 16) + '</span> QA Rating</span>' +
-      '<span class="badge ' + scoreTone + '">' + ratingBadge + '</span>' +
-      '</div>' +
-      '<div class="co-qa-number">' + qaScore + '<span style="font-size:22px;color:var(--co-ink-3);font-weight:500"> / 10</span></div>' +
-      '<div class="co-qa-caption">Automated Quality Evaluation</div>' +
-      '</div></div>' +
-
-      // Recommended Actions
-      '<div class="co-card">' +
-      '<div class="co-card-head"><span class="co-label"><span class="co-ico">' + icon('check', 16) + '</span> Recommended Actions</span></div>' +
-      '<ul class="co-bullets">' +
-      '<li class="is-dispo"><strong>Disposition:</strong> <span class="badge ' + statusTone + '" style="margin-left:6px">' + esc(dispo) + '</span></li>' +
-      bulletList.map(function (b) { return '<li>' + esc(b) + '</li>'; }).join('') +
-      '</ul>' +
-      '</div>' +
-
-      // Conversation Transcript
-      '<div class="co-card">' +
-      '<div class="co-card-head">' +
-      '<span class="co-label"><span class="co-ico">' + icon('chat', 16) + '</span> Conversation Transcript</span>' +
-      '<button class="co-btn" id="co-btn-reanalyze" data-id="' + esc(data.id || originalId) + '">' +
-      '<span class="co-ico">' + icon('refresh', 14) + '</span> Re-analyze Call' +
-      '</button>' +
-      '</div>' +
-      '<div class="co-transcript-body">' +
-      '<div class="co-turns" style="padding:16px;background:var(--bg);border-radius:10px;border:1px solid var(--border);max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:12px">' +
-      turnsHtml +
-      '</div></div></div>' +
-
-      '</div>'; // .call-outcome
-
-    contentEl.innerHTML = html;
-
-    // Bind Re-analyze button
-    var reanalyzeBtn = contentEl.querySelector('#co-btn-reanalyze');
-    if (reanalyzeBtn) {
-      reanalyzeBtn.addEventListener('click', function () {
-        reanalyzeBtn.disabled = true;
-        reanalyzeBtn.innerHTML = '<span class="co-ico" style="animation:co-spin 1s linear infinite">' + icon('refresh', 14) + '</span> Re-analyzing…';
-        var callIdToAnalyze = originalId;
-        var isM = String(callIdToAnalyze).startsWith('m');
-        var numOnly = String(callIdToAnalyze).replace(/^m/, '');
-
-        var primUrl = isM
-          ? ('/api/manual/calls/' + encodeURIComponent(numOnly) + '/reanalyze' + roleParam())
-          : ('/api/calls/' + encodeURIComponent(callIdToAnalyze) + '/reanalyze' + roleParam());
-        var fallbackUrl = isM
-          ? ('/api/calls/' + encodeURIComponent(callIdToAnalyze) + '/reanalyze' + roleParam())
-          : ('/api/manual/calls/' + encodeURIComponent(callIdToAnalyze) + '/reanalyze' + roleParam());
-
-        api(primUrl, { method: 'POST' }).catch(function () {
-          return api(fallbackUrl, { method: 'POST' });
-        }).then(function () {
-          toast('Call re-analyzed successfully', 'success');
-          showCallDetail(originalId);
-        }).catch(function (e) {
-          toast('Re-analysis failed: ' + (e.message || 'Error'), 'danger');
-          reanalyzeBtn.disabled = false;
-          reanalyzeBtn.innerHTML = '<span class="co-ico">' + icon('refresh', 14) + '</span> Re-analyze Call';
-        });
-      });
-    }
-  }
-
-  function parseTranscriptTurns(d) {
-    var rawLines = d.transcript_lines;
-    if (Array.isArray(rawLines) && rawLines.length) {
-      return rawLines.map(function (item) {
-        if (typeof item === 'string') {
-          var m = item.match(/^(Assistant|Agent|Bot|AI|Caller|User|Prospect|Customer|Callee):\s*(.*)$/i);
-          if (m) {
-            var isA = /^(Assistant|Agent|Bot|AI)$/i.test(m[1]);
-            return { speaker: isA ? 'Assistant' : 'Prospect', role: isA ? 'agent' : 'caller', text: m[2].trim() };
-          }
-          return { speaker: 'Prospect', role: 'caller', text: item.trim() };
-        }
-        var spk = String(item.speaker || item.role || item.type || '').toLowerCase();
-        var isAsst = spk === 'assistant' || spk === 'agent' || spk === 'bot' || spk === 'ai';
-        return {
-          speaker: isAsst ? 'Assistant' : 'Prospect',
-          role: isAsst ? 'agent' : 'caller',
-          text: String(item.text || item.content || item.message || '').trim()
-        };
-      }).filter(function (t) { return t.text; });
-    }
-
-    var text = d.transcript_readable || d.transcript || '';
-    if (typeof text === 'string' && text.trim()) {
-      var lines = text.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
-      var turns = [];
-      for (var i = 0; i < lines.length; i++) {
-        var line = lines[i];
-        if (line.startsWith('{') && line.endsWith('}')) {
-          try {
-            var j = JSON.parse(line);
-            var role = String(j.role || j.speaker || j.type || '').toLowerCase();
-            var content = j.content || j.text || j.message || '';
-            if (content) {
-              var isAg = role === 'assistant' || role === 'agent' || role === 'bot' || role === 'ai';
-              turns.push({ speaker: isAg ? 'Assistant' : 'Prospect', role: isAg ? 'agent' : 'caller', text: String(content).trim() });
-              continue;
-            }
-          } catch (e) {}
-        }
-        var mat = line.match(/^(Assistant|Agent|Bot|AI|Caller|User|Prospect|Customer|Callee):\s*(.*)$/i);
-        if (mat) {
-          var isAgnt = /^(Assistant|Agent|Bot|AI)$/i.test(mat[1]);
-          turns.push({ speaker: isAgnt ? 'Assistant' : 'Prospect', role: isAgnt ? 'agent' : 'caller', text: mat[2].trim() });
-        } else {
-          turns.push({ speaker: (i % 2 === 0 ? 'Assistant' : 'Prospect'), role: (i % 2 === 0 ? 'agent' : 'caller'), text: line });
-        }
-      }
-      if (turns.length) return turns;
-    }
-    return [];
-  }
-
-  window.showCallDetail = showCallDetail;
 
   PAGES.prompts = {
     title: 'Prompts',
@@ -3132,7 +3421,7 @@
   // ── voice settings ───────────────────────────────────────────────────────
   PAGES.voice = {
     title: 'Voice Settings',
-    sub: 'Select from prebuilt Gemini Live enterprise voices with audio sample previews',
+    sub: 'Select from prebuilt Gemini Live enterprise voices with on-demand audio preview synthesis',
     actions: function () {
       return '<div class="select-wrap" style="width:160px"><select class="select" id="voice-role">' +
         (typeof agentOptions === 'function' ? agentOptions() : '<option value="' + esc(state.role) + '">' + esc(state.role) + '</option>') + '</select></div>';
@@ -3140,37 +3429,100 @@
     render: function () {
       return api('/api/voices' + roleParam()).then(function (d) {
         var voices = d.voices || [];
-        var active = d.active_voice || 'Leda';
+        var active = d.active_voice || 'Aoede';
         var def = d.default_voice || 'Leda';
 
+        var personaStyles = {
+          // ── Female (14) ──────────────────────────────
+          'zephyr':        { style: 'Bright & Friendly',          persona: 'calm',          initial: 'Z',  displayName: 'Ishita' },
+          'kore':          { style: 'Calm & Gentle',              persona: 'calm',          initial: 'K',  displayName: 'Bhavana' },
+          'leda':          { style: 'Warm & Professional',        persona: 'warm',          initial: 'L',  displayName: 'Aditi' },
+          'aoede':         { style: 'Warm & Natural',             persona: 'warm',          initial: 'A',  displayName: 'Kavya' },
+          'callirrhoe':    { style: 'Sophisticated & Clear',      persona: 'authoritative', initial: 'Ca', displayName: 'Deepa' },
+          'autonoe':       { style: 'Poised & Executive',         persona: 'authoritative', initial: 'Au', displayName: 'Meera' },
+          'despina':       { style: 'Melodic & Empathetic',       persona: 'warm',          initial: 'D',  displayName: 'Tanvi' },
+          'erinome':       { style: 'Vibrant & Energetic',        persona: 'energetic',     initial: 'E',  displayName: 'Priya' },
+          'laomedeia':     { style: 'Composed & Measured',        persona: 'authoritative', initial: 'La', displayName: 'Ananya' },
+          'achernar':      { style: 'Crystal-Clear & Precise',    persona: 'calm',          initial: 'Ac', displayName: 'Riya' },
+          'gacrux':        { style: 'Smooth & Refined',           persona: 'warm',          initial: 'G',  displayName: 'Shreya' },
+          'pulcherrima':   { style: 'Radiant & Inviting',         persona: 'warm',          initial: 'Pu', displayName: 'Diya' },
+          'vindemiatrix':  { style: 'Nuanced & Thoughtful',       persona: 'calm',          initial: 'V',  displayName: 'Nandini' },
+          'sulafat':       { style: 'Optimistic & Encouraging',   persona: 'energetic',     initial: 'S',  displayName: 'Jhanvi' },
+          // ── Male (16) ────────────────────────────────
+          'puck':          { style: 'Playful & Upbeat',           persona: 'energetic',     initial: 'P',  displayName: 'Arjun' },
+          'charon':        { style: 'Deep & Authoritative',       persona: 'authoritative', initial: 'C',  displayName: 'Kabir' },
+          'fenrir':        { style: 'Energetic & Resonant',       persona: 'energetic',     initial: 'F',  displayName: 'Rohan' },
+          'orus':          { style: 'Dynamic & Confident',        persona: 'authoritative', initial: 'O',  displayName: 'Dev' },
+          'enceladus':     { style: 'Rich & Commanding',          persona: 'authoritative', initial: 'En', displayName: 'Vikram' },
+          'iapetus':       { style: 'Smooth & Trustworthy',       persona: 'warm',          initial: 'Ia', displayName: 'Aditya' },
+          'umbriel':       { style: 'Soft & Calming',             persona: 'calm',          initial: 'U',  displayName: 'Sahil' },
+          'algieba':       { style: 'Warm & Conversational',      persona: 'warm',          initial: 'Al', displayName: 'Nikhil' },
+          'algenib':       { style: 'Sharp & Executive',          persona: 'authoritative', initial: 'Ag', displayName: 'Karthik' },
+          'rasalgethi':    { style: 'Mature & Measured',          persona: 'authoritative', initial: 'R',  displayName: 'Suresh' },
+          'alnilam':       { style: 'Polished & Premium',         persona: 'warm',          initial: 'An', displayName: 'Rahul' },
+          'schedar':       { style: 'Firm & Dependable',          persona: 'authoritative', initial: 'Sc', displayName: 'Manish' },
+          'achird':        { style: 'Bright & Tech-Savvy',        persona: 'energetic',     initial: 'Ah', displayName: 'Harsh' },
+          'zubenelgenubi': { style: 'Melodic & Storytelling',     persona: 'warm',          initial: 'Zu', displayName: 'Yash' },
+          'sadachbia':     { style: 'Upbeat & Motivational',      persona: 'energetic',     initial: 'Sa', displayName: 'Aman' },
+          'sadaltager':    { style: 'Crisp & Dynamic',            persona: 'energetic',     initial: 'St', displayName: 'Rajat' }
+        };
+
         var cards = voices.map(function (v) {
-          var isActive = (v.name.toLowerCase() === active.toLowerCase());
-          var sampleUrl = v.sample_url || ('/static/audio/voices/' + v.name.toLowerCase() + '.mp3');
-          return '<div class="card voice-card' + (isActive ? ' is-active' : '') + '" style="display:flex;flex-direction:column;justify-content:space-between;border:' + (isActive ? '2px solid var(--primary, #1D4ED8)' : '1px solid var(--border, #DAE0EA)') + ';padding:20px;border-radius:12px;background:var(--surface, #FFFFFF);box-shadow:0 1px 3px rgba(0,0,0,0.05)">' +
+          var name = v.name || v.id;
+          var key = name.toLowerCase();
+          var pInfo = personaStyles[key] || { style: v.tone || 'Natural', persona: 'warm', initial: name.charAt(0), displayName: '' };
+          var displayLabel = pInfo.displayName ? (pInfo.displayName + ' (' + name + ')') : name;
+          var isActive = (key === active.toLowerCase()) || Boolean(v.is_active);
+          var sampleUrl = v.sample_url || ('/static/audio/voices/' + key + '.mp3');
+
+          return '<div class="card voice-card' + (isActive ? ' is-active' : '') + '" id="card-voice-' + esc(name) + '" data-voice-card="' + esc(name) + '">' +
             '<div>' +
-              '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">' +
-                '<div>' +
-                  '<h3 style="margin:0;font-size:18px;font-weight:700;color:var(--text, #0E1626)">' + esc(v.name) + '</h3>' +
-                  '<span class="muted" style="font-size:13px">' + esc(v.gender) + ' · ' + esc(v.accent) + '</span>' +
+              '<div class="voice-card-top">' +
+                '<div class="voice-card-identity">' +
+                  '<div class="voice-avatar">' + esc(pInfo.initial) + '</div>' +
+                  '<div>' +
+                    '<h3 class="voice-name">' + esc(displayLabel) + '</h3>' +
+                    '<span class="card-sub">' + esc(v.gender || 'Neural') + ' · ' + esc(v.accent || 'Indian English') + '</span>' +
+                  '</div>' +
                 '</div>' +
-                (isActive ? '<span class="badge success" style="font-weight:600">Active Voice</span>' : '') +
+                '<div class="voice-badge-wrap" id="badge-voice-' + esc(name) + '">' +
+                  (isActive ? '<span class="badge success">Active Voice</span>' : '') +
+                '</div>' +
               '</div>' +
-              '<p style="font-size:13px;color:var(--muted, #526074);margin:8px 0 16px;line-height:1.5">' + esc(v.tone) + '</p>' +
-              '<div style="margin-bottom:16px">' +
-                '<label style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);display:block;margin-bottom:6px">Sample Preview</label>' +
-                '<audio controls preload="none" src="' + esc(sampleUrl) + '" style="width:100%;height:36px;border-radius:6px;outline:none"></audio>' +
+              '<div class="voice-meta-tags">' +
+                '<span class="persona-chip ' + esc(pInfo.persona) + '">' + esc(pInfo.style) + '</span>' +
+              '</div>' +
+              '<p class="voice-desc">' + esc(v.tone || 'Clear and natural cadence for business phone calls.') + '</p>' +
+              '<div style="margin-bottom:14px">' +
+                '<audio id="audio-elem-' + esc(name) + '" preload="none" src="' + esc(sampleUrl) + '" style="display:none"></audio>' +
+                '<button class="btn secondary btn-preview-voice" data-preview-voice="' + esc(name) + '" style="width:100%">' +
+                  '<span class="preview-btn-label">' + icon('play', 14) + ' Play Preview</span>' +
+                '</button>' +
               '</div>' +
             '</div>' +
-            '<button class="btn' + (isActive ? ' secondary' : '') + ' btn-select-voice" data-voice="' + esc(v.name) + '" style="width:100%">' +
-              (isActive ? 'Currently Selected' : ('Select ' + esc(v.name))) +
+            '<button class="btn' + (isActive ? ' secondary' : '') + ' btn-select-voice" data-select-voice="' + esc(name) + '" style="width:100%"' + (isActive ? ' disabled' : '') + '>' +
+              (isActive ? icon('ok', 14) + ' Selected' : ('Select ' + esc(name))) +
             '</button>' +
           '</div>';
         }).join('');
 
-        return '<div style="margin-bottom:16px;padding:12px 16px;background:var(--primary-subtle, #E8EEFC);border-radius:8px;font-size:13px;color:var(--primary, #1D4ED8);display:flex;align-items:center;justify-content:space-between">' +
-          '<div>Currently active voice for <strong>' + esc(state.role) + '</strong>: <strong>' + esc(active) + '</strong> (Default: ' + esc(def) + ')</div>' +
+        return '<div class="card" style="margin-bottom:16px">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">' +
+            '<div>' +
+              '<div class="card-title">Live Voice Configuration</div>' +
+              '<div class="card-sub" id="voice-active-summary">Currently active voice for <strong>' + esc(state.role) + '</strong>: <span class="badge primary" style="font-size:12px">' + esc(active) + '</span> (Default: ' + esc(def) + ')</div>' +
+            '</div>' +
           '</div>' +
-          '<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(280px, 1fr));gap:16px">' + cards + '</div>';
+          '<div class="field" style="margin-top:12px">' +
+            '<label for="voice-custom-text">Editable Speech Preview Script</label>' +
+            '<div style="display:flex;gap:8px">' +
+              '<input class="input" id="voice-custom-text" value="Hello, this is AICall AI calling to confirm your appointment. Have a wonderful day!" placeholder="Enter text to synthesize preview with any voice" style="flex:1">' +
+              '<button class="btn secondary" id="btn-reset-preview-text" style="white-space:nowrap" title="Reset sample text">' + icon('refresh', 14) + ' Reset Script</button>' +
+            '</div>' +
+            '<div class="hint">Type any custom script above and click "Play Preview" on any card below to synthesize and audition in real-time. Audio is generated on-demand only.</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="voice-grid" id="voice-grid">' + cards + '</div>';
       });
     },
     after: function () {
@@ -3184,26 +3536,150 @@
         };
       }
 
-      var btns = document.querySelectorAll('.btn-select-voice');
-      Array.prototype.forEach.call(btns, function (btn) {
-        btn.onclick = function () {
-          var voiceName = btn.getAttribute('data-voice');
-          if (!voiceName) return;
-          btn.disabled = true;
-          btn.textContent = 'Saving...';
-          api('/api/voices/select', {
-            method: 'POST',
-            body: { voice: voiceName, role: state.role }
-          }).then(function () {
-            toast('Voice set to ' + voiceName + ' for ' + state.role, 'success');
-            go('voice');
-          }).catch(function (err) {
-            toast(String(err.message || err), 'danger');
-            btn.disabled = false;
-            btn.textContent = 'Select ' + voiceName;
-          });
+      var defaultScript = 'Hello, this is AICall AI calling to confirm your appointment. Have a wonderful day!';
+      var resetBtn = el('btn-reset-preview-text');
+      if (resetBtn) {
+        resetBtn.onclick = function () {
+          var input = el('voice-custom-text');
+          if (input) input.value = defaultScript;
+          toast('Reset preview script', 'info');
         };
-      });
+      }
+
+      var currentAudio = null;
+      var activePrevBtn = null;
+
+      var grid = el('voice-grid');
+      if (grid) {
+        grid.addEventListener('click', function (e) {
+          // Play Preview button
+          var prevBtn = e.target.closest('[data-preview-voice]');
+          if (prevBtn) {
+            var vName = prevBtn.getAttribute('data-preview-voice');
+            var labelSpan = prevBtn.querySelector('.preview-btn-label');
+            var audioElem = el('audio-elem-' + vName);
+            var customTextInput = el('voice-custom-text');
+            var previewText = (customTextInput ? customTextInput.value : '').trim() || defaultScript;
+
+            if (activePrevBtn === prevBtn && currentAudio && !currentAudio.paused) {
+              currentAudio.pause();
+              currentAudio.currentTime = 0;
+              if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
+              activePrevBtn = null;
+              currentAudio = null;
+              return;
+            }
+
+            if (currentAudio) {
+              currentAudio.pause();
+              currentAudio.currentTime = 0;
+              if (activePrevBtn) {
+                var prevSpan = activePrevBtn.querySelector('.preview-btn-label');
+                if (prevSpan) prevSpan.innerHTML = icon('play', 14) + ' Play Preview';
+              }
+            }
+
+            prevBtn.disabled = true;
+            if (labelSpan) labelSpan.innerHTML = icon('refresh', 14) + ' Synthesizing…';
+
+            api('/api/voices/preview', {
+              method: 'POST',
+              body: { voice: vName, text: previewText }
+            }).then(function (res) {
+              prevBtn.disabled = false;
+              var audioSrc = res.audio_url || ('/static/audio/voices/' + vName.toLowerCase() + '.mp3');
+              if (audioElem) {
+                audioElem.src = audioSrc;
+                audioElem.play().then(function () {
+                  currentAudio = audioElem;
+                  activePrevBtn = prevBtn;
+                  if (labelSpan) {
+                    labelSpan.innerHTML = '<span class="audio-wave-bars"><span></span><span></span><span></span><span></span></span> Playing…';
+                  }
+                }).catch(function (playErr) {
+                  console.warn('Direct audio play blocked, falling back to speech synthesis:', playErr);
+                  if ('speechSynthesis' in window) {
+                    var utt = new SpeechSynthesisUtterance(previewText);
+                    utt.pitch = (vName.toLowerCase() === 'charon' || vName.toLowerCase() === 'orpheus') ? 0.75 : 1.1;
+                    speechSynthesis.cancel();
+                    speechSynthesis.speak(utt);
+                    if (labelSpan) labelSpan.innerHTML = '<span class="audio-wave-bars"><span></span><span></span><span></span></span> Speaking…';
+                    utt.onend = function () {
+                      if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
+                      activePrevBtn = null;
+                    };
+                  } else {
+                    toast('Browser blocked audio playback', 'warning');
+                    if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
+                  }
+                });
+
+                audioElem.onended = function () {
+                  if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
+                  currentAudio = null;
+                  activePrevBtn = null;
+                };
+              }
+            }).catch(function (err) {
+              prevBtn.disabled = false;
+              if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
+              toast('Preview error: ' + String(err.message || err), 'danger');
+            });
+            return;
+          }
+
+          // Select Voice button
+          var selBtn = e.target.closest('[data-select-voice]');
+          if (selBtn) {
+            var voiceName = selBtn.getAttribute('data-select-voice');
+            if (!voiceName) return;
+
+            selBtn.disabled = true;
+            selBtn.textContent = 'Saving…';
+
+            api('/api/voices/select', {
+              method: 'POST',
+              body: { voice: voiceName, role: state.role }
+            }).then(function () {
+              toast('Voice updated to ' + voiceName + ' for ' + state.role, 'success');
+
+              var allCards = grid.querySelectorAll('.voice-card');
+              allCards.forEach(function (card) {
+                var cName = card.getAttribute('data-voice-card');
+                var bWrap = card.querySelector('.voice-badge-wrap');
+                var sBtn = card.querySelector('.btn-select-voice');
+
+                if (cName.toLowerCase() === voiceName.toLowerCase()) {
+                  card.classList.add('is-active');
+                  if (bWrap) bWrap.innerHTML = '<span class="badge success">Active Voice</span>';
+                  if (sBtn) {
+                    sBtn.disabled = true;
+                    sBtn.className = 'btn secondary btn-select-voice';
+                    sBtn.innerHTML = icon('ok', 14) + ' Selected';
+                  }
+                } else {
+                  card.classList.remove('is-active');
+                  if (bWrap) bWrap.innerHTML = '';
+                  if (sBtn) {
+                    sBtn.disabled = false;
+                    sBtn.className = 'btn btn-select-voice';
+                    sBtn.innerHTML = 'Select ' + esc(cName);
+                  }
+                }
+              });
+
+              var summaryEl = el('voice-active-summary');
+              if (summaryEl) {
+                summaryEl.innerHTML = 'Currently active voice for <strong>' + esc(state.role) + '</strong>: <span class="badge primary" style="font-size:12px">' + esc(voiceName) + '</span>';
+              }
+            }).catch(function (err) {
+              selBtn.disabled = false;
+              selBtn.innerHTML = 'Select ' + esc(voiceName);
+              toast(String(err.message || err || 'Failed to select voice'), 'danger');
+            });
+          }
+        });
+      }
     }
   };
 
@@ -3268,90 +3744,211 @@
     'Kannada', 'Bengali', 'Punjabi', 'Malayalam', 'Urdu', 'Arabic', 'Spanish', 'French'];
 
   PAGES.llm = {
-    title: 'LLM and Language',
-    sub: 'The model, the key and the language the agent speaks',
+    title: 'LLM & Model Architecture',
+    sub: 'Speech-to-Speech voice engines, low-cost analysis models, and multi-lingual voice overs',
     render: function () {
       return Promise.all([api('/api/llm/settings'), api('/api/llm/models')]).then(function (res) {
         var s = res[0] || {};
         var m = res[1] || {};
         var models = m.models || [];
         var rec = m.recommendations || {};
-        var jobs = m.jobs || {};
+        var cls = m.classifications || {};
+        var s2s = (cls.speech_to_speech || {}).models || [];
+        var voiceovers = (cls.speech_to_speech || {}).voiceovers || [
+          { id: 'Leda', name: 'Aditi', desc: 'Warm, authentic Indian cadence (Default)' },
+          { id: 'Aoede', name: 'Kavya', desc: 'Breezy, clear Indian accent' },
+          { id: 'Zephyr', name: 'Ishita', desc: 'Bright, enthusiastic, friendly tone' },
+          { id: 'Kore', name: 'Bhavana', desc: 'Gentle, soothing, patient customer service' },
+          { id: 'Puck', name: 'Arjun', desc: 'Energetic, persuasive, engaging sales' },
+          { id: 'Charon', name: 'Kabir', desc: 'Deep, reassuring, steady executive' },
+          { id: 'Fenrir', name: 'Rohan', desc: 'Resonant, authoritative, professional support' }
+        ];
+        var s2sLangs = (cls.speech_to_speech || {}).languages || [
+          { code: 'en-IN', label: 'Indian English (en-IN)' },
+          { code: 'en-US', label: 'US English (en-US)' },
+          { code: 'en-GB', label: 'British English (en-GB)' },
+          { code: 'hi-IN', label: 'Hindi (hi-IN)' },
+          { code: 'te-IN', label: 'Telugu (te-IN)' },
+          { code: 'ta-IN', label: 'Tamil (ta-IN)' },
+          { code: 'kn-IN', label: 'Kannada (kn-IN)' },
+          { code: 'bn-IN', label: 'Bengali (bn-IN)' },
+          { code: 'mr-IN', label: 'Marathi (mr-IN)' },
+          { code: 'es-ES', label: 'Spanish (es-ES)' }
+        ];
+        var textModels = (cls.text_and_transcription || {}).models || [];
 
-        var keyRow = s.api_key_set
-          ? '<div class="field"><label>API key</label><input class="input mono" id="llm-key" type="password" value="" placeholder="' +
-            esc(s.api_key_masked) + ' (stored)"><div class="hint">Stored, encrypted and masked. Paste a new key to replace it.</div></div>'
-          : '<div class="field"><label for="llm-key">API key</label><input class="input mono" id="llm-key" type="password" placeholder="Paste your Gemini API key">' +
-            '<div class="hint">Encrypted in the database, masked here, never sent back to the browser.</div></div>';
+        var keyPlaceholder = s.api_key_set
+          ? 'Key stored and encrypted (REDACTED). Enter new key to replace.'
+          : 'Paste your Gemini API key (Google AI Studio)';
 
-        var modelRows = models.length
-          ? models.map(function (model) {
-              var isRec = Object.keys(rec).some(function (job) {
-                return rec[job] && rec[job].id === model.id;
-              });
-              return '<tr><td data-label="Model" class="mono">' + esc(model.id) + '</td>' +
-                '<td data-label="Purpose">' + esc(model.purpose) + (isRec ? ' ' + badge('Recommended', 'primary') : '') + '</td>' +
-                '<td data-label="What it does">' + esc(model.use) + '</td>' +
-                '<td data-label="Context" class="n mono">' + (model.input_token_limit ? (model.input_token_limit / 1000).toFixed(0) + 'k in' : '') + '</td></tr>';
-            }).join('')
-          : '';
+        var keyRow = '<div class="field"><label for="llm-key">Gemini API Key</label>' +
+          '<input class="input mono" id="llm-key" type="password" autocomplete="new-password" placeholder="' + esc(keyPlaceholder) + '">' +
+          '<div class="hint" style="display:flex;align-items:center;gap:6px;margin-top:6px">' +
+          icon('lock', 14) + ' <span>Stored with authenticated encryption at rest. Never exposed to browser or logs.</span></div></div>';
 
-        var recCards = Object.keys(jobs).map(function (job) {
-          var r = rec[job];
-          if (!r) return '';
-          return '<div style="padding:10px 0;border-bottom:1px solid var(--border)">' +
-            '<div style="font-weight:600">' + esc(jobs[job]) + '</div>' +
-            '<div class="mono muted">' + esc(r.id) + '</div>' +
-            '<div class="muted" style="font-size:13px">' + esc(r.use) +
-            (r.listed_by_api === false ? ' · not listed by the API for this key' : '') + '</div></div>';
+        // 1. Speech-to-Speech Options
+        var liveOptions = '<option value="">Select Speech-to-Speech Model</option>' +
+          (s2s.length ? s2s : [
+            { id: 'models/gemini-2.0-flash-exp', title: 'Gemini 2.0 Flash Live (Sub-800ms) - Recommended' },
+            { id: 'models/gemini-2.0-flash-realtime-exp', title: 'Gemini 2.0 Flash Realtime' },
+            { id: 'models/gemini-3.1-flash-live-preview', title: 'Gemini 3.1 Flash Live Preview' }
+          ]).map(function (mod) {
+            var id = mod.id;
+            var isSel = (s.live_model === id) || (!s.live_model && id.indexOf('2.0-flash') >= 0);
+            return '<option value="' + esc(id) + '"' + (isSel ? ' selected' : '') + '>' +
+              esc(mod.title || id) + ' · ' + (mod.latency || '<800ms Realtime') + '</option>';
+          }).join('');
+
+        // Voice Over Options
+        var voiceOptions = voiceovers.map(function (v) {
+          var isSel = (s.voice || 'Leda').toLowerCase() === v.id.toLowerCase();
+          return '<option value="' + esc(v.id) + '"' + (isSel ? ' selected' : '') + '>' +
+            esc(v.name) + ' (' + esc(v.id) + ') — ' + esc(v.desc) + '</option>';
         }).join('');
 
-        var modelOptions = function (selected) {
-          return '<option value="">Not set</option>' + models.map(function (model) {
-            return '<option value="' + esc(model.id) + '"' + (model.id === selected ? ' selected' : '') + '>' +
-              esc(model.id) + ' · ' + esc(model.purpose) + '</option>';
+        // 2. Transcription & Analysis Model Options (Low-cost & Fast)
+        var transOptions = '<option value="">Select Transcription Model</option>' +
+          (textModels.length ? textModels : [
+            { id: 'models/gemini-2.5-flash', title: 'Gemini 2.5 Flash', tier: 'Low Cost & Fast (Recommended)' },
+            { id: 'models/gemini-1.5-flash-8b', title: 'Gemini 1.5 Flash 8B', tier: 'Ultra Low Cost' },
+            { id: 'models/gemini-1.5-flash', title: 'Gemini 1.5 Flash', tier: 'Standard Fast' }
+          ]).map(function (tm) {
+            var isSel = (s.transcription_model === tm.id) || (!s.transcription_model && tm.id.indexOf('2.5-flash') >= 0);
+            return '<option value="' + esc(tm.id) + '"' + (isSel ? ' selected' : '') + '>' +
+              esc(tm.title || tm.id) + ' · ' + esc(tm.tier || 'Fast') + '</option>';
           }).join('');
-        };
+
+        var analysisOptions = '<option value="">Select Analysis & QA Model</option>' +
+          (textModels.length ? textModels : [
+            { id: 'models/gemini-2.5-flash', title: 'Gemini 2.5 Flash', tier: 'Low Cost & Sub-second QA (Recommended)' },
+            { id: 'models/gemini-1.5-flash-8b', title: 'Gemini 1.5 Flash 8B', tier: 'Ultra Low Cost ($0.0375 / 1M)' },
+            { id: 'models/gemini-2.5-pro', title: 'Gemini 2.5 Pro', tier: 'Deep Reasoning & Audit' }
+          ]).map(function (am) {
+            var isSel = (s.analysis_model === am.id) || (!s.analysis_model && am.id.indexOf('2.5-flash') >= 0);
+            return '<option value="' + esc(am.id) + '"' + (isSel ? ' selected' : '') + '>' +
+              esc(am.title || am.id) + ' · ' + esc(am.tier || 'General') + '</option>';
+          }).join('');
 
         var allowed = (s.allowed_languages || '').split(',').filter(Boolean);
         var mode = s.language_mode || 'mirror';
 
         return '<div class="grid-2">' +
-          '<div class="card"><div class="card-head"><div class="card-title">Gemini</div>' +
-          '<div class="card-head-actions"><span class="badge ' + (s.api_key_set ? 'success' : '') + '">' +
-          (s.api_key_set ? 'Key stored' : 'No key') + '</span></div></div>' +
-          keyRow +
-          '<div style="display:flex;gap:8px;margin-bottom:16px">' +
-          '<button class="btn" id="llm-test">Test key</button>' +
-          '<button class="btn secondary" id="llm-load">Refresh model list</button></div>' +
-          '<div id="llm-test-result"></div>' +
-          '<div class="field"><label for="llm-live">Live voice model</label><div class="select-wrap"><select class="select" id="llm-live">' +
-          modelOptions(s.live_model) + '</select></div><div class="hint">The model that speaks on the call, speech to speech.</div></div>' +
-          '<div class="field"><label for="llm-trans">Transcription model</label><div class="select-wrap"><select class="select" id="llm-trans">' +
-          modelOptions(s.transcription_model) + '</select></div><div class="hint">Used to transcribe the call audio.</div></div>' +
-          '<div class="field"><label for="llm-analysis">Analysis model</label><div class="select-wrap"><select class="select" id="llm-analysis">' +
-          modelOptions(s.analysis_model) + '</select></div><div class="hint">Used to read the transcript and write the summary, rating and sentiment.</div></div>' +
-          '<div class="field"><label for="llm-voice">Voice</label><input class="input" id="llm-voice" value="' + esc(s.voice || 'Leda') + '"></div>' +
-          '<button class="btn" id="llm-save">Save</button></div>' +
+          // Column 1: API Key & Speech-to-Speech Engine
+          '<div style="display:flex;flex-direction:column;gap:16px">' +
+            '<div class="card">' +
+              '<div class="card-head">' +
+                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                  icon('key', 16) + ' <span>Gemini API Authentication</span></div>' +
+                '<div class="card-head-actions"><span class="badge ' + (s.api_key_set ? 'success' : '') + '">' +
+                  (s.api_key_set ? '✓ Encrypted & Configured' : 'No Key Stored') + '</span></div>' +
+              '</div>' +
+              keyRow +
+              '<div style="display:flex;gap:8px;margin-top:14px">' +
+                '<button class="btn" id="llm-test" style="flex:1">' + icon('check', 14) + ' Test Key &amp; Discover Models</button>' +
+                '<button class="btn secondary" id="llm-load">' + icon('refresh', 14) + ' Refresh Models</button>' +
+              '</div>' +
+              '<div id="llm-test-result" style="margin-top:12px"></div>' +
+            '</div>' +
 
-          '<div class="card"><div class="card-head"><div class="card-title">Language</div>' +
-          '<div class="card-head-actions"><button class="btn secondary" id="llm-preview">Voice preview</button>' +
-          '<button class="btn secondary" id="llm-testcall">Test call</button></div></div>' +
-          '<div class="field"><label for="llm-mode">Mode</label><div class="select-wrap"><select class="select" id="llm-mode">' +
-          '<option value="mirror"' + (mode === 'mirror' ? ' selected' : '') + '>Mirror the caller</option>' +
-          '<option value="fixed"' + (mode === 'fixed' ? ' selected' : '') + '>Fixed language</option>' +
-          '</select></div><div class="hint">Mirroring picks only from the allowed set, so an unclear word is never labelled as an unrelated language.</div></div>' +
-          '<div class="field"><label>Allowed languages</label><div class="chips" id="lang-chips">' +
-          LANG_LIST.map(function (l) {
-            return '<button class="chip' + (allowed.indexOf(l) >= 0 ? ' on' : '') + '" data-lang="' + esc(l) + '">' + esc(l) + '</button>';
-          }).join('') + '</div></div>' +
-          (recCards ? '<div class="card-title" style="margin:8px 0 12px">Recommended for this key</div>' + recCards : '') +
-          '</div></div>' +
+            '<div class="card">' +
+              '<div class="card-head">' +
+                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                  icon('phone', 16) + ' <span>1. Speech-to-Speech / Voice Engine</span></div>' +
+                '<div class="card-head-actions"><span class="badge subtle">Sub-800ms Realtime</span></div>' +
+              '</div>' +
+              '<div class="card-sub" style="margin-bottom:12px">Powers live bi-directional phone conversations via Gemini Live.</div>' +
+              '<div class="field">' +
+                '<label for="llm-live">Live Voice Model (Speech-to-Speech)</label>' +
+                '<div class="select-wrap"><select class="select" id="llm-live">' + liveOptions + '</select></div>' +
+                '<div class="hint">Recommended: Gemini 2.0 Flash Live for lowest voice turn latency.</div>' +
+              '</div>' +
+              '<div class="field">' +
+                '<label for="llm-voice">Default Voice Over Persona</label>' +
+                '<div class="select-wrap"><select class="select" id="llm-voice">' + voiceOptions + '</select></div>' +
+                '<div class="hint">Prebuilt Gemini Live voice with authentic Indian English cadence.</div>' +
+              '</div>' +
+              '<div class="field">' +
+                '<label for="llm-primary-lang">Primary Calling Language</label>' +
+                '<div class="select-wrap"><select class="select" id="llm-primary-lang">' +
+                  s2sLangs.map(function (lang) {
+                    return '<option value="' + esc(lang.code) + '"' + (lang.code === 'en-IN' ? ' selected' : '') + '>' + esc(lang.label) + '</option>';
+                  }).join('') +
+                '</select></div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
 
-          (models.length ? '<div class="card" style="margin-top:16px"><div class="card-head"><div class="card-title">Models this key can use</div>' +
-            '<div class="card-head-actions"><span class="card-sub">' + models.length + ' models</span></div></div>' +
-            '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Model</th><th>Purpose</th><th>What it does</th><th class="n">Context</th></tr></thead><tbody>' +
-            modelRows + '</tbody></table></div></div>' : '');
+          // Column 2: Transcription, Low-Cost QA & Multi-Lingual Settings
+          '<div style="display:flex;flex-direction:column;gap:16px">' +
+            '<div class="card">' +
+              '<div class="card-head">' +
+                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                  icon('cpu', 16) + ' <span>2. Transcription &amp; Low-Cost Analysis</span></div>' +
+                '<div class="card-head-actions"><span class="badge subtle">Fast &amp; Cost-Effective</span></div>' +
+              '</div>' +
+              '<div class="card-sub" style="margin-bottom:12px">Post-call transcription, sentiment scoring, QA audit, and summaries.</div>' +
+              '<div class="field">' +
+                '<label for="llm-trans">Speech-to-Text / Transcription Model</label>' +
+                '<div class="select-wrap"><select class="select" id="llm-trans">' + transOptions + '</select></div>' +
+                '<div class="hint">Converts recorded audio to high accuracy conversational text.</div>' +
+              '</div>' +
+              '<div class="field">' +
+                '<label for="llm-analysis">Post-Call Analysis &amp; QA Model</label>' +
+                '<div class="select-wrap"><select class="select" id="llm-analysis">' + analysisOptions + '</select></div>' +
+                '<div class="hint">Select Gemini 2.5 Flash for rapid low-cost analysis, or 1.5 Flash 8B for high-throughput batching.</div>' +
+              '</div>' +
+              '<div style="margin-top:16px">' +
+                '<button class="btn" id="llm-save" style="width:100%">' + icon('check', 14) + ' Save All Model &amp; Voice Settings</button>' +
+              '</div>' +
+            '</div>' +
+
+            '<div class="card">' +
+              '<div class="card-head">' +
+                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                  icon('lang', 16) + ' <span>Multi-Lingual Mirroring</span></div>' +
+                '<div class="card-head-actions">' +
+                  '<button class="btn secondary" id="llm-preview" style="font-size:12px;padding:4px 8px">Voice Studio &rarr;</button>' +
+                '</div>' +
+              '</div>' +
+              '<div class="field">' +
+                '<label for="llm-mode">Language Detection Mode</label>' +
+                '<div class="select-wrap"><select class="select" id="llm-mode">' +
+                  '<option value="mirror"' + (mode === 'mirror' ? ' selected' : '') + '>Mirror caller language automatically</option>' +
+                  '<option value="fixed"' + (mode === 'fixed' ? ' selected' : '') + '>Fixed language only</option>' +
+                '</select></div>' +
+              '</div>' +
+              '<div class="field">' +
+                '<label>Allowed Inbound/Outbound Dialects</label>' +
+                '<div class="chips" id="lang-chips">' +
+                  LANG_LIST.map(function (l) {
+                    return '<button class="chip' + (allowed.indexOf(l) >= 0 ? ' on' : '') + '" data-lang="' + esc(l) + '">' + esc(l) + '</button>';
+                  }).join('') +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        (models.length ? '<div class="card" style="margin-top:16px">' +
+          '<div class="card-head">' +
+            '<div class="card-title">Available Models on Configured Account (' + models.length + ')</div>' +
+            '<div class="card-head-actions"><span class="badge subtle">' + models.length + ' Available</span></div>' +
+          '</div>' +
+          '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+            '<th>Model ID</th><th>Classification</th><th>Recommended Use</th><th class="n">Context Window</th>' +
+          '</tr></thead><tbody>' +
+          models.map(function (mod) {
+            var isS2S = mod.id.indexOf('live') >= 0 || mod.id.indexOf('2.0-flash') >= 0 || mod.id.indexOf('realtime') >= 0;
+            var isLowCost = mod.id.indexOf('8b') >= 0 || mod.id.indexOf('2.5-flash') >= 0 || mod.id.indexOf('lite') >= 0;
+            var tag = isS2S ? badge('Speech-to-Speech', 'primary') : (isLowCost ? badge('Low Cost', 'success') : badge('Standard', 'subtle'));
+            return '<tr>' +
+              '<td data-label="Model" class="mono font-semibold">' + esc(mod.id) + '</td>' +
+              '<td data-label="Classification">' + tag + ' ' + esc(mod.purpose || '') + '</td>' +
+              '<td data-label="Use">' + esc(mod.use || mod.description || '') + '</td>' +
+              '<td data-label="Context" class="n mono">' + (mod.input_token_limit ? (mod.input_token_limit / 1000).toFixed(0) + 'k tokens' : '—') + '</td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody></table></div></div>' : '');
       });
     },
     after: function () {
@@ -3360,43 +3957,24 @@
         test.onclick = function () {
           var key = (el('llm-key') || {}).value || '';
           var host = el('llm-test-result');
-          host.innerHTML = '<p class="muted">Checking the key with Gemini…</p>';
+          host.innerHTML = '<p class="muted">Testing key and discovering models…</p>';
           test.disabled = true;
           api('/api/llm/test-key', { method: 'POST', body: { api_key: key.trim() } })
             .then(function (d) {
-              var recs = d.recommendations || {};
-              var recHtml = Object.keys(d.jobs || {}).map(function (job) {
-                var r = recs[job];
-                if (!r) return '';
-                return '<div style="padding:8px 0;border-bottom:1px solid var(--border)"><div style="font-weight:600">' +
-                  esc(d.jobs[job]) + '</div><div class="mono muted">' + esc(r.id) + '</div>' +
-                  '<div class="muted" style="font-size:13px">' + esc(r.use) +
-                  (r.listed_by_api === false ? ' · not listed by the API for this key' : '') + '</div></div>';
-              }).join('');
-              host.innerHTML = '<div class="card" style="background:var(--bg);margin-bottom:16px">' +
-                '<div class="card-title">Key is valid</div>' +
-                '<p class="muted" style="margin:8px 0 0">' + d.model_count + ' models are available. ' +
-                'The recommended models are filled in below.</p>' + recHtml + '</div>';
-              var lm = el('llm-live');
-              if (lm && recs.live_audio) {
-                lm.innerHTML = '<option value="' + esc(recs.live_audio.id) + '" selected>' + esc(recs.live_audio.id) + '</option>' + lm.innerHTML;
+              host.innerHTML = '<div class="card" style="background:#EBFDF2;border-color:#C3F4D3;padding:12px;margin-bottom:8px">' +
+                '<div style="font-weight:600;color:#027A48;display:flex;align-items:center;gap:6px">' +
+                icon('check', 16) + ' <span>Valid Key &mdash; ' + d.model_count + ' models available</span></div>' +
+                '<div class="muted" style="font-size:12px;margin-top:4px">Speech-to-Speech &amp; Low-Cost Analysis models successfully discovered.</div></div>';
+              toast('API Key is valid and active (' + d.model_count + ' models discovered)', 'success');
+              if (d.models && d.models.length) {
+                setTimeout(function () { go('llm'); }, 1200);
               }
-              var tm = el('llm-trans');
-              if (tm && recs.transcription) {
-                tm.innerHTML = '<option value="' + esc(recs.transcription.id) + '">' + esc(recs.transcription.id) + '</option>' + tm.innerHTML;
-                tm.value = recs.transcription.id;
-              }
-              var am = el('llm-analysis');
-              if (am && recs.analysis) {
-                am.innerHTML = '<option value="' + esc(recs.analysis.id) + '">' + esc(recs.analysis.id) + '</option>' + am.innerHTML;
-                am.value = recs.analysis.id;
-              }
-              toast('Key is valid, ' + d.model_count + ' models found', 'success');
             })
             .catch(function (e) {
-              el('llm-test-result').innerHTML = '<div class="card" style="background:#FDECEA;border-color:#F7D6D2;margin-bottom:16px">' +
-                '<div class="card-title" style="color:#B42318">The key was rejected</div>' +
-                '<p class="muted" style="margin:8px 0 0">' + esc(String(e.message || e)) + '</p></div>';
+              host.innerHTML = '<div class="card" style="background:#FDECEA;border-color:#F7D6D2;padding:12px;margin-bottom:8px">' +
+                '<div style="font-weight:600;color:#B42318;display:flex;align-items:center;gap:6px">' +
+                icon('alert', 16) + ' <span>Verification Failed</span></div>' +
+                '<div class="muted" style="font-size:12px;margin-top:4px">' + esc(String(e.message || e)) + '</div></div>';
               toast(String(e.message || e), 'danger');
             })
             .finally(function () { test.disabled = false; });
@@ -3408,7 +3986,7 @@
           load.disabled = true;
           api('/api/llm/models')
             .then(function (d) {
-              toast(d.model_count ? (d.model_count + ' models loaded') : 'No key is stored yet', d.model_count ? 'success' : 'warning');
+              toast(d.models && d.models.length ? (d.models.length + ' models loaded') : 'Models refreshed', 'success');
               go('llm');
             })
             .catch(function (e) { toast(String(e.message || e), 'danger'); })
@@ -3420,10 +3998,11 @@
         save.onclick = function () {
           var chosen = Array.prototype.slice.call(el('lang-chips').querySelectorAll('.chip.on'))
             .map(function (c) { return c.getAttribute('data-lang'); });
+          var keyVal = (el('llm-key') || {}).value || '';
           api('/api/llm/settings', {
             method: 'POST',
             body: {
-              api_key: (el('llm-key') || {}).value || undefined,
+              api_key: keyVal.trim() || undefined,
               live_model: el('llm-live').value,
               transcription_model: el('llm-trans').value,
               analysis_model: el('llm-analysis').value,
@@ -3431,8 +4010,12 @@
               language_mode: el('llm-mode').value,
               allowed_languages: chosen.join(',')
             }
-          }).then(function () { toast('Model and language settings saved', 'success'); go('llm'); })
-            .catch(function (e) { toast(String(e.message || e), 'danger'); });
+          }).then(function () {
+            toast('Model & Voice architecture saved securely', 'success');
+            go('llm');
+          }).catch(function (e) {
+            toast(String(e.message || e), 'danger');
+          });
         };
       }
       var chips = el('lang-chips');
@@ -3444,9 +4027,9 @@
         });
       }
       var preview = el('llm-preview');
-      if (preview) { preview.onclick = function () { window.open('/voice_test.html', '_blank'); }; }
-      var testcall = el('llm-testcall');
-      if (testcall) { testcall.onclick = function () { window.open('/voice_test.html', '_blank'); }; }
+      if (preview) {
+        preview.onclick = function () { go('voice'); };
+      }
     }
   };
   // ── notifications ────────────────────────────────────────────────────────
@@ -3558,6 +4141,7 @@
   document.addEventListener('DOMContentLoaded', boot);
   window.addEventListener('hashchange', function () {
     var page = (window.location.hash || '#dashboard').slice(1);
+    if (page === 'conversations') page = 'calls';
     if (page && page !== state.page) go(page);
   });
 })();

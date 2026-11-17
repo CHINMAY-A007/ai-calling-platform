@@ -71,16 +71,26 @@ def _ensure_tables() -> None:
 def encrypt(plain: str) -> str:
     if not plain:
         return ""
-    conn = _conn()
-    row = conn.execute(
-        "SELECT pgp_sym_encrypt(%s, %s, 'bf') AS enc", (plain, _passphrase())
-    ).fetchone()
-    return row["enc"] if isinstance(row, dict) else row[0]
+    from core.encryption import encrypt_secret
+    enc_str = encrypt_secret(plain)
+    return enc_str.encode("utf-8")
 
 
-def decrypt(cipher: str) -> str:
+def decrypt(cipher: Any) -> str:
     if not cipher:
         return ""
+    from core.encryption import decrypt_secret
+    # If bytea or memoryview or bytes, convert to str
+    raw_str = ""
+    if isinstance(cipher, (bytes, bytea if 'bytea' in dir() else bytes, memoryview)):
+        raw_str = bytes(cipher).decode("utf-8", errors="ignore")
+    elif isinstance(cipher, str):
+        raw_str = cipher
+
+    if raw_str.startswith("enc:v1:"):
+        return decrypt_secret(raw_str)
+
+    # Legacy pgcrypto fallback
     try:
         conn = _conn()
         row = conn.execute(
@@ -88,18 +98,15 @@ def decrypt(cipher: str) -> str:
         ).fetchone()
         value = row["plain"] if isinstance(row, dict) else row[0]
         return value or ""
-    except Exception as exc:
-        logger.warning("Could not decrypt a stored secret: {}", exc)
-        return ""
+    except Exception:
+        return decrypt_secret(raw_str)
 
 
 def mask(value: str) -> str:
-    """Only the last four characters ever leave the server."""
+    """Never expose any part of a secret. Returns REDACTED."""
     if not value:
         return ""
-    if len(value) <= 4:
-        return "•" * len(value)
-    return "•" * 4 + value[-4:]
+    return "REDACTED"
 
 
 def get_llm_settings() -> dict:

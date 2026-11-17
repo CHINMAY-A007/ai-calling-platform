@@ -52,7 +52,7 @@ _ENTITY_RE = re.compile(
 )
 _MEASURE_RE = re.compile(
     r"\b(?:₹|rs\.?|inr)?\s*\d+(?:,\d+)*(?:\.\d+)?\s*(?:%|percent|rupees?|rs\.?|inr|₹|lakh|lakhs|crore|crores|"
-    r"minutes?|mins?|hours?|hrs?|days?|months?|years?|km|kilometres?|kilometers?|sq\.?\s*ft|bhk)\b",
+    r"minutes?|mins?|hours?|hrs?|days?|months?|years?|km|kilometres?|kilometers?|sq\.?\s*ft|bhk)(?!\w)",
     re.IGNORECASE,
 )
 _WORD_RE = re.compile(r"[a-z0-9][a-z0-9'\-]{1,}")

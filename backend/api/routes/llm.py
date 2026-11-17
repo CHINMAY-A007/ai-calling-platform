@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from core.auth import get_current_user
-from core.llm_service import JOB_LABELS, list_models, recommend, test_key
-from core.settings_store import get_llm_settings, save_llm_settings
+from core.llm_service import JOB_LABELS, list_models, recommend, test_key, classify_models
+from core.settings_store import get_llm_settings, save_llm_settings, decrypt
 
 router = APIRouter(tags=["llm"])
 
@@ -53,28 +53,30 @@ async def api_test_key(data: TestKeyBody, user: dict = Depends(get_current_user)
 
 
 async def _test_stored() -> dict:
-    from core.settings_store import decrypt  # noqa: F401
+    from config import settings
+    plain = settings.gemini_api_key
+    if not plain:
+        # Fall back to decrypting llm_settings table
+        from core.settings_store import _conn
+        conn = _conn()
+        try:
+            row = conn.execute("SELECT api_key_enc FROM public.llm_settings LIMIT 1").fetchone()
+            if row:
+                plain = decrypt(row["api_key_enc"] if isinstance(row, dict) else row[0])
+        except Exception:
+            pass
 
-    settings = get_llm_settings()
-    cipher = settings.get("_cipher") or ""
-    # The stored key is never returned to the browser, so test it in place.
-    from core.settings_store import _conn, _passphrase
-
-    conn = _conn()
-    row = conn.execute(
-        "SELECT pgp_sym_decrypt(api_key_enc, %s) AS plain FROM public.llm_settings LIMIT 1",
-        (_passphrase(),),
-    ).fetchone()
-    plain = (row["plain"] if isinstance(row, dict) else row[0]) if row else ""
     if not plain:
         raise HTTPException(status_code=400, detail="No API key is stored")
     result = await test_key(plain)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error") or "The key was rejected")
+    models = result.get("models", [])
     return {
         "ok": True,
         "model_count": result.get("model_count", 0),
-        "models": result.get("models", []),
+        "models": models,
+        "classifications": classify_models(models),
         "recommendations": result.get("recommendations", {}),
         "jobs": JOB_LABELS,
     }
@@ -83,21 +85,24 @@ async def _test_stored() -> dict:
 @router.get("/api/llm/models")
 async def api_models(user: dict = Depends(get_current_user)):
     """The models the stored key can use, with purpose and recommendation."""
-    from core.settings_store import _conn, _passphrase
-
-    settings = get_llm_settings()
-    conn = _conn()
-    try:
-        row = conn.execute(
-            "SELECT pgp_sym_decrypt(api_key_enc, %s) AS plain FROM public.llm_settings LIMIT 1",
-            (_passphrase(),),
-        ).fetchone()
-    except Exception:
-        row = None
-    plain = (row["plain"] if isinstance(row, dict) else row[0]) if row else ""
+    from config import settings
+    plain = settings.gemini_api_key
     if not plain:
+        from core.settings_store import _conn
+        conn = _conn()
+        try:
+            row = conn.execute("SELECT api_key_enc FROM public.llm_settings LIMIT 1").fetchone()
+            if row:
+                plain = decrypt(row["api_key_enc"] if isinstance(row, dict) else row[0])
+        except Exception:
+            pass
+
+    llm_s = get_llm_settings()
+    if not plain:
+        models = llm_s.get("models", [])
         return {
-            "models": settings.get("models", []),
+            "models": models,
+            "classifications": classify_models(models),
             "recommendations": {},
             "jobs": JOB_LABELS,
             "key_set": False,
@@ -105,8 +110,10 @@ async def api_models(user: dict = Depends(get_current_user)):
     try:
         models = await list_models(plain)
     except ValueError as exc:
+        models = llm_s.get("models", [])
         return {
-            "models": settings.get("models", []),
+            "models": models,
+            "classifications": classify_models(models),
             "recommendations": {},
             "jobs": JOB_LABELS,
             "key_set": True,
@@ -115,6 +122,7 @@ async def api_models(user: dict = Depends(get_current_user)):
     save_llm_settings(models_cache=models)
     return {
         "models": models,
+        "classifications": classify_models(models),
         "recommendations": recommend(models),
         "jobs": JOB_LABELS,
         "key_set": True,
@@ -128,8 +136,16 @@ async def api_llm_settings(user: dict = Depends(get_current_user)):
 
 @router.post("/api/llm/settings")
 async def api_save_llm_settings(data: LLMSettingsBody, user: dict = Depends(get_current_user)):
+    key = (data.api_key or "").strip()
+    if key and key != "REDACTED" and not key.startswith("•"):
+        # Encrypt immediately and save to storage & app_settings
+        from core.encryption import encrypt_secret
+        from core.storage import set_app_setting
+        enc = encrypt_secret(key)
+        set_app_setting("gemini_api_key", enc)
+
     saved = save_llm_settings(
-        api_key=data.api_key,
+        api_key=key if (key and key != "REDACTED" and not key.startswith("•")) else None,
         live_model=data.live_model,
         transcription_model=data.transcription_model,
         analysis_model=data.analysis_model,

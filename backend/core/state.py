@@ -182,6 +182,7 @@ def save_role_state(
     delay_sec: float = None,
     greeting_text: str = None,
     prompt_parts: dict = None,
+    **kwargs,
 ):
     """Persist role state to the database."""
     try:

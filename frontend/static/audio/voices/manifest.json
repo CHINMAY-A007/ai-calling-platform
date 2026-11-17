@@ -1,0 +1,309 @@
+{
+  "model": "models/gemini-3.1-flash-live-preview",
+  "text": "Hello, thank you for calling AICall AI. I am here to assist you with your inquiry. How can I help you today?",
+  "text_hash": "ed1d8cbc67d8a728fb945f17dea8deef888fe33ad525a4cb81748febfa2b615e",
+  "language": "en-IN",
+  "generated_at": "2026-11-17T14:57:21.163126+00:00",
+  "voices": [
+    {
+      "id": "Zephyr",
+      "label": "Zephyr",
+      "gender": "female",
+      "supported": true,
+      "clip": "Zephyr_ed1d8cbc.wav",
+      "duration_sec": 6.32,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Kore",
+      "label": "Kore",
+      "gender": "female",
+      "supported": true,
+      "clip": "Kore_ed1d8cbc.wav",
+      "duration_sec": 6.61,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Leda",
+      "label": "Leda",
+      "gender": "female",
+      "supported": true,
+      "clip": "Leda_ed1d8cbc.wav",
+      "duration_sec": 6.69,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Aoede",
+      "label": "Aoede",
+      "gender": "female",
+      "supported": true,
+      "clip": "Aoede_ed1d8cbc.wav",
+      "duration_sec": 6.72,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Callirrhoe",
+      "label": "Callirrhoe",
+      "gender": "female",
+      "supported": true,
+      "clip": "Callirrhoe_ed1d8cbc.wav",
+      "duration_sec": 6.36,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Autonoe",
+      "label": "Autonoe",
+      "gender": "female",
+      "supported": true,
+      "clip": "Autonoe_ed1d8cbc.wav",
+      "duration_sec": 6.55,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Despina",
+      "label": "Despina",
+      "gender": "female",
+      "supported": true,
+      "clip": "Despina_ed1d8cbc.wav",
+      "duration_sec": 6.23,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Erinome",
+      "label": "Erinome",
+      "gender": "female",
+      "supported": true,
+      "clip": "Erinome_ed1d8cbc.wav",
+      "duration_sec": 6.46,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Laomedeia",
+      "label": "Laomedeia",
+      "gender": "female",
+      "supported": true,
+      "clip": "Laomedeia_ed1d8cbc.wav",
+      "duration_sec": 6.25,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Achernar",
+      "label": "Achernar",
+      "gender": "female",
+      "supported": true,
+      "clip": "Achernar_ed1d8cbc.wav",
+      "duration_sec": 6.23,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Gacrux",
+      "label": "Gacrux",
+      "gender": "female",
+      "supported": true,
+      "clip": "Gacrux_ed1d8cbc.wav",
+      "duration_sec": 6.29,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Pulcherrima",
+      "label": "Pulcherrima",
+      "gender": "female",
+      "supported": true,
+      "clip": "Pulcherrima_ed1d8cbc.wav",
+      "duration_sec": 6.27,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Vindemiatrix",
+      "label": "Vindemiatrix",
+      "gender": "female",
+      "supported": true,
+      "clip": "Vindemiatrix_ed1d8cbc.wav",
+      "duration_sec": 6.47,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Sulafat",
+      "label": "Sulafat",
+      "gender": "female",
+      "supported": true,
+      "clip": "Sulafat_ed1d8cbc.wav",
+      "duration_sec": 6.52,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Puck",
+      "label": "Puck",
+      "gender": "male",
+      "supported": true,
+      "clip": "Puck_ed1d8cbc.wav",
+      "duration_sec": 6.43,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Charon",
+      "label": "Charon",
+      "gender": "male",
+      "supported": true,
+      "clip": "Charon_ed1d8cbc.wav",
+      "duration_sec": 5.92,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Fenrir",
+      "label": "Fenrir",
+      "gender": "male",
+      "supported": true,
+      "clip": "Fenrir_ed1d8cbc.wav",
+      "duration_sec": 6.28,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Orus",
+      "label": "Orus",
+      "gender": "male",
+      "supported": true,
+      "clip": "Orus_ed1d8cbc.wav",
+      "duration_sec": 6.28,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Enceladus",
+      "label": "Enceladus",
+      "gender": "male",
+      "supported": true,
+      "clip": "Enceladus_ed1d8cbc.wav",
+      "duration_sec": 5.81,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Iapetus",
+      "label": "Iapetus",
+      "gender": "male",
+      "supported": true,
+      "clip": "Iapetus_ed1d8cbc.wav",
+      "duration_sec": 5.73,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Umbriel",
+      "label": "Umbriel",
+      "gender": "male",
+      "supported": true,
+      "clip": "Umbriel_ed1d8cbc.wav",
+      "duration_sec": 6.19,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Algieba",
+      "label": "Algieba",
+      "gender": "male",
+      "supported": true,
+      "clip": "Algieba_ed1d8cbc.wav",
+      "duration_sec": 6.68,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Algenib",
+      "label": "Algenib",
+      "gender": "male",
+      "supported": true,
+      "clip": "Algenib_ed1d8cbc.wav",
+      "duration_sec": 6.28,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Rasalgethi",
+      "label": "Rasalgethi",
+      "gender": "male",
+      "supported": true,
+      "clip": "Rasalgethi_ed1d8cbc.wav",
+      "duration_sec": 6.51,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Alnilam",
+      "label": "Alnilam",
+      "gender": "male",
+      "supported": true,
+      "clip": "Alnilam_ed1d8cbc.wav",
+      "duration_sec": 6.38,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Schedar",
+      "label": "Schedar",
+      "gender": "male",
+      "supported": true,
+      "clip": "Schedar_ed1d8cbc.wav",
+      "duration_sec": 6.18,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Achird",
+      "label": "Achird",
+      "gender": "male",
+      "supported": true,
+      "clip": "Achird_ed1d8cbc.wav",
+      "duration_sec": 6.72,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Zubenelgenubi",
+      "label": "Zubenelgenubi",
+      "gender": "male",
+      "supported": true,
+      "clip": "Zubenelgenubi_ed1d8cbc.wav",
+      "duration_sec": 6.7,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Sadachbia",
+      "label": "Sadachbia",
+      "gender": "male",
+      "supported": true,
+      "clip": "Sadachbia_ed1d8cbc.wav",
+      "duration_sec": 6.52,
+      "method": "live",
+      "error": null
+    },
+    {
+      "id": "Sadaltager",
+      "label": "Sadaltager",
+      "gender": "male",
+      "supported": true,
+      "clip": "Sadaltager_ed1d8cbc.wav",
+      "duration_sec": 5.82,
+      "method": "live",
+      "error": null
+    }
+  ]
+}

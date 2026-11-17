@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core.auth import get_current_user
 from core.state import normalize_console_role
@@ -38,6 +38,10 @@ def _campaign_row_to_dict(row) -> dict:
             data[key] = json.loads(raw) if isinstance(raw, str) and raw else (raw or [])
         except Exception:
             data[key] = []
+    if isinstance(data.get("settings"), dict):
+        data["routing_mode"] = data["settings"].get("routing_mode", "single")
+    else:
+        data["routing_mode"] = "single"
     return data
 
 
@@ -46,6 +50,7 @@ class CampaignCreate(BaseModel):
     role: str = "sales_1"
     language_mode: str = "mirror"
     default_language: str = "en"
+    routing_mode: Optional[str] = "single"
     call_window_start: str = "09:30"
     call_window_end: str = "18:30"
     column_schema: Optional[list] = None
@@ -58,6 +63,7 @@ class CampaignUpdate(BaseModel):
     role: Optional[str] = None
     language_mode: Optional[str] = None
     default_language: Optional[str] = None
+    routing_mode: Optional[str] = None
     call_window_start: Optional[str] = None
     call_window_end: Optional[str] = None
     column_schema: Optional[list] = None
@@ -147,7 +153,7 @@ async def update_campaign(
     campaign_id: str, data: CampaignUpdate, user: dict = Depends(get_current_user)
 ):
     conn = _conn()
-    row = conn.execute("SELECT id FROM campaigns WHERE id = %s", (campaign_id,)).fetchone()
+    row = conn.execute("SELECT id, settings FROM campaigns WHERE id = %s", (campaign_id,)).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="That campaign does not exist")
     fields, values = [], []
@@ -169,6 +175,14 @@ async def update_campaign(
     if data.numbers is not None:
         fields.append("numbers = %s")
         values.append(json.dumps(data.numbers))
+    if data.routing_mode is not None:
+        raw_st = (row or {}).get("settings") if isinstance(row, dict) else ""
+        try:
+            st_dict = json.loads(raw_st) if isinstance(raw_st, str) and raw_st else (data.settings or {})
+        except Exception:
+            st_dict = data.settings or {}
+        st_dict["routing_mode"] = data.routing_mode.strip()
+        data.settings = st_dict
     if data.settings is not None:
         fields.append("settings = %s")
         values.append(json.dumps(data.settings))
@@ -326,6 +340,203 @@ async def upload_leads(
         "columns_added": added,
         "column_schema": schema,
     }
+
+
+class ImportConfirmReq(BaseModel):
+    mapping: dict[str, str] = Field(default_factory=dict)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/api/campaigns/{campaign_id}/import/preview")
+async def import_preview(
+    campaign_id: str,
+    user: dict = Depends(get_current_user),
+    file: UploadFile = File(...),
+):
+    """Parse CSV/Excel file and return detected column mappings and preview rows without persisting."""
+    conn = _conn()
+    camp = conn.execute("SELECT id, name, role, column_schema FROM campaigns WHERE id = %s", (campaign_id,)).fetchone()
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    rows = _read_rows(file)
+    if not rows:
+        raise HTTPException(status_code=400, detail="The uploaded file contains no data rows")
+
+    headers = [h for h in rows[0].keys() if h]
+
+    mapping = {}
+    name_pat = re.compile(r"^(full_?name|lead_?name|name|contact_?name|customer)$", re.I)
+    phone_pat = re.compile(r"^(phone|mobile|cell|contact|phone_?number|telephone|contact_?number)$", re.I)
+    addr_pat = re.compile(r"^(address|city|location|street|state|area)$", re.I)
+    email_pat = re.compile(r"^(email|e_?mail|mail)$", re.I)
+    comp_pat = re.compile(r"^(company|organization|org|business|firm)$", re.I)
+
+    for h in headers:
+        clean = h.strip()
+        if not mapping.get("name") and name_pat.match(clean):
+            mapping["name"] = clean
+        elif not mapping.get("phone") and phone_pat.match(clean):
+            mapping["phone"] = clean
+        elif not mapping.get("address") and addr_pat.match(clean):
+            mapping["address"] = clean
+        elif not mapping.get("email") and email_pat.match(clean):
+            mapping["email"] = clean
+        elif not mapping.get("company") and comp_pat.match(clean):
+            mapping["company"] = clean
+
+    if not mapping.get("name"):
+        for h in headers:
+            if "name" in h.lower():
+                mapping["name"] = h
+                break
+    if not mapping.get("phone"):
+        for h in headers:
+            if any(k in h.lower() for k in ("phone", "mobile", "cell", "contact")):
+                mapping["phone"] = h
+                break
+
+    return {
+        "status": "ok",
+        "campaign_id": campaign_id,
+        "filename": file.filename or "upload.csv",
+        "headers": headers,
+        "total_rows": len(rows),
+        "preview_rows": rows[:5],
+        "rows": rows,
+        "detected_mappings": mapping,
+        "available_fields": [
+            {"key": "name", "label": "Full Name", "required": True},
+            {"key": "phone", "label": "Phone Number", "required": True},
+            {"key": "address", "label": "Address / Location", "required": False},
+            {"key": "email", "label": "Email Address", "required": False},
+            {"key": "company", "label": "Company Name", "required": False},
+        ],
+    }
+
+
+@router.post("/api/campaigns/{campaign_id}/import/confirm")
+async def import_confirm(
+    campaign_id: str,
+    data: ImportConfirmReq,
+    user: dict = Depends(get_current_user),
+):
+    """Validate, deduplicate, and insert staged leads according to confirmed column mappings."""
+    conn = _conn()
+    camp = conn.execute("SELECT id, name, role, column_schema FROM campaigns WHERE id = %s", (campaign_id,)).fetchone()
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    mapping = data.mapping or {}
+    rows = data.rows or []
+    if not rows:
+        raise HTTPException(status_code=400, detail="No rows provided to confirm import")
+
+    name_col = mapping.get("name")
+    phone_col = mapping.get("phone")
+    addr_col = mapping.get("address")
+    email_col = mapping.get("email")
+    comp_col = mapping.get("company")
+
+    if not phone_col:
+        raise HTTPException(status_code=400, detail="Phone number column mapping is required")
+
+    role = normalize_console_role((camp or {}).get("role") or "sales_1")
+
+    existing_phones = {
+        r["phone"] for r in conn.execute("SELECT phone FROM leads WHERE campaign_id = %s", (campaign_id,)).fetchall()
+        if r.get("phone")
+    }
+
+    inserted = 0
+    invalid = 0
+    duplicates = 0
+
+    from core.phone_number_utils import norm_phone_str
+
+    for r in rows:
+        raw_phone = str(r.get(phone_col) or "").strip()
+        norm_phone = norm_phone_str(raw_phone)
+        if not norm_phone or len(re.sub(r"\D", "", norm_phone)) < 10:
+            invalid += 1
+            continue
+        if norm_phone in existing_phones:
+            duplicates += 1
+            continue
+
+        raw_name = str(r.get(name_col) or "").strip() if name_col else ""
+        raw_addr = str(r.get(addr_col) or "").strip() if addr_col else ""
+        raw_email = str(r.get(email_col) or "").strip() if email_col else ""
+        raw_comp = str(r.get(comp_col) or "").strip() if comp_col else ""
+
+        extra = {k: v for k, v in r.items() if k not in (name_col, phone_col, addr_col, email_col, comp_col)}
+        if raw_addr:
+            extra["address"] = raw_addr
+
+        conn.execute(
+            "INSERT INTO leads (role, campaign_id, name, phone, email, company, details, extra, "
+            "status, analysis, start_time, error, _log_id, _call_id, created_at, updated_at, "
+            "whatsapp_sent, failed_call_retries, whatsapp_sent_at, whatsapp_reminder_sent, "
+            "email_sent, email_sent_at, first_called_at, last_called_at, outbound_phone, recording_url) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pending','{}',NULL,NULL,NULL,NULL,"
+            "to_char(now(), 'YYYY-MM-DD HH24:MI:SS'),to_char(now(), 'YYYY-MM-DD HH24:MI:SS'),"
+            "0,0,NULL,0,0,NULL,NULL,NULL,NULL,'')",
+            (
+                role,
+                campaign_id,
+                raw_name or "Unknown",
+                norm_phone,
+                raw_email,
+                raw_comp,
+                "Imported via confirmed mapping",
+                json.dumps(extra),
+            ),
+        )
+        existing_phones.add(norm_phone)
+        inserted += 1
+
+    return {
+        "status": "ok",
+        "campaign_id": campaign_id,
+        "inserted": inserted,
+        "invalid": invalid,
+        "duplicates": duplicates,
+        "total_processed": len(rows),
+    }
+
+
+class CampaignSchemaUpdate(BaseModel):
+    column_schema: list[dict[str, Any]] = Field(default_factory=list)
+
+
+@router.get("/api/campaigns/{campaign_id}/schema")
+async def get_campaign_schema(campaign_id: str, user: dict = Depends(get_current_user)):
+    conn = _conn()
+    camp = conn.execute("SELECT id, name, column_schema FROM campaigns WHERE id = %s", (campaign_id,)).fetchone()
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    try:
+        schema = json.loads(camp.get("column_schema") or "[]")
+    except Exception:
+        schema = []
+    return {"status": "ok", "campaign_id": campaign_id, "column_schema": schema}
+
+
+@router.post("/api/campaigns/{campaign_id}/schema")
+async def update_campaign_schema(
+    campaign_id: str,
+    data: CampaignSchemaUpdate,
+    user: dict = Depends(get_current_user),
+):
+    conn = _conn()
+    camp = conn.execute("SELECT id, name FROM campaigns WHERE id = %s", (campaign_id,)).fetchone()
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    conn.execute(
+        "UPDATE campaigns SET column_schema = %s, updated_at = now() WHERE id = %s",
+        (json.dumps(data.column_schema), campaign_id),
+    )
+    return {"status": "ok", "campaign_id": campaign_id, "column_schema": data.column_schema}
 
 
 @router.get("/api/campaigns/{campaign_id}/leads")

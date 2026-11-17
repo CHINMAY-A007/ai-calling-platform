@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request, HTTPException, UploadFile, File, Depends
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from loguru import logger
 
 from core.auth import get_current_user, get_current_user_optional, _decode_jwt
@@ -1297,23 +1297,116 @@ class VobizUpdate(BaseModel):
     from_number: str
     public_url: str
 
+@router.get("/api/settings/vobiz")
+async def get_vobiz_settings(request: Request):
+    role = _role_from_request(request)
+    state = get_state(role)
+    vobiz_config = dict(state.get("vobiz", {}) or {})
+    from core.encryption import mask_secret
+    raw_token = vobiz_config.get("auth_token", "")
+    masked_token = mask_secret(raw_token)
+    return {
+        "role": role,
+        "auth_id": vobiz_config.get("auth_id", ""),
+        "auth_token": masked_token,
+        "auth_token_masked": masked_token,
+        "from_number": vobiz_config.get("from_number", ""),
+        "public_url": vobiz_config.get("public_url", ""),
+        "is_configured": bool(vobiz_config.get("auth_id") and raw_token),
+    }
+
 @router.post("/api/settings/vobiz")
 async def update_vobiz(data: VobizUpdate, request: Request):
     role = _role_from_request(request)
     state = get_state(role)
-    vobiz_config = state.get("vobiz", {})
+    vobiz_config = dict(state.get("vobiz", {}) or {})
+    new_token = (data.auth_token or "").strip()
+    # If client submitted masked token placeholder, retain existing token
+    if "•" in new_token or "****" in new_token:
+        new_token = vobiz_config.get("auth_token", "")
     vobiz_config.update({
         "auth_id": data.auth_id,
-        "auth_token": data.auth_token,
+        "auth_token": new_token,
         "from_number": data.from_number,
         "public_url": data.public_url
     })
     save_role_state(role, vobiz_config=vobiz_config)
     return {"status": "ok"}
 
+
+_MANUAL_IDEMPOTENCY_CACHE: dict[str, float] = {}
+
+
+@router.get("/api/roles/{role}/variables")
+async def get_role_variables(role: str, request: Request):
+    norm_role = normalize_console_role(role)
+    st = get_state(norm_role)
+    prompt_text = str(st.get("prompt") or "")
+    if not prompt_text.strip():
+        try:
+            from prompts.priya import get_role_prompt_text
+            prompt_text = get_role_prompt_text(norm_role)
+        except Exception:
+            pass
+    greeting_text = str(st.get("greeting_text") or "")
+    prompt_parts = dict(st.get("prompt_parts") or {})
+    parts_text = " ".join(
+        str(v)
+        for k, v in prompt_parts.items()
+        if k not in ("history", "version", "published") and v
+    )
+
+    combined = f"{prompt_text} {greeting_text} {parts_text}"
+    found = re.findall(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", combined)
+
+    # Also detect variables listed in prompt_parts['variables']
+    if prompt_parts.get("variables"):
+        var_lines = str(prompt_parts["variables"]).split("\n")
+        for line in var_lines:
+            line_str = line.strip()
+            if line_str.startswith("- "):
+                v_name = line_str[2:].strip().replace(" ", "_")
+                if re.match(r"^[a-zA-Z0-9_]+$", v_name):
+                    found.append(v_name)
+
+    unique_keys = list(dict.fromkeys(found))
+
+    base_vars = [
+        {"key": "callee_name", "label": "Full Name", "required": True, "type": "text", "default": ""},
+        {"key": "to", "label": "Phone Number", "required": True, "type": "tel", "default": ""},
+        {"key": "address", "label": "Address / Location", "required": False, "type": "text", "default": ""},
+    ]
+
+    ignore_keys = {
+        "name", "phone", "first_name", "last_name", "salutation", "title",
+        "salutation_gj", "salutation_hi", "address", "callee_name", "to",
+        "phone_number", "contact_number", "caller_name", "role", "id"
+    }
+    custom_vars = []
+    for k in unique_keys:
+        k_lower = k.lower().strip()
+        if k_lower in ignore_keys:
+            continue
+        label = k.replace("_", " ").title()
+        custom_vars.append({
+            "key": k,
+            "label": label,
+            "required": False,
+            "type": "text",
+            "default": "",
+        })
+
+    return {
+        "role": norm_role,
+        "base_variables": base_vars,
+        "custom_variables": custom_vars,
+        "all_variables": base_vars + custom_vars,
+    }
+
+
 class ManualCallReq(BaseModel):
     to: str
-    callee_name: str
+    callee_name: str = ""
     title: str = "Mr."
     from_number: str = ""
     model_name: str = ""
@@ -1321,6 +1414,9 @@ class ManualCallReq(BaseModel):
     vehicle_name: str = ""
     expiry_date: str = ""
     address: str = ""
+    variables: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str = ""
+
 
 @router.post("/api/manual/call")
 async def manual_call(
@@ -1332,25 +1428,54 @@ async def manual_call(
     state = get_state(role)
     vobiz_config = state.get("vobiz", {})
 
+    # Idempotency check to prevent duplicate dial attempts
+    idem_key = (
+        (data.idempotency_key or "").strip()
+        or request.headers.get("Idempotency-Key", "").strip()
+        or request.headers.get("X-Idempotency-Key", "").strip()
+    )
+    if idem_key:
+        now_ts = time.time()
+        for k in list(_MANUAL_IDEMPOTENCY_CACHE.keys()):
+            if now_ts - _MANUAL_IDEMPOTENCY_CACHE[k] > 60.0:
+                _MANUAL_IDEMPOTENCY_CACHE.pop(k, None)
+        if idem_key in _MANUAL_IDEMPOTENCY_CACHE:
+            raise HTTPException(409, "A call with this idempotency key was recently placed. Please wait a moment.")
+        _MANUAL_IDEMPOTENCY_CACHE[idem_key] = now_ts
+        data.idempotency_key = idem_key
+
     auth_id, auth_token, from_number, v_base = resolve_vobiz_credentials(role, vobiz_config)
 
     # Operator may explicitly pick the outbound line for this call; otherwise
     # use the role's selected line (round-robin across the configured set).
     requested_from = (data.from_number or "").strip()
     if requested_from:
-        import re as _re
-        from core.outbound_numbers import get_all_env_outbound_numbers, _cli_same_number
+        from core.outbound_numbers import (
+            get_all_env_outbound_numbers,
+            get_configured_outbound_numbers,
+            _cli_same_number,
+        )
 
-        allowed = get_all_env_outbound_numbers()
-        match = next((n for n in allowed if _cli_same_number(n, requested_from)), "")
+        authorized_numbers = list(get_all_env_outbound_numbers())
+        role_numbers = get_configured_outbound_numbers(role, vobiz_config)
+        for num in role_numbers:
+            if num and num not in authorized_numbers:
+                authorized_numbers.append(num)
+        if vobiz_config.get("from_number"):
+            fn = str(vobiz_config.get("from_number")).strip()
+            if fn and fn not in authorized_numbers:
+                authorized_numbers.append(fn)
+        for num in vobiz_config.get("phone_numbers", []):
+            sn = str(num).strip()
+            if sn and sn not in authorized_numbers:
+                authorized_numbers.append(sn)
+
+        match = next((n for n in authorized_numbers if _cli_same_number(n, requested_from)), "")
         if match:
             from_number = match
-            logger.info("Manual call: using operator-selected line {} for {}", from_number, role)
-        elif len(_re.sub(r"\D", "", requested_from)) >= 10:
-            from_number = requested_from
-            logger.info("Manual call: using custom line {} for {}", from_number, role)
+            logger.info("Manual call: using authorized operator-selected line {} for {}", from_number, role)
         else:
-            logger.warning("Manual call: invalid requested line {} — falling back to auto", requested_from)
+            raise HTTPException(400, f"Caller ID '{requested_from}' is not authorized. Please select from configured account numbers.")
     elif role in ("sales_1", "sales_2"):
         from core.worker import get_next_phone_number
         from_number = get_next_phone_number(role, vobiz_config)
@@ -1426,6 +1551,14 @@ async def manual_call(
         val = data.address.strip()
         extra_fields["Address"] = val
         extra_fields["address"] = val
+
+    if data.variables and isinstance(data.variables, dict):
+        for vk, vv in data.variables.items():
+            if vv is not None and str(vv).strip():
+                val_str = str(vv).strip()
+                extra_fields[vk] = val_str
+                extra_fields[vk.lower()] = val_str
+                extra_fields[vk.replace(" ", "_")] = val_str
 
     manual_row: dict = {
         "_role": role,

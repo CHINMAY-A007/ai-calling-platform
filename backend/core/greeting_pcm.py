@@ -35,19 +35,39 @@ def greeting_pcm_paths(role: str, variant: str = "") -> tuple[Path, Path]:
     return base / f"{stem}.pcm", base / f"{stem}.pcm.meta"
 
 
-def _greeting_meta_matches(meta: dict, text: str) -> bool:
-    """If meta has text_hash, require it to match current greeting text."""
+def _greeting_meta_matches(meta: dict, text: str, voice: str = "") -> bool:
+    """If meta has text_hash or voice, require both to match current greeting text and voice."""
     want = _text_hash(text)
-    if not want:
-        return True
-    stored = str(meta.get("text_hash") or "").strip()
-    if not stored:
-        # Legacy capture with no recorded hash — we cannot prove this PCM
-        # matches the currently configured greeting, so treat it as stale and
-        # regenerate. (Previously this returned True, so an old/wrong greeting
-        # recording such as a leftover "busy" line played forever.)
-        return False
-    return stored == want
+    if want:
+        stored = str(meta.get("text_hash") or "").strip()
+        if not stored or stored != want:
+            return False
+    if voice:
+        stored_voice = str(meta.get("voice") or "").strip().lower()
+        want_voice = voice.strip().lower()
+        if stored_voice and want_voice and stored_voice != want_voice:
+            return False
+    return True
+
+
+def clear_all_greeting_caches() -> None:
+    """Delete all cached greeting files across all roles to ensure voice switch takes effect immediately."""
+    try:
+        base = _greetings_base_dir()
+        if base.exists():
+            for p in base.glob("greeting_*.pcm*"):
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
+        from core.state import _CAMPAIGN_DATA
+        for camp_id, data in list(_CAMPAIGN_DATA.items()):
+            if isinstance(data, dict):
+                data.pop("opening_pcm", None)
+                data.pop("opening_voice", None)
+        logger.info("Cleared all greeting PCM and meta caches")
+    except Exception as e:
+        logger.warning("clear_all_greeting_caches failed: {}", e)
 
 
 def load_recorded_greeting_pcm(
@@ -55,29 +75,36 @@ def load_recorded_greeting_pcm(
     variant: str = "",
     *,
     greeting_text: str = "",
+    voice: str = "",
 ) -> Optional[Tuple[bytes, int]]:
-    """Read ``greeting_{role}[_variant].pcm`` if present and (optionally) text still matches."""
+    """Read ``greeting_{role}[_variant].pcm`` if present and (optionally) text and voice still match."""
     path, meta_path = greeting_pcm_paths(role, variant)
     if not path.is_file() or path.stat().st_size == 0:
         return None
+    if not voice:
+        try:
+            from core.storage import get_live_voice
+            voice = get_live_voice(role)
+        except Exception:
+            voice = ""
     meta: dict = {}
     if meta_path.is_file():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
         except Exception as exc:
             logger.warning("Invalid greeting meta {}: {}", meta_path, exc)
-    matches = _greeting_meta_matches(meta, greeting_text)
+    matches = _greeting_meta_matches(meta, greeting_text, voice=voice)
     if not matches and role:
         try:
             from core.state import resolved_greeting_text
             template_text = resolved_greeting_text(role)
             if template_text:
-                matches = _greeting_meta_matches(meta, template_text)
+                matches = _greeting_meta_matches(meta, template_text, voice=voice)
         except Exception as err:
             logger.warning("Failed to check template text hash in load_recorded_greeting_pcm: {}", err)
     if greeting_text.strip() and not matches:
         logger.info(
-            "Greeting text changed for role={} (stored source={}), ignoring stale cached PCM.",
+            "Greeting text or voice changed for role={} (stored source={}), ignoring stale cached PCM.",
             role,
             meta.get("source"),
         )
@@ -185,9 +212,9 @@ async def _generate_and_cache_greeting(role: str, text: str, voice: str) -> Opti
         return None
 
 
-def _load_cached_greeting(role: str, text: str) -> Optional[Tuple[bytes, int]]:
+def _load_cached_greeting(role: str, text: str, voice: str = "") -> Optional[Tuple[bytes, int]]:
     """Prefer on-disk ``greeting_{role}.pcm``, then ``_latest`` cache."""
-    on_disk = load_recorded_greeting_pcm(role, greeting_text=text)
+    on_disk = load_recorded_greeting_pcm(role, greeting_text=text, voice=voice)
     if on_disk:
         return on_disk
 
@@ -198,8 +225,8 @@ def _load_cached_greeting(role: str, text: str) -> Optional[Tuple[bytes, int]]:
             return None
         with open(meta_path, encoding="utf-8") as f:
             meta = json.load(f)
-        if not _greeting_meta_matches(meta, text):
-            logger.info("Greeting text changed for {}, will regenerate", role)
+        if not _greeting_meta_matches(meta, text, voice=voice):
+            logger.info("Greeting text or voice changed for {}, will regenerate", role)
             return None
         with open(cache_path, "rb") as f:
             pcm = f.read()
@@ -222,7 +249,7 @@ async def prewarm_opening(call_id: str, text: str, voice: str, *, allow_generate
         if call_id in _CAMPAIGN_DATA:
             role = _CAMPAIGN_DATA[call_id].get("_role", "sales_1")
 
-        cached = _load_cached_greeting(role, text)
+        cached = _load_cached_greeting(role, text, voice=voice)
         if cached:
             pcm, sr = cached
             if call_id in _CAMPAIGN_DATA:

@@ -60,7 +60,29 @@ class Settings:
     )
 
     # Gemini API — Google AI Studio key (speech & text)
-    gemini_api_key: str = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+    _gemini_api_key: str = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+
+    @property
+    def gemini_api_key(self) -> str:
+        """Dynamically resolve and decrypt Gemini API key from DB app_settings or env."""
+        try:
+            from core.storage import get_app_setting
+            from core.encryption import decrypt_secret
+            val = get_app_setting("gemini_api_key")
+            if val and val.strip():
+                dec = decrypt_secret(val).strip()
+                if dec:
+                    return dec
+        except Exception:
+            pass
+        raw = self._gemini_api_key or (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+        if raw.startswith("enc:v1:"):
+            try:
+                from core.encryption import decrypt_secret
+                return decrypt_secret(raw).strip()
+            except Exception:
+                return raw
+        return raw
     # Post-call transcript analysis (SQLite / manual-call modal + campaign summaries).
     # Default: hosted Gemma 4 — 26B MoE instruct (REST generateContent). Override with GEMINI_CALL_ANALYSIS_MODEL.
     gemini_call_analysis_model: str = os.getenv(
@@ -169,6 +191,10 @@ class Settings:
     background_music_enabled: bool = _b("BACKGROUND_MUSIC_ENABLED", False)
     background_music_path: str = os.getenv("BACKGROUND_MUSIC_PATH", "").strip()
     background_music_volume: float = float(os.getenv("BACKGROUND_MUSIC_VOLUME", "0"))
+
+    # Telephony Credential Encryption
+    telephony_encryption_key: str = os.getenv("TELEPHONY_ENCRYPTION_KEY", "").strip()
+    telephony_encryption_keys: str = os.getenv("TELEPHONY_ENCRYPTION_KEYS", "").strip()
 
     # Vobiz Telephony — Global Fallback
     vobiz_auth_id: str = os.getenv("VOBIZ_AUTH_ID", "").strip()

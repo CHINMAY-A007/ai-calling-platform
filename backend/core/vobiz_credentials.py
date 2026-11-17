@@ -118,10 +118,16 @@ def resolve_vobiz_credentials(
         if bfrm:
             auth_id = str(vc.get("auth_id") or settings.vobiz_auth_id or "").strip()
             auth_token = str(vc.get("auth_token") or settings.vobiz_auth_token or "").strip()
+            if auth_token:
+                from core.encryption import decrypt_secret
+                auth_token = decrypt_secret(auth_token)
             if auth_id and auth_token:
                 return auth_id, auth_token, bfrm, public_url
 
     auth_id = str(vc.get("auth_id") or settings.vobiz_auth_id or "").strip()
     auth_token = str(vc.get("auth_token") or settings.vobiz_auth_token or "").strip()
+    if auth_token:
+        from core.encryption import decrypt_secret
+        auth_token = decrypt_secret(auth_token)
     from_number = resolve_outbound_from_number(role, vc)
     return auth_id, auth_token, from_number, public_url

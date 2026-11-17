@@ -19,13 +19,10 @@ from config import settings
 
 
 def _role_voice(role: str) -> str:
-    """Pick the live voice for a role (mirrors vobiz_bridge._resolve_session_context)."""
+    """Pick the live voice for a role (DB app_settings first, then role env, then global fallback)."""
     try:
-        if role == "sales_2" and (settings.gemini_live_voice_sales_2 or "").strip():
-            return settings.gemini_live_voice_sales_2.strip()
-        if role == "sales_1" and (settings.gemini_live_voice_sales_1 or "").strip():
-            return settings.gemini_live_voice_sales_1.strip()
-        return (settings.gemini_live_voice or "Leda").strip()
+        from core.storage import get_live_voice
+        return get_live_voice(role)
     except Exception:
         return "Leda"
 

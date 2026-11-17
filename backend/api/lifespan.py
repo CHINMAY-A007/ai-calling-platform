@@ -141,6 +141,8 @@ async def lifespan(app: FastAPI):
         if task and not task.done():
             task.cancel()
             logger.info("Cancelled task for {}", role)
-    await close_vobiz_client()
+    res = close_vobiz_client()
+    if inspect.isawaitable(res):
+        await res
     close_db()
     logger.info("Shutdown complete")
