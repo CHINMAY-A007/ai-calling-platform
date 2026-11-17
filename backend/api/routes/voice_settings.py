@@ -170,9 +170,15 @@ async def post_settings_voices_refresh(request: Request):
     return {"status": "ok", "message": "Re-recording all voices."}
 
 
+def _reject_bad_voice_id(voice_id: str) -> None:
+    if not voice_id or "/" in voice_id or "\\" in voice_id or ".." in voice_id:
+        raise HTTPException(status_code=403, detail="Invalid voice id")
+
+
 @router.get("/api/settings/voice-samples/{voice_id}/play")
 async def play_voice_sample(voice_id: str, request: Request):
     """Stream audio sample clip for a voice (supports audio/wav and audio/mpeg)."""
+    _reject_bad_voice_id(voice_id)
     voice_clean = voice_id.strip()
     clips_dir = _get_clips_dir()
 
