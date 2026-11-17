@@ -256,11 +256,11 @@ def _incoming_call_row_to_summary(row: dict) -> dict:
 
 def _incoming_call_detail_response(row: dict) -> dict:
     from core.worker import _read_transcript_jsonl
+    from core.call_outcome import enrich_call_outcome
 
     role = row["role"]
     log_id = row.get("log_id") or row.get("camp_id") or ""
     raw = _read_transcript_jsonl(role, log_id) if log_id else ""
-    readable, line_list = _readable_transcript_lines(raw)
     aj: dict = {}
     try:
         if (row.get("analysis_json") or "").strip():
@@ -269,11 +269,6 @@ def _incoming_call_detail_response(row: dict) -> dict:
                 aj = parsed
     except Exception:
         aj = {}
-    # Fall back to the post-call analysis transcript when no JSONL live
-    # transcript exists (WS-bridged calls store it only in analysis_json).
-    if not readable and (aj.get("transcript") or "").strip():
-        readable = str(aj["transcript"]).strip()
-        line_list = [{"speaker": "All", "text": readable}]
     recording_available = False
     vobiz_uuid_in = (row.get("vobiz_call_uuid") or "").strip()
     db_rec_url_in = (row.get("recording_url") or "").strip()
@@ -294,7 +289,7 @@ def _incoming_call_detail_response(row: dict) -> dict:
             "emotion_rationale": row.get("emotion_rationale"),
             "emotion_confidence": row.get("emotion_confidence"),
         }
-    return {
+    resp = {
         "id": row["id"],
         "role": row["role"],
         "camp_id": row["camp_id"],
@@ -302,30 +297,29 @@ def _incoming_call_detail_response(row: dict) -> dict:
         "caller_name": row["caller_name"],
         "callee_name": row.get("caller_name") or "",
         "lead_name": row.get("caller_name") or "",
+        "name": row.get("caller_name") or "Unknown",
+        "phone": row.get("from_phone") or "",
         "status": row["status"],
+        "outcome": row["status"],
+        "direction": "Inbound",
+        "call_type": "incoming",
         "started_at": row.get("started_at"),
         "ended_at": row.get("ended_at"),
         "duration_sec": row.get("duration_sec"),
         "log_id": log_id,
         "transcript_raw": raw,
-        "transcript_readable": readable,
-        "transcript_lines": line_list,
         "summary": aj.get("summary")
         or row.get("summary")
         or ((row.get("error") or "") if (row.get("status") or "") == "failed" else "")
         or "",
         "disposition": aj.get("disposition") or row.get("disposition") or "",
         "next_steps": aj.get("next_steps") or row.get("next_steps") or "",
-        "emotion_label": aj.get("emotion_label") or row.get("emotion_label") or "",
-        "emotion_rationale": aj.get("emotion_rationale") or row.get("emotion_rationale") or "",
-        "emotion_confidence": aj.get("emotion_confidence", row.get("emotion_confidence")),
-        "recommended_actions": _recommended_actions_from_analysis(aj),
-        "rating": aj.get("rating"),
         "analysis": aj,
         "error": row.get("error") or "",
         "recording_available": recording_available,
         "recording_url": f"/api/vobiz/recordings/lookup/{vobiz_uuid_in or log_id}/stream" if recording_available else "",
     }
+    return enrich_call_outcome(resp, raw_transcript_override=raw)
 
 
 def _pcm_s16le_to_wav(pcm: bytes, sample_rate: int) -> bytes:
