@@ -73,6 +73,8 @@ class CompanyRequest(BaseModel):
 @limiter.limit("10/minute")
 async def signup(request: Request, data: SignUpRequest):
     """Create a tenant and its first owner."""
+    if os.getenv("SIGNUP_DISABLED", "").strip().lower() in ("1", "true", "yes", "on"):
+        raise HTTPException(status_code=403, detail="Sign-up is disabled on this deployment")
     email = (data.email or "").strip().lower()
     company = (data.company or "").strip()
     if not email or "@" not in email:
