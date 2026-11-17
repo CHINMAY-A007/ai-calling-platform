@@ -1620,6 +1620,27 @@ async def api_preview_voice(request: Request):
     import struct
     import math
 
+    # Prefer the real pre-recorded clip for this voice (generated offline) so
+    # the preview plays the actual voice instead of a synthesized tone.
+    try:
+        m_file = FRONTEND_DIR / "static" / "audio" / "voices" / "manifest.json"
+        if m_file.is_file():
+            m_data = json.loads(m_file.read_text(encoding="utf-8"))
+            for v_entry in m_data.get("voices", []):
+                if (v_entry.get("id") or "").strip().lower() == voice.lower():
+                    clip_name = (v_entry.get("clip") or "").strip()
+                    clip_file = FRONTEND_DIR / "static" / "audio" / "voices" / clip_name
+                    if clip_name and "/" not in clip_name and "\\" not in clip_name and ".." not in clip_name and clip_file.is_file():
+                        return {
+                            "status": "ok",
+                            "voice": voice,
+                            "audio_url": f"/static/audio/voices/{clip_name}",
+                            "duration": v_entry.get("duration_sec"),
+                            "source": "clip",
+                        }
+    except Exception:
+        pass
+
     preview_dir = FRONTEND_DIR / "static" / "audio" / "previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
     voice_slug = re.sub(r'[^a-zA-Z0-9_-]', '_', voice.lower())
