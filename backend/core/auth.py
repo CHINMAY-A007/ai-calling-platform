@@ -108,6 +108,19 @@ _VALID_USERS = {
 }
 
 
+# Deployment override: replace the built-in operator logins with env-provided
+# credentials so a protected deployment never accepts the committed passwords.
+_operator_email = os.getenv("OPERATOR_EMAIL", "").strip().lower()
+_operator_hash = os.getenv("OPERATOR_PASSWORD_HASH", "").strip()
+if _operator_email and _operator_hash:
+    _VALID_USERS = {
+        _operator_email: {
+            "password_hash": _operator_hash.encode("utf-8"),
+            "role": (os.getenv("OPERATOR_ROLE", "sales_1").strip() or "sales_1"),
+        }
+    }
+
+
 
 def dashboard_role_for_token(email: str | None, jwt_role: str | None) -> str:
     """Canonical console dataset role for this login.
