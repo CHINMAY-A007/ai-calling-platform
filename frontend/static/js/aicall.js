@@ -283,6 +283,9 @@
   }
 
   function getSentimentInfo(emotion) {
+    if (emotion && typeof emotion === 'object') {
+      emotion = emotion.label || emotion.sentiment || emotion.name || 'Neutral';
+    }
     var emo = String(emotion || 'Neutral').trim();
     var lower = emo.toLowerCase();
     if (lower.indexOf('satisf') >= 0 || lower.indexOf('happ') >= 0 || lower.indexOf('pos') >= 0 || lower.indexOf('excit') >= 0) {
@@ -366,8 +369,8 @@
   }
 
   function calcShareOfVoice(rawTranscript, explicit) {
-    if (explicit && explicit.assistant !== undefined) {
-      var a = Math.round(Number(explicit.assistant));
+    if (explicit && (explicit.assistant !== undefined || explicit.assistant_pct !== undefined)) {
+      var a = Math.round(Number(explicit.assistant !== undefined ? explicit.assistant : explicit.assistant_pct));
       return { assistant: a, prospect: Math.max(0, 100 - a) };
     }
     var turns = parseTranscriptTurns(rawTranscript);
