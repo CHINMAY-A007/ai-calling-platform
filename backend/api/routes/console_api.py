@@ -1697,7 +1697,7 @@ async def manual_calls_recent(
 
 @router.get("/api/manual/calls/{call_id}")
 async def manual_call_detail(
-    call_id: int,
+    call_id: str,
     request: Request,
     _user: dict = Depends(get_current_user),
 ):
@@ -1706,7 +1706,12 @@ async def manual_call_detail(
     )
     from core.storage import get_manual_call_by_id
 
-    row = await get_manual_call_by_id(call_id)
+    try:
+        call_num = int(re.sub(r"\D", "", str(call_id)))
+    except ValueError:
+        raise HTTPException(400, "Invalid call_id")
+
+    row = await get_manual_call_by_id(call_num)
     if not row or row.get("role") != role:
         raise HTTPException(404, "Manual call not found")
     return _manual_call_detail_response(row)
@@ -1831,7 +1836,7 @@ async def incoming_calls_recent(
 
 @router.get("/api/incoming/calls/{call_id}")
 async def incoming_call_detail(
-    call_id: int,
+    call_id: str,
     request: Request,
     _user: dict = Depends(get_current_user),
 ):
@@ -1840,7 +1845,12 @@ async def incoming_call_detail(
     )
     from core.storage import get_incoming_call_by_id
 
-    row = await get_incoming_call_by_id(call_id)
+    try:
+        call_num = int(re.sub(r"\D", "", str(call_id)))
+    except ValueError:
+        raise HTTPException(400, "Invalid call_id")
+
+    row = await get_incoming_call_by_id(call_num)
     if not row or row.get("role") != role:
         raise HTTPException(404, "Incoming call not found")
     return _incoming_call_detail_response(row)
