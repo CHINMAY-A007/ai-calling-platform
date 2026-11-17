@@ -665,7 +665,7 @@ async def _run_gemini_live(
         transcript = []
 
     api_key = (settings.gemini_api_key or "").strip()
-    model = (settings.gemini_live_model or "models/gemini-2.5-flash-live-preview").strip()
+    model = (settings.gemini_live_model or "models/gemini-3.8-flash").strip()
     if not api_key:
         logger.error("GEMINI_API_KEY not set — cannot run Gemini Live")
         return
@@ -1213,7 +1213,7 @@ async def check_gemini_credits() -> bool:
         for role in ("sales_1", "sales_2"):
             _push_once(role, "AI voice engine error", "GEMINI_API_KEY is not set.")
         return False
-    model = (settings.gemini_live_model or "models/gemini-2.5-flash-live-preview").strip()
+    model = (settings.gemini_live_model or "models/gemini-3.8-flash").strip()
     voice = (settings.gemini_live_voice or "Leda").strip()
     url = (
         "wss://generativelanguage.googleapis.com/ws/"

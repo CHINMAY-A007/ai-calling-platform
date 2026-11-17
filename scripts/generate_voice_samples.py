@@ -20,6 +20,7 @@ import math
 import os
 import re
 import struct
+import subprocess
 import sys
 import time
 import wave
@@ -29,6 +30,8 @@ from pathlib import Path
 # Add project root to sys.path so config/core can be imported if needed
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
+if not (REPO_ROOT / "frontend" / "static").is_dir() and (SCRIPT_DIR.parent.parent / "frontend" / "static").is_dir():
+    REPO_ROOT = SCRIPT_DIR.parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 if str(REPO_ROOT / "backend") not in sys.path:
@@ -107,6 +110,19 @@ def get_duration_from_text(text: str) -> float:
     return max(2.5, min(12.0, dur))
 
 
+def generate_silent_wav(file_path: Path, text: str, sample_rate: int = 24000) -> float:
+    """Write a truly silent WAV placeholder when every TTS path fails."""
+    duration = get_duration_from_text(text)
+    total_samples = int(sample_rate * duration)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(file_path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(b"\x00\x00" * total_samples)
+    return duration
+
+
 def generate_synthetic_pcm_wav(file_path: Path, text: str, voice_info: dict, sample_rate: int = 24000) -> float:
     """Synthesize clean 16-bit mono PCM WAV reflecting pitch, timbre, and duration."""
     duration = get_duration_from_text(text)
@@ -151,15 +167,93 @@ def generate_synthetic_pcm_wav(file_path: Path, text: str, voice_info: dict, sam
     return duration
 
 
+EDGE_VOICE_BY_GENDER = {
+    "female": "en-IN-NeerjaNeural",
+    "male": "en-IN-PrabhatNeural",
+}
+
+
+async def try_edge_tts(
+    voice_id: str, text: str, file_path: Path, voice_info: dict
+) -> tuple[bool, float, str | None]:
+    """Free real-speech fallback via Microsoft Edge neural TTS (no API key)."""
+    try:
+        import edge_tts
+    except ImportError:
+        return False, 0.0, "edge-tts not installed"
+    base_voice = EDGE_VOICE_BY_GENDER.get(voice_info.get("gender", "female"), "en-IN-NeerjaNeural")
+    base_f = float(voice_info.get("base_freq", 240.0))
+    pitch_hz = int(round((base_f - 215.0) / 6.0))
+    rate_pct = int(round(240.0 - base_f) / 12)
+    try:
+        mp3_path = file_path.with_suffix(".edge.mp3")
+        communicate = edge_tts.Communicate(
+            text,
+            base_voice,
+            rate=f"{rate_pct:+d}%",
+            pitch=f"{pitch_hz:+d}Hz",
+        )
+        await communicate.save(str(mp3_path))
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(mp3_path), "-ar", "24000", "-ac", "1", str(file_path)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        mp3_path.unlink(missing_ok=True)
+        with wave.open(str(file_path), "rb") as w:
+            dur = round(w.getnframes() / float(w.getframerate()), 2)
+        return True, dur, None
+    except Exception as e:
+        return False, 0.0, str(e)[:200]
+
+
 async def try_live_recording(voice_id: str, text: str, file_path: Path) -> tuple[bool, float, str | None]:
-    """Attempt Gemini Live WebSocket recording if API key is present."""
+    """Attempt Gemini Live WebSocket recording using multiple model candidates.
+
+    Model priority: GEMINI_LIVE_MODEL env → gemini-3.8-flash → gemini-3.1-flash-lite.
+    Falls back to google-genai REST SDK if WebSocket fails for all models.
+    """
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         return False, 0.0, "GEMINI_API_KEY not configured"
 
+    # Build ordered model list: env override first, then 3.8 → 3.1
+    env_model = os.getenv("GEMINI_LIVE_MODEL", "").strip()
+    model_candidates = []
+    if env_model:
+        model_candidates.append(env_model)
+    for m in ["models/gemini-3.8-flash", "models/gemini-3.1-flash-lite"]:
+        if m not in model_candidates:
+            model_candidates.append(m)
+
+    last_err = ""
+
+    # --- Strategy 1: WebSocket Live API ---
+    for model in model_candidates:
+        ok, dur, err = await _try_ws_live(api_key, model, voice_id, text, file_path)
+        if ok:
+            return True, dur, None
+        last_err = f"[ws/{model}] {err}"
+        print(f"  WS {model}: {err}")
+
+    # --- Strategy 2: google-genai REST SDK (generateContent with audio) ---
+    ok, dur, err = await _try_rest_genai(api_key, model_candidates, voice_id, text, file_path)
+    if ok:
+        return True, dur, None
+    if err:
+        last_err += f" | [rest] {err}"
+
+    return False, 0.0, last_err
+
+
+async def _try_ws_live(
+    api_key: str, model: str, voice_id: str, text: str, file_path: Path
+) -> tuple[bool, float, str | None]:
+    """Single-model WebSocket Live attempt."""
     try:
         import websockets
-        model = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.0-flash-exp").strip()
+
         ws_url = (
             "wss://generativelanguage.googleapis.com/ws/"
             "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -183,11 +277,11 @@ async def try_live_recording(voice_id: str, text: str, file_path: Path) -> tuple
         audio_chunks: list[bytes] = []
         sample_rate = 24000
 
-        async with websockets.connect(ws_url, open_timeout=10, close_timeout=10) as ws:
+        async with websockets.connect(ws_url, open_timeout=15, close_timeout=10) as ws:
             await ws.send(json.dumps(setup))
-            init_resp = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            init_resp = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
             if "setupComplete" not in init_resp:
-                return False, 0.0, f"Setup rejected: {init_resp}"
+                return False, 0.0, f"Setup rejected: {json.dumps(init_resp)[:200]}"
 
             prompt_turn = {
                 "clientContent": {
@@ -198,7 +292,7 @@ async def try_live_recording(voice_id: str, text: str, file_path: Path) -> tuple
             await ws.send(json.dumps(prompt_turn))
 
             while True:
-                raw = await asyncio.wait_for(ws.recv(), timeout=12)
+                raw = await asyncio.wait_for(ws.recv(), timeout=20)
                 msg = json.loads(raw)
                 server = msg.get("serverContent") or {}
                 turn = server.get("modelTurn") or {}
@@ -220,6 +314,7 @@ async def try_live_recording(voice_id: str, text: str, file_path: Path) -> tuple
             all_pcm = b"".join(audio_chunks)
             total_samples = len(all_pcm) // 2
             dur = round(total_samples / sample_rate, 2)
+            file_path.parent.mkdir(parents=True, exist_ok=True)
             with wave.open(str(file_path), "wb") as wav:
                 wav.setnchannels(1)
                 wav.setsampwidth(2)
@@ -228,7 +323,63 @@ async def try_live_recording(voice_id: str, text: str, file_path: Path) -> tuple
             return True, dur, None
         return False, 0.0, "No audio data received"
     except Exception as e:
-        return False, 0.0, str(e)
+        return False, 0.0, str(e)[:200]
+
+
+async def _try_rest_genai(
+    api_key: str, model_candidates: list[str], voice_id: str, text: str, file_path: Path
+) -> tuple[bool, float, str | None]:
+    """Fallback: use google-genai REST SDK generateContent with audio response."""
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError:
+        return False, 0.0, "google-genai SDK not installed"
+
+    client = genai.Client(api_key=api_key)
+
+    for model in model_candidates:
+        # Strip 'models/' prefix for SDK if needed
+        model_id = model.replace("models/", "") if model.startswith("models/") else model
+        try:
+            response = client.models.generate_content(
+                model=model_id,
+                contents=f"Say exactly in a natural voice: {text}",
+                config=types.GenerateContentConfig(
+                    response_modalities=["AUDIO"],
+                ),
+            )
+            for part in response.candidates[0].content.parts:
+                if part.inline_data and part.inline_data.data:
+                    raw_audio = part.inline_data.data
+                    mime = part.inline_data.mime_type or ""
+                    # Decode audio — SDK may return raw bytes or base64
+                    if isinstance(raw_audio, str):
+                        raw_audio = base64.b64decode(raw_audio)
+
+                    sample_rate = 24000
+                    if "rate=" in mime:
+                        try:
+                            sample_rate = int(re.search(r"rate=(\d+)", mime).group(1))
+                        except Exception:
+                            pass
+
+                    total_samples = len(raw_audio) // 2
+                    dur = round(total_samples / sample_rate, 2)
+                    file_path.parent.mkdir(parents=True, exist_ok=True)
+                    with wave.open(str(file_path), "wb") as wav:
+                        wav.setnchannels(1)
+                        wav.setsampwidth(2)
+                        wav.setframerate(sample_rate)
+                        wav.writeframes(raw_audio)
+                    return True, dur, None
+            return False, 0.0, f"REST {model_id}: no audio in response"
+        except Exception as e:
+            err = str(e)[:150]
+            print(f"  REST {model_id}: {err}")
+            continue
+
+    return False, 0.0, "All REST models failed"
 
 
 def process_voices(
@@ -287,7 +438,7 @@ def process_voices(
             except Exception:
                 pass
 
-        # Try live websocket first
+        # Try Gemini Live recording (WebSocket → REST fallback)
         recorded_ok = False
         duration = 0.0
         err = None
@@ -298,11 +449,28 @@ def process_voices(
         except Exception as exc:
             err = str(exc)
 
-        # Fallback to high-quality synthetic tone
-        if not recorded_ok or duration < 2.0 or duration > 13.0:
-            duration = generate_synthetic_pcm_wav(clip_path, sample_text, c)
-            method = "synth"
-            err = None
+        if not recorded_ok:
+            # Gemini TTS failed (e.g. credits depleted). Fall back to real
+            # speech from Edge neural TTS so previews never play a synthetic
+            # tone. Only if that also fails do we write a silent placeholder.
+            gemini_err = err
+            try:
+                edge_ok, edge_dur, edge_err = asyncio.run(
+                    try_edge_tts(v_id, sample_text, clip_path, c)
+                )
+            except Exception as exc:
+                edge_ok, edge_dur, edge_err = False, 0.0, str(exc)[:200]
+            if edge_ok:
+                recorded_ok = True
+                duration = edge_dur
+                method = "edge-tts"
+                err = f"gemini failed ({gemini_err}); used edge-tts fallback"
+                print(f"  INFO: {v_id} used Edge TTS fallback ({edge_dur}s)")
+            else:
+                duration = generate_silent_wav(clip_path, sample_text)
+                method = "failed"
+                err = f"{gemini_err} | edge-tts: {edge_err}"
+                print(f"  WARNING: {v_id} could not record real speech: {err}")
 
         manifest_entries.append({
             "id": v_id,
@@ -315,7 +483,7 @@ def process_voices(
             "error": err,
         })
 
-    model_name = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-2.0-flash-exp")
+    model_name = os.getenv("GEMINI_LIVE_MODEL", "models/gemini-3.8-flash")
     manifest = {
         "model": model_name,
         "text": sample_text,

@@ -202,10 +202,15 @@ def classify_models(models: list[dict]) -> dict:
     text_trans = []
 
     s2s_ids = {
+        "models/gemini-3.8-flash",
+        "models/gemini-3.7-flash",
+        "models/gemini-3.6-flash",
+        "models/gemini-3.5-flash",
+        "models/gemini-3.1-flash-lite",
+        "models/gemini-omni-flash-preview",
+        "models/gemini-2.5-flash-native-audio-preview",
         "models/gemini-2.0-flash-exp",
         "models/gemini-2.0-flash-realtime-exp",
-        "models/gemini-3.1-flash-live-preview",
-        "models/gemini-2.5-flash-native-audio-preview",
         "models/gemini-2.0-flash-live-001",
     }
 
@@ -276,9 +281,9 @@ def classify_models(models: list[dict]) -> dict:
             added_s2s.add(m_id)
 
     standard_live = [
-        {"id": "models/gemini-2.0-flash-exp", "title": "Gemini 2.0 Flash Live", "latency": "<800ms Realtime", "recommended": True, "use": "Recommended speech-to-speech voice agent model"},
-        {"id": "models/gemini-2.0-flash-realtime-exp", "title": "Gemini 2.0 Flash Realtime", "latency": "<800ms Realtime", "recommended": False, "use": "Low latency bi-directional audio stream"},
-        {"id": "models/gemini-3.1-flash-live-preview", "title": "Gemini 3.1 Flash Live", "latency": "<800ms Realtime", "recommended": False, "use": "Next-gen speech-to-speech audio model"},
+        {"id": "models/gemini-3.8-flash", "title": "Gemini 3.8 Flash Live", "latency": "<800ms Realtime", "recommended": True, "use": "Latest speech-to-speech voice agent model"},
+        {"id": "models/gemini-3.1-flash-lite", "title": "Gemini 3.1 Flash Lite Live", "latency": "<800ms Realtime", "recommended": False, "use": "Lightweight low-cost voice agent model"},
+        {"id": "models/gemini-2.0-flash-exp", "title": "Gemini 2.0 Flash Live", "latency": "<800ms Realtime", "recommended": False, "use": "Legacy speech-to-speech voice agent model"},
     ]
     for sl in standard_live:
         if sl["id"] not in added_s2s:

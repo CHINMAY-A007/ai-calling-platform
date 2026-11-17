@@ -82,7 +82,7 @@
       { id: 'knowledge', label: 'Knowledge Base', icon: 'book' },
       { id: 'voice', label: 'Voice Settings', icon: 'headset' },
       { id: 'telephony', label: 'Telephony', icon: 'phone' },
-      { id: 'llm', label: 'LLM and Language', icon: 'lang' },
+      { id: 'llm', label: 'Language', icon: 'lang' },
       { id: 'mcp', label: 'MCP', icon: 'link' }
     ]},
     { group: 'System', items: [
@@ -3755,31 +3755,20 @@
       });
     }
   };
-  // ── llm and language ─────────────────────────────────────────────────────
+  // ── language ──────────────────────────────────────────────────────────────
   var LANG_LIST = ['English', 'Hindi', 'Gujarati', 'Marathi', 'Tamil', 'Telugu',
     'Kannada', 'Bengali', 'Punjabi', 'Malayalam', 'Urdu', 'Arabic', 'Spanish', 'French'];
 
   PAGES.llm = {
-    title: 'LLM & Model Architecture',
-    sub: 'Speech-to-Speech voice engines, low-cost analysis models, and multi-lingual voice overs',
+    title: 'Language',
+    sub: 'Multi-Lingual Mirroring — Primary Calling Language',
     render: function () {
-      return Promise.all([api('/api/llm/settings'), api('/api/llm/models')]).then(function (res) {
-        var s = res[0] || {};
-        var m = res[1] || {};
-        var models = m.models || [];
-        var rec = m.recommendations || {};
-        var cls = m.classifications || {};
-        var s2s = (cls.speech_to_speech || {}).models || [];
-        var voiceovers = (cls.speech_to_speech || {}).voiceovers || [
-          { id: 'Leda', name: 'Aditi', desc: 'Warm, authentic Indian cadence (Default)' },
-          { id: 'Aoede', name: 'Kavya', desc: 'Breezy, clear Indian accent' },
-          { id: 'Zephyr', name: 'Ishita', desc: 'Bright, enthusiastic, friendly tone' },
-          { id: 'Kore', name: 'Bhavana', desc: 'Gentle, soothing, patient customer service' },
-          { id: 'Puck', name: 'Arjun', desc: 'Energetic, persuasive, engaging sales' },
-          { id: 'Charon', name: 'Kabir', desc: 'Deep, reassuring, steady executive' },
-          { id: 'Fenrir', name: 'Rohan', desc: 'Resonant, authoritative, professional support' }
-        ];
-        var s2sLangs = (cls.speech_to_speech || {}).languages || [
+      return api('/api/llm/settings').then(function (s) {
+        s = s || {};
+        var mode = s.language_mode || 'mirror';
+        var allowed = (s.allowed_languages || '').split(',').filter(Boolean);
+
+        var s2sLangs = [
           { code: 'en-IN', label: 'Indian English (en-IN)' },
           { code: 'en-US', label: 'US English (en-US)' },
           { code: 'en-GB', label: 'British English (en-GB)' },
@@ -3789,251 +3778,61 @@
           { code: 'kn-IN', label: 'Kannada (kn-IN)' },
           { code: 'bn-IN', label: 'Bengali (bn-IN)' },
           { code: 'mr-IN', label: 'Marathi (mr-IN)' },
-          { code: 'es-ES', label: 'Spanish (es-ES)' }
+          { code: 'gu-IN', label: 'Gujarati (gu-IN)' },
+          { code: 'es-ES', label: 'Spanish (es-ES)' },
+          { code: 'fr-FR', label: 'French (fr-FR)' },
+          { code: 'de-DE', label: 'German (de-DE)' },
+          { code: 'ar-SA', label: 'Arabic (ar-SA)' }
         ];
-        var textModels = (cls.text_and_transcription || {}).models || [];
 
-        var keyPlaceholder = s.api_key_set
-          ? 'Key stored and encrypted (REDACTED). Enter new key to replace.'
-          : 'Paste your Gemini API key (Google AI Studio)';
+        var primaryLang = s.primary_language || 'en-IN';
 
-        var keyRow = '<div class="field"><label for="llm-key">Gemini API Key</label>' +
-          '<input class="input mono" id="llm-key" type="password" autocomplete="new-password" placeholder="' + esc(keyPlaceholder) + '">' +
-          '<div class="hint" style="display:flex;align-items:center;gap:6px;margin-top:6px">' +
-          icon('lock', 14) + ' <span>Stored with authenticated encryption at rest. Never exposed to browser or logs.</span></div></div>';
-
-        // 1. Speech-to-Speech Options
-        var liveOptions = '<option value="">Select Speech-to-Speech Model</option>' +
-          (s2s.length ? s2s : [
-            { id: 'models/gemini-2.0-flash-exp', title: 'Gemini 2.0 Flash Live (Sub-800ms) - Recommended' },
-            { id: 'models/gemini-2.0-flash-realtime-exp', title: 'Gemini 2.0 Flash Realtime' },
-            { id: 'models/gemini-3.1-flash-live-preview', title: 'Gemini 3.1 Flash Live Preview' }
-          ]).map(function (mod) {
-            var id = mod.id;
-            var isSel = (s.live_model === id) || (!s.live_model && id.indexOf('2.0-flash') >= 0);
-            return '<option value="' + esc(id) + '"' + (isSel ? ' selected' : '') + '>' +
-              esc(mod.title || id) + ' · ' + (mod.latency || '<800ms Realtime') + '</option>';
-          }).join('');
-
-        // Voice Over Options
-        var voiceOptions = voiceovers.map(function (v) {
-          var isSel = (s.voice || 'Leda').toLowerCase() === v.id.toLowerCase();
-          return '<option value="' + esc(v.id) + '"' + (isSel ? ' selected' : '') + '>' +
-            esc(v.name) + ' (' + esc(v.id) + ') — ' + esc(v.desc) + '</option>';
-        }).join('');
-
-        // 2. Transcription & Analysis Model Options (Low-cost & Fast)
-        var transOptions = '<option value="">Select Transcription Model</option>' +
-          (textModels.length ? textModels : [
-            { id: 'models/gemini-2.5-flash', title: 'Gemini 2.5 Flash', tier: 'Low Cost & Fast (Recommended)' },
-            { id: 'models/gemini-1.5-flash-8b', title: 'Gemini 1.5 Flash 8B', tier: 'Ultra Low Cost' },
-            { id: 'models/gemini-1.5-flash', title: 'Gemini 1.5 Flash', tier: 'Standard Fast' }
-          ]).map(function (tm) {
-            var isSel = (s.transcription_model === tm.id) || (!s.transcription_model && tm.id.indexOf('2.5-flash') >= 0);
-            return '<option value="' + esc(tm.id) + '"' + (isSel ? ' selected' : '') + '>' +
-              esc(tm.title || tm.id) + ' · ' + esc(tm.tier || 'Fast') + '</option>';
-          }).join('');
-
-        var analysisOptions = '<option value="">Select Analysis & QA Model</option>' +
-          (textModels.length ? textModels : [
-            { id: 'models/gemini-2.5-flash', title: 'Gemini 2.5 Flash', tier: 'Low Cost & Sub-second QA (Recommended)' },
-            { id: 'models/gemini-1.5-flash-8b', title: 'Gemini 1.5 Flash 8B', tier: 'Ultra Low Cost ($0.0375 / 1M)' },
-            { id: 'models/gemini-2.5-pro', title: 'Gemini 2.5 Pro', tier: 'Deep Reasoning & Audit' }
-          ]).map(function (am) {
-            var isSel = (s.analysis_model === am.id) || (!s.analysis_model && am.id.indexOf('2.5-flash') >= 0);
-            return '<option value="' + esc(am.id) + '"' + (isSel ? ' selected' : '') + '>' +
-              esc(am.title || am.id) + ' · ' + esc(am.tier || 'General') + '</option>';
-          }).join('');
-
-        var allowed = (s.allowed_languages || '').split(',').filter(Boolean);
-        var mode = s.language_mode || 'mirror';
-
-        return '<div class="grid-2">' +
-          // Column 1: API Key & Speech-to-Speech Engine
-          '<div style="display:flex;flex-direction:column;gap:16px">' +
-            '<div class="card">' +
-              '<div class="card-head">' +
-                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
-                  icon('key', 16) + ' <span>Gemini API Authentication</span></div>' +
-                '<div class="card-head-actions"><span class="badge ' + (s.api_key_set ? 'success' : '') + '">' +
-                  (s.api_key_set ? '✓ Encrypted & Configured' : 'No Key Stored') + '</span></div>' +
-              '</div>' +
-              keyRow +
-              '<div style="display:flex;gap:8px;margin-top:14px">' +
-                '<button class="btn" id="llm-test" style="flex:1">' + icon('check', 14) + ' Test Key &amp; Discover Models</button>' +
-                '<button class="btn secondary" id="llm-load">' + icon('refresh', 14) + ' Refresh Models</button>' +
-              '</div>' +
-              '<div id="llm-test-result" style="margin-top:12px"></div>' +
+        return '<div style="max-width:640px;margin:0 auto">' +
+          '<div class="card">' +
+            '<div class="card-head">' +
+              '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                icon('lang', 16) + ' <span>Multi-Lingual Mirroring</span></div>' +
             '</div>' +
 
-            '<div class="card">' +
-              '<div class="card-head">' +
-                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
-                  icon('phone', 16) + ' <span>1. Speech-to-Speech / Voice Engine</span></div>' +
-                '<div class="card-head-actions"><span class="badge subtle">Sub-800ms Realtime</span></div>' +
+            '<div class="field">' +
+              '<label for="lang-primary">Primary Calling Language</label>' +
+              '<div class="select-wrap"><select class="select" id="lang-primary">' +
+                s2sLangs.map(function (lang) {
+                  return '<option value="' + esc(lang.code) + '"' +
+                    (lang.code === primaryLang ? ' selected' : '') + '>' +
+                    esc(lang.label) + '</option>';
+                }).join('') +
+              '</select></div>' +
+              '<div class="hint">The language the AI agent speaks by default on every call.</div>' +
+            '</div>' +
+
+            '<div class="field">' +
+              '<label for="lang-mode">Language Detection Mode</label>' +
+              '<div class="select-wrap"><select class="select" id="lang-mode">' +
+                '<option value="mirror"' + (mode === 'mirror' ? ' selected' : '') + '>Mirror caller language automatically</option>' +
+                '<option value="fixed"' + (mode === 'fixed' ? ' selected' : '') + '>Fixed — always use primary language</option>' +
+              '</select></div>' +
+              '<div class="hint">Mirror: agent switches to caller\'s language. Fixed: always speaks in the primary language above.</div>' +
+            '</div>' +
+
+            '<div class="field">' +
+              '<label>Allowed Dialects &amp; Languages</label>' +
+              '<div class="chips" id="lang-chips">' +
+                LANG_LIST.map(function (l) {
+                  return '<button class="chip' + (allowed.indexOf(l) >= 0 ? ' on' : '') + '" data-lang="' + esc(l) + '">' + esc(l) + '</button>';
+                }).join('') +
               '</div>' +
-              '<div class="card-sub" style="margin-bottom:12px">Powers live bi-directional phone conversations via Gemini Live.</div>' +
-              '<div class="field">' +
-                '<label for="llm-live">Live Voice Model (Speech-to-Speech)</label>' +
-                '<div class="select-wrap"><select class="select" id="llm-live">' + liveOptions + '</select></div>' +
-                '<div class="hint">Recommended: Gemini 2.0 Flash Live for lowest voice turn latency.</div>' +
-              '</div>' +
-              '<div class="field">' +
-                '<label for="llm-voice">Default Voice Over Persona</label>' +
-                '<div class="select-wrap"><select class="select" id="llm-voice">' + voiceOptions + '</select></div>' +
-                '<div class="hint">Prebuilt Gemini Live voice with authentic Indian English cadence.</div>' +
-              '</div>' +
-              '<div class="field">' +
-                '<label for="llm-primary-lang">Primary Calling Language</label>' +
-                '<div class="select-wrap"><select class="select" id="llm-primary-lang">' +
-                  s2sLangs.map(function (lang) {
-                    return '<option value="' + esc(lang.code) + '"' + (lang.code === 'en-IN' ? ' selected' : '') + '>' + esc(lang.label) + '</option>';
-                  }).join('') +
-                '</select></div>' +
-              '</div>' +
+              '<div class="hint" style="margin-top:8px">Select every language the agent is permitted to mirror.</div>' +
+            '</div>' +
+
+            '<div style="margin-top:20px">' +
+              '<button class="btn" id="lang-save" style="width:100%">' + icon('check', 14) + ' Save Language Settings</button>' +
             '</div>' +
           '</div>' +
-
-          // Column 2: Transcription, Low-Cost QA & Multi-Lingual Settings
-          '<div style="display:flex;flex-direction:column;gap:16px">' +
-            '<div class="card">' +
-              '<div class="card-head">' +
-                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
-                  icon('cpu', 16) + ' <span>2. Transcription &amp; Low-Cost Analysis</span></div>' +
-                '<div class="card-head-actions"><span class="badge subtle">Fast &amp; Cost-Effective</span></div>' +
-              '</div>' +
-              '<div class="card-sub" style="margin-bottom:12px">Post-call transcription, sentiment scoring, QA audit, and summaries.</div>' +
-              '<div class="field">' +
-                '<label for="llm-trans">Speech-to-Text / Transcription Model</label>' +
-                '<div class="select-wrap"><select class="select" id="llm-trans">' + transOptions + '</select></div>' +
-                '<div class="hint">Converts recorded audio to high accuracy conversational text.</div>' +
-              '</div>' +
-              '<div class="field">' +
-                '<label for="llm-analysis">Post-Call Analysis &amp; QA Model</label>' +
-                '<div class="select-wrap"><select class="select" id="llm-analysis">' + analysisOptions + '</select></div>' +
-                '<div class="hint">Select Gemini 2.5 Flash for rapid low-cost analysis, or 1.5 Flash 8B for high-throughput batching.</div>' +
-              '</div>' +
-              '<div style="margin-top:16px">' +
-                '<button class="btn" id="llm-save" style="width:100%">' + icon('check', 14) + ' Save All Model &amp; Voice Settings</button>' +
-              '</div>' +
-            '</div>' +
-
-            '<div class="card">' +
-              '<div class="card-head">' +
-                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
-                  icon('lang', 16) + ' <span>Multi-Lingual Mirroring</span></div>' +
-                '<div class="card-head-actions">' +
-                  '<button class="btn secondary" id="llm-preview" style="font-size:12px;padding:4px 8px">Voice Studio &rarr;</button>' +
-                '</div>' +
-              '</div>' +
-              '<div class="field">' +
-                '<label for="llm-mode">Language Detection Mode</label>' +
-                '<div class="select-wrap"><select class="select" id="llm-mode">' +
-                  '<option value="mirror"' + (mode === 'mirror' ? ' selected' : '') + '>Mirror caller language automatically</option>' +
-                  '<option value="fixed"' + (mode === 'fixed' ? ' selected' : '') + '>Fixed language only</option>' +
-                '</select></div>' +
-              '</div>' +
-              '<div class="field">' +
-                '<label>Allowed Inbound/Outbound Dialects</label>' +
-                '<div class="chips" id="lang-chips">' +
-                  LANG_LIST.map(function (l) {
-                    return '<button class="chip' + (allowed.indexOf(l) >= 0 ? ' on' : '') + '" data-lang="' + esc(l) + '">' + esc(l) + '</button>';
-                  }).join('') +
-                '</div>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-
-        (models.length ? '<div class="card" style="margin-top:16px">' +
-          '<div class="card-head">' +
-            '<div class="card-title">Available Models on Configured Account (' + models.length + ')</div>' +
-            '<div class="card-head-actions"><span class="badge subtle">' + models.length + ' Available</span></div>' +
-          '</div>' +
-          '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
-            '<th>Model ID</th><th>Classification</th><th>Recommended Use</th><th class="n">Context Window</th>' +
-          '</tr></thead><tbody>' +
-          models.map(function (mod) {
-            var isS2S = mod.id.indexOf('live') >= 0 || mod.id.indexOf('2.0-flash') >= 0 || mod.id.indexOf('realtime') >= 0;
-            var isLowCost = mod.id.indexOf('8b') >= 0 || mod.id.indexOf('2.5-flash') >= 0 || mod.id.indexOf('lite') >= 0;
-            var tag = isS2S ? badge('Speech-to-Speech', 'primary') : (isLowCost ? badge('Low Cost', 'success') : badge('Standard', 'subtle'));
-            return '<tr>' +
-              '<td data-label="Model" class="mono font-semibold">' + esc(mod.id) + '</td>' +
-              '<td data-label="Classification">' + tag + ' ' + esc(mod.purpose || '') + '</td>' +
-              '<td data-label="Use">' + esc(mod.use || mod.description || '') + '</td>' +
-              '<td data-label="Context" class="n mono">' + (mod.input_token_limit ? (mod.input_token_limit / 1000).toFixed(0) + 'k tokens' : '—') + '</td>' +
-            '</tr>';
-          }).join('') +
-          '</tbody></table></div></div>' : '');
+        '</div>';
       });
     },
     after: function () {
-      var test = el('llm-test');
-      if (test) {
-        test.onclick = function () {
-          var key = (el('llm-key') || {}).value || '';
-          var host = el('llm-test-result');
-          host.innerHTML = '<p class="muted">Testing key and discovering models…</p>';
-          test.disabled = true;
-          api('/api/llm/test-key', { method: 'POST', body: { api_key: key.trim() } })
-            .then(function (d) {
-              host.innerHTML = '<div class="card" style="background:#EBFDF2;border-color:#C3F4D3;padding:12px;margin-bottom:8px">' +
-                '<div style="font-weight:600;color:#027A48;display:flex;align-items:center;gap:6px">' +
-                icon('check', 16) + ' <span>Valid Key &mdash; ' + d.model_count + ' models available</span></div>' +
-                '<div class="muted" style="font-size:12px;margin-top:4px">Speech-to-Speech &amp; Low-Cost Analysis models successfully discovered.</div></div>';
-              toast('API Key is valid and active (' + d.model_count + ' models discovered)', 'success');
-              if (d.models && d.models.length) {
-                setTimeout(function () { go('llm'); }, 1200);
-              }
-            })
-            .catch(function (e) {
-              host.innerHTML = '<div class="card" style="background:#FDECEA;border-color:#F7D6D2;padding:12px;margin-bottom:8px">' +
-                '<div style="font-weight:600;color:#B42318;display:flex;align-items:center;gap:6px">' +
-                icon('alert', 16) + ' <span>Verification Failed</span></div>' +
-                '<div class="muted" style="font-size:12px;margin-top:4px">' + esc(String(e.message || e)) + '</div></div>';
-              toast(String(e.message || e), 'danger');
-            })
-            .finally(function () { test.disabled = false; });
-        };
-      }
-      var load = el('llm-load');
-      if (load) {
-        load.onclick = function () {
-          load.disabled = true;
-          api('/api/llm/models')
-            .then(function (d) {
-              toast(d.models && d.models.length ? (d.models.length + ' models loaded') : 'Models refreshed', 'success');
-              go('llm');
-            })
-            .catch(function (e) { toast(String(e.message || e), 'danger'); })
-            .finally(function () { load.disabled = false; });
-        };
-      }
-      var save = el('llm-save');
-      if (save) {
-        save.onclick = function () {
-          var chosen = Array.prototype.slice.call(el('lang-chips').querySelectorAll('.chip.on'))
-            .map(function (c) { return c.getAttribute('data-lang'); });
-          var keyVal = (el('llm-key') || {}).value || '';
-          api('/api/llm/settings', {
-            method: 'POST',
-            body: {
-              api_key: keyVal.trim() || undefined,
-              live_model: el('llm-live').value,
-              transcription_model: el('llm-trans').value,
-              analysis_model: el('llm-analysis').value,
-              voice: el('llm-voice').value,
-              language_mode: el('llm-mode').value,
-              allowed_languages: chosen.join(',')
-            }
-          }).then(function () {
-            toast('Model & Voice architecture saved securely', 'success');
-            go('llm');
-          }).catch(function (e) {
-            toast(String(e.message || e), 'danger');
-          });
-        };
-      }
       var chips = el('lang-chips');
       if (chips) {
         chips.addEventListener('click', function (e) {
@@ -4042,9 +3841,28 @@
           c.classList.toggle('on');
         });
       }
-      var preview = el('llm-preview');
-      if (preview) {
-        preview.onclick = function () { go('voice'); };
+      var save = el('lang-save');
+      if (save) {
+        save.onclick = function () {
+          var chosen = Array.prototype.slice.call(el('lang-chips').querySelectorAll('.chip.on'))
+            .map(function (c) { return c.getAttribute('data-lang'); });
+          var primaryLang = el('lang-primary').value;
+          var mode = el('lang-mode').value;
+          save.disabled = true;
+          api('/api/llm/settings', {
+            method: 'POST',
+            body: {
+              primary_language: primaryLang,
+              language_mode: mode,
+              allowed_languages: chosen.join(',')
+            }
+          }).then(function () {
+            toast('Language settings saved', 'success');
+            go('llm');
+          }).catch(function (e) {
+            toast(String(e.message || e), 'danger');
+          }).finally(function () { save.disabled = false; });
+        };
       }
     }
   };
