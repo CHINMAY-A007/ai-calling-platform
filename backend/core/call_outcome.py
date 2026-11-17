@@ -296,9 +296,10 @@ def build_qa_rating(
     if rating_raw is not None:
         try:
             r = float(rating_raw)
-            if r > 5.0:
-                r = r / 2.0  # Scale 1-10 down to 1-5
-            rating_num = max(1, min(5, int(round(r))))
+            if r > 0:
+                if r > 5.0:
+                    r = r / 2.0  # Scale 1-10 down to 1-5
+                rating_num = max(1, min(5, int(round(r))))
         except Exception:
             pass
 
@@ -342,10 +343,14 @@ def build_recommended_actions(
     duration_disp: str = "",
     disposition: str = "",
     qa_rating: int = 4,
+    qa_score: Optional[int] = None,
     emotion_label: str = "Neutral",
     suggested_action: Optional[dict[str, str]] = None,
+    **kwargs: Any,
 ) -> list[str]:
     """Generate clean list of actionable bullet strings for Call Outcome view."""
+    if qa_score is not None:
+        qa_rating = qa_score
     bullets: list[str] = []
 
     if isinstance(raw_actions, list):
@@ -393,12 +398,17 @@ def enrich_call_outcome(call_dict: dict[str, Any], raw_transcript_override: str 
             an = {}
 
     # Extract core properties
+    status_str = out.get("status") or out.get("outcome") or ""
+    out["status"] = status_str
+    out["outcome"] = status_str
     disposition = (
         out.get("intent")
         or out.get("disposition")
         or an.get("disposition")
         or ""
     )
+    out["disposition"] = disposition
+    out["intent"] = disposition or out.get("intent") or ""
     duration_sec = float(out.get("duration_sec") or 0.0)
     duration_disp = out.get("duration") or ("%dm %02ds" % divmod(int(duration_sec), 60) if duration_sec > 0 else "—")
     phone = out.get("phone") or out.get("to_phone") or out.get("from_phone") or ""
