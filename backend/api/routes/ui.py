@@ -104,6 +104,14 @@ async def serve_login_alias():
     return await html_whitelisted_file("login.html")
 
 
+@router.get("/signin")
+@router.get("/signup")
+@router.get("/forgot")
+async def serve_signin_alias():
+    """Auth page aliases (the console redirects 401s to /signin)."""
+    return await html_whitelisted_file("auth.html")
+
+
 @router.get("/auth")
 @router.get("/auth.html")
 async def serve_auth_alias():
