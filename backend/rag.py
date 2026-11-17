@@ -298,8 +298,14 @@ def get_rag_store() -> RagStore:
 
 
 def index_role_rag(role: str, text: str, chunk_chars: int = 900) -> int:
-    """Rebuild the chunk index for one role. Returns number of chunks stored."""
-    return get_rag_store().build_role_index(role, text, chunk_chars=chunk_chars)
+    """Rebuild the chunk and graph index for one role. Returns number of chunks stored."""
+    try:
+        from core.graph_rag import build_graph
+
+        res = build_graph(role, text)
+        return int(res.get("chunks", 0))
+    except Exception:
+        return get_rag_store().build_role_index(role, text, chunk_chars=chunk_chars)
 
 
 def rag_context_for_role(role: str, query_text: str) -> str:
@@ -349,7 +355,9 @@ def rag_context_for_role(role: str, query_text: str) -> str:
     return format_references(items)
 
 
-def query_role_chunks(role: str, query_text: str) -> list[dict[str, str]]:
+def query_role_chunks(
+    role: str, query_text: str, top_k: int | None = None
+) -> list[dict[str, str]]:
     """Raw top-k chunk list for one role (UI preview / debugging).
 
     Never raises; returns ``[]`` when RAG is disabled or nothing matches.
@@ -359,10 +367,11 @@ def query_role_chunks(role: str, query_text: str) -> list[dict[str, str]]:
 
         if not getattr(settings, "rag_enabled", True):
             return []
-        top_k = int(getattr(settings, "rag_top_k", 4))
+        if top_k is None:
+            top_k = int(getattr(settings, "rag_top_k", 4))
         max_chars = int(getattr(settings, "rag_max_context_chars", 3600))
     except Exception:
-        top_k, max_chars = 4, 3600
+        top_k, max_chars = (top_k or 4), 3600
     try:
         return get_rag_store().query_role(
             role, query_text or "", top_k=top_k, max_chars=max_chars

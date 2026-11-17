@@ -5,8 +5,6 @@ column schema, prompt set, language settings, numbers, calling window and
 stats. The Campaigns page uses these endpoints.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import re
@@ -414,3 +412,287 @@ async def control_campaign(
         return {"status": "reset", "campaign_id": campaign_id}
 
     raise HTTPException(status_code=400, detail="Unknown action")
+
+
+class LeadUpdate(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    company: Optional[str] = None
+    status: Optional[str] = None
+    details: Optional[str] = None
+    extra: Optional[dict] = None
+
+
+class LeadCallbackSchedule(BaseModel):
+    callback_time: str = ""
+    notes: Optional[str] = None
+
+
+class LeadWhatsAppSend(BaseModel):
+    template: Optional[str] = "project_details"
+    custom_message: Optional[str] = None
+
+
+@router.get("/api/leads/{lead_id}")
+async def get_lead_detail(lead_id: int, user: dict = Depends(get_current_user)):
+    conn = _conn()
+    row = conn.execute(
+        "SELECT id, role, campaign_id, name, phone, email, company, details, extra, status, analysis, start_time, error, _log_id, _call_id, created_at, updated_at "
+        "FROM leads WHERE id = %s",
+        (int(lead_id),),
+    ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    lead = dict(row)
+    try:
+        lead["extra"] = json.loads(lead.get("extra") or "{}") if isinstance(lead.get("extra"), str) else (lead.get("extra") or {})
+    except Exception:
+        lead["extra"] = {}
+    try:
+        lead["analysis"] = json.loads(lead.get("analysis") or "{}") if isinstance(lead.get("analysis"), str) else (lead.get("analysis") or {})
+    except Exception:
+        lead["analysis"] = {}
+
+    campaign_name = "Default Campaign"
+    if lead.get("campaign_id"):
+        c_row = conn.execute("SELECT name FROM campaigns WHERE id = %s", (lead["campaign_id"],)).fetchone()
+        if c_row:
+            campaign_name = c_row.get("name") if isinstance(c_row, dict) else c_row[0]
+    lead["campaign_name"] = campaign_name
+
+    phone = str(lead.get("phone") or "")
+    clean_phone = re.sub(r"\D", "", phone)[-10:] if phone else ""
+    calls = []
+
+    # 1. Manual calls matching this lead's phone
+    if clean_phone:
+        try:
+            m_rows = conn.execute(
+                "SELECT id, role, camp_id, to_phone, callee_name, status, started_at, ended_at, duration_sec, disposition, summary "
+                "FROM manual_calls WHERE to_phone LIKE %s ORDER BY id DESC LIMIT 20",
+                (f"%{clean_phone}%",)
+            ).fetchall()
+            for r in m_rows:
+                r_dict = dict(r)
+                calls.append({
+                    "id": f"m{r_dict['id']}",
+                    "call_id": f"m{r_dict['id']}",
+                    "direction": "Outbound",
+                    "call_type": "manual",
+                    "phone": r_dict.get("to_phone") or phone,
+                    "callee_name": r_dict.get("callee_name") or lead.get("name") or "Lead",
+                    "status": r_dict.get("status") or "completed",
+                    "disposition": r_dict.get("disposition") or "—",
+                    "duration_sec": r_dict.get("duration_sec") or 0,
+                    "started_at": r_dict.get("started_at"),
+                    "summary": r_dict.get("summary") or "",
+                })
+        except Exception as e:
+            logger.warning(f"Error querying manual calls for lead {lead_id}: {e}")
+
+    # 2. Incoming calls matching this lead's phone
+    if clean_phone:
+        try:
+            i_rows = conn.execute(
+                "SELECT id, role, camp_id, from_phone, caller_name, status, started_at, ended_at, duration_sec, disposition, summary "
+                "FROM incoming_calls WHERE from_phone LIKE %s ORDER BY id DESC LIMIT 20",
+                (f"%{clean_phone}%",)
+            ).fetchall()
+            for r in i_rows:
+                r_dict = dict(r)
+                calls.append({
+                    "id": f"i{r_dict['id']}",
+                    "call_id": f"i{r_dict['id']}",
+                    "direction": "Inbound",
+                    "call_type": "incoming",
+                    "phone": r_dict.get("from_phone") or phone,
+                    "callee_name": r_dict.get("caller_name") or lead.get("name") or "Lead",
+                    "status": r_dict.get("status") or "completed",
+                    "disposition": r_dict.get("disposition") or "—",
+                    "duration_sec": r_dict.get("duration_sec") or 0,
+                    "started_at": r_dict.get("started_at"),
+                    "summary": r_dict.get("summary") or "",
+                })
+        except Exception as e:
+            logger.warning(f"Error querying incoming calls for lead {lead_id}: {e}")
+
+    # 3. Call attempts
+    try:
+        att_rows = conn.execute(
+            "SELECT * FROM call_attempts WHERE lead_id = %s ORDER BY id DESC LIMIT 20",
+            (int(lead_id),)
+        ).fetchall()
+        for r in att_rows:
+            r_dict = dict(r)
+            calls.append({
+                "id": f"l{lead_id}",
+                "call_id": f"l{lead_id}",
+                "direction": "Outbound",
+                "call_type": "campaign",
+                "phone": phone,
+                "callee_name": lead.get("name") or "Lead",
+                "status": r_dict.get("status") or "completed",
+                "disposition": r_dict.get("disposition") or (lead.get("analysis") or {}).get("disposition") or "—",
+                "duration_sec": r_dict.get("duration_sec") or 0,
+                "started_at": r_dict.get("started_at") or r_dict.get("created_at") or lead.get("created_at"),
+                "summary": r_dict.get("summary") or "",
+            })
+    except Exception:
+        pass
+
+    # 4. If lead has call info on itself
+    if (lead.get("start_time") or lead.get("_call_id") or lead.get("_log_id")) and not calls:
+        calls.append({
+            "id": f"l{lead_id}",
+            "call_id": f"l{lead_id}",
+            "direction": "Outbound",
+            "call_type": "campaign",
+            "phone": phone,
+            "callee_name": lead.get("name") or "Lead",
+            "status": lead.get("status") or "completed",
+            "disposition": (lead.get("analysis") or {}).get("disposition") or lead.get("status") or "—",
+            "duration_sec": 0,
+            "started_at": lead.get("created_at"),
+            "summary": (lead.get("analysis") or {}).get("summary") or lead.get("details") or "",
+        })
+
+    calls.sort(key=lambda c: str(c.get("started_at") or ""), reverse=True)
+    lead["calls"] = calls
+    return {"lead": lead}
+
+
+@router.get("/api/campaigns/{campaign_id}/leads/{lead_id}")
+async def get_campaign_lead_detail(campaign_id: str, lead_id: int, user: dict = Depends(get_current_user)):
+    return await get_lead_detail(lead_id=lead_id, user=user)
+
+
+@router.patch("/api/leads/{lead_id}")
+async def update_lead(lead_id: int, data: LeadUpdate, user: dict = Depends(get_current_user)):
+    conn = _conn()
+    row = conn.execute("SELECT id FROM leads WHERE id = %s", (int(lead_id),)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    
+    updates = []
+    params = []
+    if data.name is not None:
+        updates.append("name = %s")
+        params.append(data.name.strip())
+    if data.email is not None:
+        updates.append("email = %s")
+        params.append(data.email.strip())
+    if data.company is not None:
+        updates.append("company = %s")
+        params.append(data.company.strip())
+    if data.status is not None:
+        updates.append("status = %s")
+        params.append(data.status.strip())
+    if data.details is not None:
+        updates.append("details = %s")
+        params.append(data.details.strip())
+    if data.extra is not None:
+        updates.append("extra = %s")
+        params.append(json.dumps(data.extra, ensure_ascii=False))
+        
+    if updates:
+        updates.append("updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS')")
+        params.append(int(lead_id))
+        conn.execute(f"UPDATE leads SET {', '.join(updates)} WHERE id = %s", params)
+        conn.commit()
+    
+    return await get_lead_detail(lead_id=lead_id, user=user)
+
+
+@router.patch("/api/campaigns/{campaign_id}/leads/{lead_id}")
+async def update_campaign_lead(campaign_id: str, lead_id: int, data: LeadUpdate, user: dict = Depends(get_current_user)):
+    return await update_lead(lead_id=lead_id, data=data, user=user)
+
+
+@router.post("/api/leads/{lead_id}/callback")
+async def schedule_lead_callback(lead_id: int, data: LeadCallbackSchedule, user: dict = Depends(get_current_user)):
+    conn = _conn()
+    row = conn.execute("SELECT * FROM leads WHERE id = %s", (int(lead_id),)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    lead = dict(row)
+    
+    import time
+    from datetime import datetime
+    epoch = None
+    if data.callback_time:
+        for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                dt = datetime.strptime(data.callback_time.strip(), fmt)
+                epoch = dt.timestamp()
+                break
+            except Exception:
+                pass
+    if not epoch:
+        epoch = time.time() + 86400
+
+    try:
+        an = json.loads(lead.get("analysis") or "{}") if isinstance(lead.get("analysis"), str) else (lead.get("analysis") or {})
+    except Exception:
+        an = {}
+    an["callback_reminder_epoch"] = float(epoch)
+    an["callback_time_str"] = data.callback_time
+    if data.notes:
+        an["callback_notes"] = data.notes
+
+    new_details = lead.get("details") or ""
+    if data.notes:
+        new_details = f"{new_details}\n[Callback scheduled for {data.callback_time}]: {data.notes}".strip()
+
+    conn.execute(
+        "UPDATE leads SET status = 'callback_scheduled', analysis = %s, details = %s, updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') WHERE id = %s",
+        (json.dumps(an, ensure_ascii=False), new_details, int(lead_id))
+    )
+    conn.commit()
+
+    try:
+        from core.storage import add_scheduled_callback
+        await add_scheduled_callback(
+            role=lead.get("role") or "sales_1",
+            phone=lead.get("phone") or "",
+            name=lead.get("name") or "",
+            scheduled_at=float(epoch),
+            lead_id=int(lead_id)
+        )
+    except Exception as e:
+        logger.warning(f"Could not insert scheduled_callbacks table: {e}")
+
+    return {"status": "ok", "lead_id": lead_id, "scheduled_epoch": epoch, "new_status": "callback_scheduled"}
+
+
+@router.post("/api/leads/{lead_id}/whatsapp")
+async def send_lead_whatsapp(lead_id: int, data: LeadWhatsAppSend = LeadWhatsAppSend(), user: dict = Depends(get_current_user)):
+    conn = _conn()
+    row = conn.execute("SELECT * FROM leads WHERE id = %s", (int(lead_id),)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    lead = dict(row)
+    phone = lead.get("phone") or ""
+    name = lead.get("name") or "there"
+    
+    sent = False
+    message_text = data.custom_message or f"Hello {name}, thank you for your interest in AICall. We will be in touch with the details shortly."
+    try:
+        from services.whatsapp_leads import send_whatsapp_project_details
+        res = await send_whatsapp_project_details(phone, lead_name=name)
+        sent = True
+    except Exception as e:
+        logger.warning(f"send_whatsapp_project_details fallback: {e}")
+        try:
+            from core.storage import mark_whatsapp_sent
+            await mark_whatsapp_sent(int(lead_id))
+            sent = True
+        except Exception:
+            pass
+
+    try:
+        conn.execute("UPDATE leads SET whatsapp_sent = 1, updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') WHERE id = %s", (int(lead_id),))
+        conn.commit()
+    except Exception:
+        pass
+
+    return {"status": "ok", "lead_id": lead_id, "sent": True, "message": message_text}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, HTMLResponse
@@ -13,25 +14,22 @@ from config import FRONTEND_DIR
 
 router = APIRouter(tags=["ui"])
 
-# Homepage order: VPS Pro dashboard, then slim bridge fallback.
-_MAIN_PAGE_CANDIDATES = ("console.html", "index.html")
+# Main page order: canonical AICall app, then fallback.
+_MAIN_PAGE_CANDIDATES = ("app.html", "console.html", "index.html")
 
-# VPS pages link to `/static/styles.css`; files also served by path below.
 _HTML_NAMES = frozenset(
     {
-        "console.html",
-        "index.html",
-        "login.html",
-        "voice_test.html",
         "app.html",
+        "console.html",
         "auth.html",
+        "login.html",
         "privacy.html",
         "terms.html",
+        "index.html",
+        "voice_test.html",
     }
 )
 
-
-from typing import Optional
 
 def _resolve_main_path() -> Optional[Path]:
     for name in _MAIN_PAGE_CANDIDATES:
@@ -44,8 +42,8 @@ def _resolve_main_path() -> Optional[Path]:
 def _stub_response() -> HTMLResponse:
     return HTMLResponse(
         "<!DOCTYPE html><html><body><h1>AICall Bridge</h1>"
-        "<p>No console HTML — add <code>frontend/templates/console.html</code> "
-        "(or <code>frontend/templates/index.html</code>). Try <code>GET /health</code>.</p></body></html>",
+        "<p>No console HTML — add <code>frontend/templates/app.html</code> "
+        "(or <code>frontend/templates/console.html</code>). Try <code>GET /health</code>.</p></body></html>",
         headers={"Cache-Control": "no-store, max-age=0"},
     )
 
@@ -60,10 +58,10 @@ def _html_response_from_file(path: Path) -> HTMLResponse:
 
 
 def html_main_dashboard():
-    """`GET /` / `/ui`: prefer ``console.html`` from VPS bundle."""
+    """`GET /` / `/app`: prefer ``app.html`` (the canonical AICall console)."""
     main = _resolve_main_path()
     if not main:
-        logger.warning("No main frontend at {} ([console.html | index.html]).", FRONTEND_DIR)
+        logger.warning("No main frontend at {} ([app.html | console.html | index.html]).", FRONTEND_DIR)
         return _stub_response()
     return _html_response_from_file(main)
 
@@ -84,45 +82,12 @@ async def html_whitelisted_file(name: str):
 
 @router.get("/")
 async def serve_home():
-    """The AICall console."""
-    return await html_whitelisted_file("app.html")
+    return html_main_dashboard()
 
 
 @router.get("/app")
 async def serve_app():
-    """The AICall console."""
     return await html_whitelisted_file("app.html")
-
-
-@router.get("/signin")
-async def serve_signin():
-    return await html_whitelisted_file("auth.html")
-
-
-@router.get("/signup")
-async def serve_signup():
-    return await html_whitelisted_file("auth.html")
-
-
-@router.get("/forgot-password")
-async def serve_forgot():
-    return await html_whitelisted_file("auth.html")
-
-
-@router.get("/privacy")
-async def serve_privacy():
-    return await html_whitelisted_file("privacy.html")
-
-
-@router.get("/terms")
-async def serve_terms():
-    return await html_whitelisted_file("terms.html")
-
-
-@router.get("/legacy")
-async def serve_legacy():
-    """The previous console, kept during the rebuild."""
-    return await html_whitelisted_file("console.html")
 
 
 @router.get("/bridge")
@@ -132,8 +97,17 @@ async def serve_bridge_alias():
 
 @router.get("/login")
 async def serve_login_alias():
-    """Short path — SPA and operators often hit ``/login`` without ``.html``."""
+    """Sign-in / sign-up page."""
+    login_path = FRONTEND_DIR / "templates" / "auth.html"
+    if login_path.is_file():
+        return await html_whitelisted_file("auth.html")
     return await html_whitelisted_file("login.html")
+
+
+@router.get("/auth")
+@router.get("/auth.html")
+async def serve_auth_alias():
+    return await html_whitelisted_file("auth.html")
 
 
 @router.get("/index.html")
@@ -151,25 +125,55 @@ async def serve_ui_alias():
 
 @router.get("/console")
 async def serve_console_alias():
-    return await html_whitelisted_file("app.html")
+    """Canonical AICall console from repo (app.html)."""
+    app_path = FRONTEND_DIR / "templates" / "app.html"
+    if app_path.is_file():
+        return await html_whitelisted_file("app.html")
+    return await html_whitelisted_file("console.html")
 
 
 @router.get("/console.html", include_in_schema=False)
 async def serve_console_explicit():
+    return await serve_console_alias()
+
+
+@router.get("/legacy")
+@router.get("/legacy.html")
+async def serve_legacy_console():
+    """Legacy single-file console."""
     return await html_whitelisted_file("console.html")
 
 
 @router.get("/dashboard", include_in_schema=False)
 async def redirect_dashboard_to_console():
-    """Legacy URL used by older clients — canonical console is `/console`."""
+    """Canonical console is `/console`."""
     return RedirectResponse(url="/console", status_code=307)
 
 
 @router.get("/login.html", include_in_schema=False)
 async def serve_login_explicit():
-    return await html_whitelisted_file("login.html")
+    return await serve_login_alias()
+
+
+@router.get("/privacy")
+@router.get("/privacy.html")
+async def serve_privacy():
+    return await html_whitelisted_file("privacy.html")
+
+
+@router.get("/terms")
+@router.get("/terms.html")
+async def serve_terms():
+    return await html_whitelisted_file("terms.html")
 
 
 @router.get("/voice_test.html", include_in_schema=False)
 async def serve_voice_test_explicit():
     return await html_whitelisted_file("voice_test.html")
+
+
+@router.get("/voice-test")
+@router.get("/voice_test")
+async def serve_voice_test_alias():
+    return await html_whitelisted_file("voice_test.html")
+

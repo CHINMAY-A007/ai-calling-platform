@@ -323,11 +323,48 @@ async def vobiz_ws_endpoint(
 
 
 @router.post("/vobiz/incoming")
+@router.get("/vobiz/incoming")
 async def vobiz_incoming(request: Request):
     """
     Vobiz Application answer URL for incoming calls.
     Called when someone dials one of our phone numbers.
     """
+    # Verify inbound webhook signature / token if configured
+    webhook_secret = getattr(settings, "inbound_webhook_secret", "").strip()
+    if webhook_secret:
+        token_hdr = (
+            request.headers.get("X-Vobiz-Signature")
+            or request.headers.get("X-Auth-Token")
+            or request.headers.get("X-Webhook-Secret")
+            or request.query_params.get("token", "")
+        ).strip()
+        vobiz_token = getattr(settings, "vobiz_auth_token", "").strip()
+        if token_hdr and token_hdr != webhook_secret and token_hdr != vobiz_token:
+            logger.warning("Inbound webhook authentication failed: invalid token")
+            return Response(
+                content='<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="busy"/></Response>',
+                media_type="application/xml",
+                status_code=401,
+            )
+
+    # Check global combined concurrency limit (3 calls across inbound & outbound combined)
+    from core.state import is_system_at_call_capacity
+    if is_system_at_call_capacity():
+        logger.info("System at full concurrency limit (3 calls). Playing polite busy message and hanging up.")
+        return Response(
+            content=(
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<Response>\n'
+                '    <Speak voice="woman" language="en-IN">'
+                'Thank you for calling. All our agents are currently busy assisting other callers. '
+                'Please call back shortly. Have a good day.'
+                '</Speak>\n'
+                '    <Hangup/>\n'
+                '</Response>'
+            ),
+            media_type="application/xml",
+        )
+
     try:
         form = await request.form()
     except Exception:
@@ -421,9 +458,10 @@ async def vobiz_incoming(request: Request):
         "name": lead_name or "Unknown",
     }
     try:
-        from core.state import resolved_greeting_text
+        from core.state import resolved_inbound_greeting, resolved_greeting_text
 
-        _CAMPAIGN_DATA[camp_id]["greeting_text"] = (resolved_greeting_text(role) or "").strip()
+        inbound_gt = resolved_inbound_greeting(role)
+        _CAMPAIGN_DATA[camp_id]["greeting_text"] = (inbound_gt or resolved_greeting_text(role) or "").strip()
     except Exception:
         pass
     wss_url += f"?camp_id={quote(camp_id, safe='')}"

@@ -40,14 +40,19 @@ _STOP_WORDS = {
     "when", "where", "what", "which", "who", "whom", "how", "why", "there", "here",
     "call", "calls", "called", "calling", "customer", "customers", "lead", "leads",
     "number", "numbers", "phone", "time", "day", "days",
+    "get", "gets", "got", "getting", "please", "thank", "thanks", "hello", "hi", "hey",
+    "details", "information", "info", "per", "via", "about",
+    "located", "starting", "special", "available", "included", "ranging", "ready",
+    "move", "based", "confirm", "guide", "guided", "schedule", "scheduled",
+    "booked", "book", "keep", "replace", "suggested", "suggest", "overview", "process",
 }
 
 _ENTITY_RE = re.compile(
-    r"\b(?:[A-Z][A-Za-z0-9&'.\-]*(?:\s+[A-Z][A-Za-z0-9&'.\-]*){0,4})\b"
+    r"\b[A-Z][A-Za-z0-9&'\-]*(?:[ \t]+[A-Z][A-Za-z0-9&'\-]*){0,4}\b"
 )
 _MEASURE_RE = re.compile(
-    r"\b\d+(?:\.\d+)?\s*(?:%|percent|rupees?|rs\.?|inr|₹|lakh|lakhs|crore|crores|"
-    r"minutes?|mins?|hours?|hrs?|days?|months?|years?|km|kilometres?|kilometers?|sq\.?ft)\b",
+    r"\b(?:₹|rs\.?|inr)?\s*\d+(?:,\d+)*(?:\.\d+)?\s*(?:%|percent|rupees?|rs\.?|inr|₹|lakh|lakhs|crore|crores|"
+    r"minutes?|mins?|hours?|hrs?|days?|months?|years?|km|kilometres?|kilometers?|sq\.?\s*ft|bhk)\b",
     re.IGNORECASE,
 )
 _WORD_RE = re.compile(r"[a-z0-9][a-z0-9'\-]{1,}")
@@ -56,7 +61,10 @@ _WORD_RE = re.compile(r"[a-z0-9][a-z0-9'\-]{1,}")
 _SIGNAL_WORDS = {
     "renewal", "service", "vehicle", "savings", "price", "pricing", "warranty",
     "coverage", "policy", "claim", "booking", "appointment", "callback",
-    "property", "handover", "possession", "emi", "loan", "emi", "broker",
+    "property", "handover", "possession", "emi", "loan", "broker",
+    "discount", "offer", "amenities", "location", "locations", "maintenance",
+    "payment", "budget", "clubhouse", "carpet area", "penthouse",
+    "villa", "villas", "apartment", "apartments", "residence", "residences",
 }
 
 
@@ -117,33 +125,44 @@ def extract_entities(text: str) -> list[str]:
         return []
     found: dict[str, int] = {}
 
-    for match in _ENTITY_RE.finditer(text):
-        phrase = match.group(0).strip(" .,'&-")
-        if not phrase or len(phrase) < 3:
+    for line in text.splitlines():
+        line = line.strip().lstrip("#-* \t").strip()
+        if not line:
             continue
-        words = phrase.split()
-        if len(words) == 1:
-            word = words[0]
-            if word.lower() in _STOP_WORDS or len(word) < 3:
+        # Split on sentence boundaries so capitalized words across sentences don't merge
+        sentences = re.split(r"[\.\?\!]+(?:\s+|$)", line)
+        for sentence in sentences:
+            sentence = sentence.strip()
+            if not sentence:
                 continue
-            # A single capitalised word is an entity, a lowercase one is not
-            # unless it is a strong signal word.
-            if not word[0].isupper() and word.lower() not in _SIGNAL_WORDS:
-                continue
-        else:
-            if all(w.lower() in _STOP_WORDS for w in words):
-                continue
-        key = phrase.lower()
-        found[key] = found.get(key, 0) + 1
 
-    for match in _MEASURE_RE.finditer(text):
-        phrase = match.group(0).strip()
-        key = phrase.lower()
-        found[key] = found.get(key, 0) + 1
+            for match in _ENTITY_RE.finditer(sentence):
+                phrase = match.group(0).strip(" .,'&-")
+                if not phrase or len(phrase) < 3:
+                    continue
+                words = phrase.split()
+                if len(words) == 1:
+                    word = words[0]
+                    if word.lower() in _STOP_WORDS or len(word) < 3:
+                        continue
+                    # A single capitalised word is an entity, a lowercase one is not
+                    # unless it is a strong signal word.
+                    if not word[0].isupper() and word.lower() not in _SIGNAL_WORDS:
+                        continue
+                else:
+                    if all(w.lower() in _STOP_WORDS for w in words):
+                        continue
+                key = phrase.lower()
+                found[key] = found.get(key, 0) + 1
 
-    for word in _SIGNAL_WORDS:
-        if re.search(r"\b" + re.escape(word) + r"\w*", text, re.IGNORECASE):
-            found[word] = found.get(word, 0) + 1
+            for match in _MEASURE_RE.finditer(sentence):
+                phrase = match.group(0).strip()
+                key = phrase.lower()
+                found[key] = found.get(key, 0) + 1
+
+        for word in _SIGNAL_WORDS:
+            if re.search(r"\b" + re.escape(word) + r"\w*", line, re.IGNORECASE):
+                found[word] = found.get(word, 0) + 1
 
     return [name for name, _ in sorted(found.items(), key=lambda kv: -kv[1])]
 
@@ -159,15 +178,17 @@ def _chunks_of_role(conn: sqlite3.Connection, role: str) -> list[sqlite3.Row]:
 
 def build_graph(role: str, text: str = "") -> dict:
     """Build the entity graph for a role from its chunk index."""
-    from rag import index_role_rag
+    from rag import get_rag_store
 
-    conn = _connect()
-    _ensure_schema(conn)
+    store = get_rag_store()
     try:
-        chunk_count = index_role_rag(role, text)
+        chunk_count = store.build_role_index(role, text)
     except Exception as exc:
         logger.warning("GraphRAG could not index role={}: {}", role, exc)
         chunk_count = 0
+
+    conn = _connect()
+    _ensure_schema(conn)
 
     conn.execute("DELETE FROM graph_entities WHERE role = ?", (role,))
     conn.execute("DELETE FROM graph_edges WHERE role = ?", (role,))
@@ -177,12 +198,9 @@ def build_graph(role: str, text: str = "") -> dict:
     if not chunks:
         # The chunk index is empty, fall back to the raw text.
         if text:
-            from rag import _split_long_section, _split_heading_sections
+            from rag import _chunk_text
 
-            sections = _split_heading_sections(text)
-            pieces: list[str] = []
-            for _, body in sections:
-                pieces.extend(_split_long_section(body, 900, 180))
+            pieces = _chunk_text(text, 900, 180)
             chunks = [
                 {"id": i, "text": p} for i, p in enumerate(pieces)
             ]
@@ -267,7 +285,7 @@ def stats(role: str) -> dict:
         "entities": int(entity_total or 0),
         "edges": int(edge_total or 0),
         "built_at": float(row["built_at"]) if row else 0,
-        "has_graph": bool(entity_total),
+        "has_graph": bool(row and row["built_at"] and (entity_total > 0 or chunk_total == 0)),
     }
 
 
@@ -275,7 +293,7 @@ def _tokens(text: str) -> set[str]:
     return {w for w in _WORD_RE.findall((text or "").lower()) if len(w) > 2 and w not in _STOP_WORDS}
 
 
-def search(role: str, query: str, top_k: int = 4) -> list[dict]:
+def search(role: str, query: str, top_k: int = 6) -> list[dict]:
     """Graph aware retrieval: seeds, neighbours, then the chunks that hold them."""
     conn = _connect()
     _ensure_schema(conn)
@@ -313,24 +331,33 @@ def search(role: str, query: str, top_k: int = 4) -> list[dict]:
 
     try:
         chunk_rows = conn.execute(
-            "SELECT id, text, source FROM chunks WHERE source = ?", (role,)
+            "SELECT id, text, source FROM chunks WHERE source = ? ORDER BY id", (role,)
         ).fetchall()
     except sqlite3.Error:
         chunk_rows = []
 
+    # Pre-fetch all chunk-entity links for this role in one query
+    chunk_entities: dict[int, list[tuple[str, float]]] = {}
+    try:
+        for link_row in conn.execute(
+            "SELECT chunk_id, entity, weight FROM graph_chunks WHERE role = ?", (role,)
+        ).fetchall():
+            cid = int(link_row["chunk_id"])
+            chunk_entities.setdefault(cid, []).append((str(link_row["entity"]), float(link_row["weight"])))
+    except sqlite3.Error:
+        pass
+
+    conn.close()
+
     results: list[dict] = []
     for chunk in chunk_rows:
         chunk_id = int(chunk["id"])
-        links = conn.execute(
-            "SELECT entity, weight FROM graph_chunks WHERE role = ? AND chunk_id = ?",
-            (role, chunk_id),
-        ).fetchall()
+        links = chunk_entities.get(chunk_id, [])
         graph_score = 0.0
         matched: list[str] = []
-        for link in links:
-            entity = str(link["entity"])
+        for entity, weight in links:
             if entity in expanded:
-                graph_score += expanded[entity] * float(link["weight"])
+                graph_score += expanded[entity] * weight
                 matched.append(entity)
         chunk_tokens = _tokens(str(chunk["text"] or ""))
         word_score = len(chunk_tokens & tokens) / (len(tokens) or 1)
@@ -346,7 +373,7 @@ def search(role: str, query: str, top_k: int = 4) -> list[dict]:
                 "words": round(word_score, 4),
             }
         )
-    conn.close()
+
     results.sort(key=lambda item: -item["score"])
     if results:
         return results[:top_k]

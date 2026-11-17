@@ -5,8 +5,6 @@ off the console is open to anyone with the link. With it on, these endpoints
 are the way in, and every issued token carries the tenant id.
 """
 
-from __future__ import annotations
-
 import os
 from typing import Optional
 

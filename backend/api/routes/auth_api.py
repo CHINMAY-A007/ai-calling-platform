@@ -17,9 +17,9 @@ class LoginRequest(BaseModel):
     password: str
 
 @router.post("/api/login")
-@limiter.limit("60/minute")
+@limiter.limit("5/minute")
 async def login(request: Request, data: LoginRequest):
-    email = (data.email or "").strip().lower() or "operator@aicall.local"
+    email = (data.email or "").strip().lower()
     logger.info(f"Login attempt for: {email}")
     role = verify_password(email, data.password)
     if not role:

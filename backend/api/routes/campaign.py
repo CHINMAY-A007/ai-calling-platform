@@ -1,4 +1,4 @@
-"""Campaign management routes ??? SQLite-backed, production-ready."""
+﻿"""Campaign management routes ??? SQLite-backed, production-ready."""
 
 from __future__ import annotations
 
@@ -1125,7 +1125,7 @@ async def set_inter_call_gap(body: InterCallGapBody, request: Request):
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"Sellers, Buyers, RFQs, and AICall use a fixed {int(STRICT_CORE_GAP_SEC)}s pause "
+                    f"Sellers, Buyers, RFQs, and Demo use a fixed {int(STRICT_CORE_GAP_SEC)}s pause "
                     f"({int(STRICT_CORE_GAP_MIN_SEC)}???{int(STRICT_CORE_GAP_MAX_SEC)}s carrier safety); "
                     "it cannot be changed."
                 ),

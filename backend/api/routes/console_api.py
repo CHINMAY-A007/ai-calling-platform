@@ -355,7 +355,7 @@ async def get_tuning(request: Request):
     from prompts.priya import get_role_prompt_text, get_role_rag_source_text
 
     # Packaged files are first-run defaults for the built-in roles only.
-    # A dynamically created sandbox must start EMPTY (not a packaged script).
+    # A dynamically created sandbox must start EMPTY (not Lila/AICall).
     if role in ALL_CONSOLE_ROLES:
         file_prompt = get_role_prompt_text(role)
         file_rag = get_role_rag_source_text(role)
@@ -385,18 +385,39 @@ async def get_tuning(request: Request):
         "history": parts.get("history") or [],
     }
 
+    inbound_template = state.get("inbound_greeting_template") or "Hi, this is {agent_name} from {company_name}. May I know your name?"
+    agent_name = state.get("agent_name") or "Priya"
+    company_name = state.get("company_name") or "AICall"
+    prompts["inbound_greeting"] = parts.get("inbound_greeting") or inbound_template
+
+    # Surface any custom user-added prompt sections dynamically
+    _CORE_KEYS = {"system", "greeting", "inbound_greeting", "fallback", "escalation", "closing", "compliance", "variables", "version", "published", "history"}
+    custom_sections = []
+    for k, v in parts.items():
+        if k not in prompts and isinstance(v, str):
+            prompts[k] = v
+        if k not in _CORE_KEYS and isinstance(v, str):
+            custom_sections.append(k)
+
     return {
         "role": role,
         "prompt": prompt,
         "rag": rag,
         "greeting_text": greeting,
+        "inbound_greeting_template": inbound_template,
+        "agent_name": agent_name,
+        "company_name": company_name,
         "prompts": prompts,
+        "custom_sections": custom_sections,
     }
 
 class TuningUpdate(BaseModel):
     prompt: str = ""
     rag: str = ""
     greeting_text: str = ""
+    inbound_greeting_template: str = ""
+    agent_name: str = ""
+    company_name: str = ""
 
 @router.post("/api/tuning")
 async def update_tuning(data: TuningUpdate, request: Request):
@@ -420,7 +441,15 @@ async def update_tuning(data: TuningUpdate, request: Request):
         raise HTTPException(400, tuning_err)
 
     greeting_out = coerce_stored_greeting(role, data.greeting_text or "")
-    save_role_state(role, prompt=data.prompt, rag=data.rag, greeting_text=greeting_out)
+    save_role_state(
+        role,
+        prompt=data.prompt,
+        rag=data.rag,
+        greeting_text=greeting_out,
+        inbound_greeting_template=data.inbound_greeting_template or None,
+        agent_name=data.agent_name or None,
+        company_name=data.company_name or None,
+    )
     _verify_role_saved(role, prompt=data.prompt or "", rag=data.rag or "", greeting=greeting_out or "")
 
     # Keep prompt + KB files in sync — build_role_system_prompt() prefers non-empty DB,
@@ -459,8 +488,20 @@ class PromptFieldUpdate(BaseModel):
     value: str = ""
 
 
+class PromptSectionCreate(BaseModel):
+    field: str = ""
+    title: str = ""
+    content: str = ""
+    role: str = ""
+
+
+class PromptSectionDelete(BaseModel):
+    field: str = ""
+    role: str = ""
+
+
 _ALLOWED_PROMPT_FIELDS = frozenset(
-    {"system", "greeting", "fallback", "escalation", "closing", "compliance", "variables"}
+    {"system", "greeting", "inbound_greeting", "fallback", "escalation", "closing", "compliance", "variables"}
 )
 
 
@@ -471,9 +512,10 @@ async def update_prompt_field(data: PromptFieldUpdate, request: Request):
     if not is_console_role(role):
         raise HTTPException(400, f"Invalid role: {role}")
 
+    import re as _re
     field = (data.field or "").strip().lower()
-    if field not in _ALLOWED_PROMPT_FIELDS:
-        raise HTTPException(400, f"Unknown prompt field: {field}")
+    if not _re.match(r"^[a-zA-Z0-9_\-]{2,60}$", field):
+        raise HTTPException(400, f"Invalid prompt field: {field}. Must be 2-60 alphanumeric characters, underscores, or dashes.")
 
     state = get_state(role)
     try:
@@ -483,8 +525,6 @@ async def update_prompt_field(data: PromptFieldUpdate, request: Request):
     parts[field] = data.value or ""
 
     # Bump version + prepend a history entry (keep last 20).
-    import re as _re
-
     ver = str(parts.get("version") or "v3.2")
     m = _re.search(r"(\d+)$", ver)
     n = (int(m.group(1)) + 1) if m else 2
@@ -507,11 +547,18 @@ async def update_prompt_field(data: PromptFieldUpdate, request: Request):
     # System prompt and greeting are the two fields that feed the live call.
     prompt_val = data.value if field == "system" else None
     greeting_val = None
+    inbound_val = data.value if field == "inbound_greeting" else None
     if field == "greeting":
         from core.greeting_text_utils import coerce_stored_greeting
 
         greeting_val = coerce_stored_greeting(role, data.value)
-    save_role_state(role, prompt=prompt_val, greeting_text=greeting_val, prompt_parts=parts)
+    save_role_state(
+        role,
+        prompt=prompt_val,
+        greeting_text=greeting_val,
+        inbound_greeting_template=inbound_val,
+        prompt_parts=parts,
+    )
     if field == "system":
         _verify_role_saved(role, prompt=(data.value or ""))
     elif field == "greeting":
@@ -539,6 +586,108 @@ async def update_prompt_field(data: PromptFieldUpdate, request: Request):
         logger.warning("Failed to push prompt-update notification: {}", ne)
 
     return {"status": "ok", "field": field, "role": role, "version": parts["version"]}
+
+
+@router.post("/api/tuning/prompt/section")
+async def create_prompt_section(data: PromptSectionCreate, request: Request):
+    """Add a new custom prompt section for the role."""
+    role = data.role or _role_from_request(request)
+    if not is_console_role(role):
+        raise HTTPException(400, f"Invalid role: {role}")
+
+    import re as _re
+    raw_field = data.field or data.title or ""
+    field = _re.sub(r"[^a-zA-Z0-9_\-]", "_", raw_field.strip().lower())
+    field = _re.sub(r"_+", "_", field).strip("_")
+    if len(field) < 2:
+        raise HTTPException(400, "Section name must have at least 2 alphanumeric characters")
+    if field in {"version", "published", "history"}:
+        raise HTTPException(400, f"Reserved field name: {field}")
+
+    state = get_state(role)
+    try:
+        parts = dict(state.get("prompt_parts") or {})
+    except Exception:
+        parts = {}
+    parts[field] = data.content or ""
+
+    ver = str(parts.get("version") or "v3.2")
+    m = _re.search(r"(\d+)$", ver)
+    n = (int(m.group(1)) + 1) if m else 2
+    parts["version"] = f"v3.{n}"
+
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    hist = parts.get("history") or []
+    hist.insert(
+        0,
+        {
+            "version": parts["version"],
+            "date": now.strftime("%Y-%m-%d %H:%M"),
+            "changes": f"Added section {field}",
+            "status": "Published" if parts.get("published") else "Draft",
+        },
+    )
+    parts["history"] = hist[:20]
+
+    save_role_state(role, prompt_parts=parts)
+    return {"status": "ok", "field": field, "version": parts["version"], "role": role}
+
+
+@router.delete("/api/tuning/prompt/section")
+async def delete_prompt_section(request: Request, field: str = "", role: str = ""):
+    """Delete a prompt section for the role."""
+    req_role = role or _role_from_request(request)
+    if not is_console_role(req_role):
+        raise HTTPException(400, f"Invalid role: {req_role}")
+
+    target_field = (field or request.query_params.get("field") or "").strip().lower()
+    if not target_field:
+        try:
+            body = await request.json()
+            target_field = (body.get("field") or "").strip().lower()
+        except Exception:
+            pass
+    if not target_field:
+        raise HTTPException(400, "field is required")
+
+    if target_field == "system":
+        raise HTTPException(400, "Cannot delete root system prompt")
+
+    state = get_state(req_role)
+    try:
+        parts = dict(state.get("prompt_parts") or {})
+    except Exception:
+        parts = {}
+
+    if target_field not in parts and target_field not in {"fallback", "escalation", "closing", "compliance", "variables"}:
+        raise HTTPException(404, f"Section '{target_field}' not found")
+
+    if target_field in parts:
+        del parts[target_field]
+
+    import re as _re
+    ver = str(parts.get("version") or "v3.2")
+    m = _re.search(r"(\d+)$", ver)
+    n = (int(m.group(1)) + 1) if m else 2
+    parts["version"] = f"v3.{n}"
+
+    from datetime import datetime, timezone, timedelta
+    now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    hist = parts.get("history") or []
+    hist.insert(
+        0,
+        {
+            "version": parts["version"],
+            "date": now.strftime("%Y-%m-%d %H:%M"),
+            "changes": f"Deleted section {target_field}",
+            "status": "Published" if parts.get("published") else "Draft",
+        },
+    )
+    parts["history"] = hist[:20]
+
+    save_role_state(req_role, prompt_parts=parts)
+    return {"status": "ok", "deleted_field": target_field, "version": parts["version"], "role": req_role}
 
 
 @router.post("/api/tuning/publish")
@@ -726,48 +875,102 @@ async def upload_doc(request: Request, file: UploadFile = File(...)):
     except Exception as exc:
         logger.warning("RAG chunk index refresh failed after upload for role={}: {}", role, exc)
 
-    # Detect the variables in the uploaded document and write them into the
-    # Variables section of the prompt set, so the operator sees what the
-    # agent will fill in without reading the whole document.
-    variables_added = []
-    try:
-        from core.prompt_variables import (
-            extract_variables,
-            merge_variables,
-            variables_section,
-        )
-
-        found = extract_variables(text)
-        state = get_state(role)
-        parts = state.get("prompt_parts")
-        if not isinstance(parts, dict):
-            parts = {}
-        current = parts.get("variables")
-        if isinstance(current, str):
-            existing = extract_variables(current)
-        elif isinstance(current, list):
-            existing = [str(x) for x in current]
-        else:
-            existing = []
-        merged = merge_variables(existing, found)
-        variables_added = [v for v in merged if v not in existing]
-        if variables_added:
-            parts["variables"] = variables_section(merged)
-            parts.setdefault("version", 1)
-            parts["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-            save_role_state(role, prompt_parts=parts)
-    except Exception as exc:
-        logger.warning("Variable detection failed after upload for role={}: {}", role, exc)
-
-    return {
-        "status": "ok",
-        "filename": file.filename,
-        "extracted_length": len(text),
-        "variables_added": variables_added,
-    }
+    return {"status": "ok", "filename": file.filename, "extracted_length": len(text)}
 
 
 # ── RAG / Knowledge Base management (UI-driven) ─────────────────────────
+
+import re as _re_rag
+import time as _time_rag
+import uuid as _uuid_rag
+
+_DOC_MARKER_REGEX = _re_rag.compile(r"<!-- DOC id=\"([^\"]+)\" title=\"([^\"]+)\" created_at=\"([^\"]+)\" -->")
+
+
+def parse_rag_documents(rag_text: str) -> list[dict]:
+    """Parse a role's composite RAG markdown into structured documents."""
+    text = (rag_text or "").strip()
+    if not text:
+        return []
+
+    parts = list(_DOC_MARKER_REGEX.finditer(text))
+    if not parts:
+        lines = text.split("\n")
+        title = lines[0].lstrip("#").strip() if lines and lines[0].startswith("#") else "Core Knowledge Base"
+        return [{
+            "id": "doc_core",
+            "title": title or "Core Knowledge Base",
+            "chars": len(text),
+            "created_at": "Default",
+            "snippet": text[:180] + ("..." if len(text) > 180 else ""),
+            "content": text,
+        }]
+
+    docs = []
+    if parts[0].start() > 0:
+        pre_text = text[:parts[0].start()].strip()
+        if pre_text:
+            lines = pre_text.split("\n")
+            title = lines[0].lstrip("#").strip() if lines and lines[0].startswith("#") else "Core Knowledge Base"
+            docs.append({
+                "id": "doc_core",
+                "title": title or "Core Knowledge Base",
+                "chars": len(pre_text),
+                "created_at": "Default",
+                "snippet": pre_text[:180] + ("..." if len(pre_text) > 180 else ""),
+                "content": pre_text,
+            })
+
+    for i, m in enumerate(parts):
+        doc_id = m.group(1)
+        doc_title = m.group(2)
+        created_at = m.group(3)
+        start_idx = m.end()
+        end_idx = parts[i + 1].start() if i + 1 < len(parts) else len(text)
+        content = text[start_idx:end_idx].strip()
+        docs.append({
+            "id": doc_id,
+            "title": doc_title,
+            "chars": len(content),
+            "created_at": created_at,
+            "snippet": content[:180] + ("..." if len(content) > 180 else ""),
+            "content": content,
+        })
+    return docs
+
+
+def add_rag_document(rag_text: str, title: str, content: str) -> tuple[str, dict]:
+    """Append a new structured document block into the RAG text."""
+    doc_id = f"doc_{int(_time_rag.time())}_{_uuid_rag.uuid4().hex[:6]}"
+    now_str = _time_rag.strftime("%Y-%m-%d %H:%M")
+    marker = f'<!-- DOC id="{doc_id}" title="{title}" created_at="{now_str}" -->'
+    formatted_doc = f'{marker}\n## {title}\n\n{content.strip()}'
+
+    current = (rag_text or "").strip()
+    new_rag = f'{current}\n\n{formatted_doc}' if current else formatted_doc
+    doc_info = {
+        "id": doc_id,
+        "title": title,
+        "chars": len(content),
+        "created_at": now_str,
+        "snippet": content.strip()[:180] + ("..." if len(content) > 180 else ""),
+        "content": content,
+    }
+    return new_rag, doc_info
+
+
+def remove_rag_document(rag_text: str, doc_id: str) -> str:
+    """Remove a document by id and rebuild the composite RAG text."""
+    docs = parse_rag_documents(rag_text)
+    remaining = [d for d in docs if d["id"] != doc_id]
+
+    parts = []
+    for d in remaining:
+        if d["id"] == "doc_core" and "<!-- DOC" not in d["content"]:
+            parts.append(d["content"].strip())
+        else:
+            parts.append(f'<!-- DOC id="{d["id"]}" title="{d["title"]}" created_at="{d["created_at"]}" -->\n{d["content"].strip()}')
+    return "\n\n".join(parts).strip()
 
 
 def _current_role_rag(role: str) -> str:
@@ -781,18 +984,162 @@ def _current_role_rag(role: str) -> str:
 
 @router.get("/api/rag")
 async def get_rag(request: Request):
-    """Full RAG knowledge text + chunk stats for one role (console editor)."""
+    """Full RAG knowledge text + chunk stats + structured documents list."""
     role = _role_from_request(request)
     rag = _current_role_rag(role)
     from rag import role_chunk_count
 
+    docs = parse_rag_documents(rag)
     return {
         "role": role,
         "rag": rag,
         "chunks": role_chunk_count(role),
-        "sources": 1,
+        "sources": len(docs) or 1,
+        "documents": docs,
         "indexed": role_chunk_count(role) > 0,
         "engine": "keyword-fts-chunks",
+    }
+
+
+@router.get("/api/rag/stats")
+async def get_rag_stats(request: Request):
+    """Chunk and graph stats for the RAG overview."""
+    role = _role_from_request(request)
+    rag = _current_role_rag(role)
+    from rag import role_chunk_count
+    from core import graph_rag
+    docs = parse_rag_documents(rag)
+    g_stats = graph_rag.stats(role)
+    entities = graph_rag.top_entities(role, limit=30)
+    if (not g_stats.get("has_graph") or g_stats.get("chunks", 0) == 0) and (rag or "").strip():
+        try:
+            graph_rag.build_graph(role, rag)
+            g_stats = graph_rag.stats(role)
+            entities = graph_rag.top_entities(role, limit=30)
+        except Exception as e:
+            logger.warning("Auto build graph failed: {}", e)
+
+    return {
+        "role": role,
+        "chunks": g_stats.get("chunks", role_chunk_count(role)),
+        "documents": len(docs),
+        "entities": g_stats.get("entities", 0),
+        "edges": g_stats.get("edges", 0),
+        "top_entities": entities,
+    }
+
+
+@router.get("/api/rag/documents")
+async def get_rag_documents(request: Request):
+    """Get list of knowledge documents for the selected role."""
+    role = _role_from_request(request)
+    rag = _current_role_rag(role)
+    from rag import role_chunk_count
+
+    docs = parse_rag_documents(rag)
+    return {
+        "role": role,
+        "documents": docs,
+        "total_chunks": role_chunk_count(role),
+        "total_chars": len(rag),
+    }
+
+
+class RagDocCreate(BaseModel):
+    title: str = ""
+    content: str = ""
+    role: str = ""
+
+
+class RagDocDelete(BaseModel):
+    id: str = ""
+    role: str = ""
+
+
+@router.post("/api/rag/document/add")
+async def add_rag_doc(data: RagDocCreate, request: Request):
+    """Add a new knowledge document or snippet and update the FTS chunk index."""
+    role = data.role or _role_from_request(request)
+    if not is_console_role(role):
+        raise HTTPException(400, f"Invalid role: {role}")
+
+    title = (data.title or "").strip()
+    content = (data.content or "").strip()
+    if not title:
+        raise HTTPException(400, "Document title is required")
+    if not content:
+        raise HTTPException(400, "Document content is required")
+
+    current_rag = _current_role_rag(role)
+    new_rag, doc_info = add_rag_document(current_rag, title, content)
+
+    save_role_state(role, rag=new_rag)
+    from prompts.priya import set_role_rag_source_text
+    set_role_rag_source_text(role, new_rag)
+
+    chunks = 0
+    try:
+        from core.graph_rag import build_graph
+        g_res = build_graph(role, new_rag)
+        chunks = g_res.get("chunks", 0)
+    except Exception as exc:
+        logger.warning("GraphRAG build failed for role={}: {}", role, exc)
+        try:
+            from rag import index_role_rag
+            chunks = index_role_rag(role, new_rag)
+        except Exception:
+            pass
+
+    return {
+        "status": "ok",
+        "role": role,
+        "document": doc_info,
+        "chunks": chunks,
+    }
+
+
+@router.delete("/api/rag/document/delete")
+async def delete_rag_doc(request: Request, id: str = "", role: str = ""):
+    """Delete a document from knowledge base and update the FTS chunk index."""
+    req_role = role or _role_from_request(request)
+    if not is_console_role(req_role):
+        raise HTTPException(400, f"Invalid role: {req_role}")
+
+    doc_id = (id or request.query_params.get("id") or "").strip()
+    if not doc_id:
+        try:
+            body = await request.json()
+            doc_id = (body.get("id") or "").strip()
+        except Exception:
+            pass
+    if not doc_id:
+        raise HTTPException(400, "Document id is required")
+
+    current_rag = _current_role_rag(req_role)
+    new_rag = remove_rag_document(current_rag, doc_id)
+
+    save_role_state(req_role, rag=new_rag)
+    from prompts.priya import set_role_rag_source_text
+    set_role_rag_source_text(req_role, new_rag)
+
+    chunks = 0
+    try:
+        from core.graph_rag import build_graph
+        g_res = build_graph(req_role, new_rag)
+        chunks = g_res.get("chunks", 0)
+    except Exception as exc:
+        logger.warning("GraphRAG build failed after delete for role={}: {}", req_role, exc)
+        try:
+            from rag import index_role_rag
+            chunks = index_role_rag(req_role, new_rag)
+        except Exception:
+            pass
+
+    return {
+        "status": "ok",
+        "role": req_role,
+        "deleted_id": doc_id,
+        "chunks": chunks,
     }
 
 
@@ -814,64 +1161,74 @@ async def update_rag(data: RagUpdate, request: Request):
     set_role_rag_source_text(role, data.rag or "")
 
     chunks = 0
-    entities = 0
-    edges = 0
     try:
         from core.graph_rag import build_graph
-
-        result = build_graph(role, data.rag or "")
-        chunks = result.get("chunks", 0)
-        entities = result.get("entities", 0)
-        edges = result.get("edges", 0)
+        g_res = build_graph(role, data.rag or "")
+        chunks = g_res.get("chunks", 0)
     except Exception as exc:
-        logger.warning("RAG graph refresh failed for role={}: {}", role, exc)
+        logger.warning("GraphRAG build failed for role={}: {}", role, exc)
+        try:
+            from rag import index_role_rag
+            chunks = index_role_rag(role, data.rag or "")
+        except Exception:
+            pass
 
-    return {
-        "status": "ok",
-        "saved_role": role,
-        "chunks": chunks,
-        "entities": entities,
-        "edges": edges,
-    }
+    return {"status": "ok", "saved_role": role, "chunks": chunks}
 
 
 @router.post("/api/rag/reindex")
 async def reindex_rag(request: Request):
-    """Rebuild the chunk index and the entity graph for a role."""
+    """Rebuild the chunk and graph index for a role from its currently saved RAG text."""
     role = _role_from_request(request)
     rag = _current_role_rag(role)
-    from core.graph_rag import build_graph
-
-    result = build_graph(role, rag)
-    return {"status": "ok", "role": role, **result}
-
-
-@router.get("/api/rag/stats")
-async def rag_stats(request: Request):
-    """What the knowledge base holds: chunks, entities and graph edges."""
-    role = _role_from_request(request)
-    from core.graph_rag import stats as graph_stats
-    from core.graph_rag import top_entities
-
-    info = graph_stats(role)
-    info["top_entities"] = top_entities(role, 18) if info.get("has_graph") else []
-    return info
+    chunks = 0
+    try:
+        from core.graph_rag import build_graph
+        g_res = build_graph(role, rag)
+        chunks = g_res.get("chunks", 0)
+    except Exception as exc:
+        logger.warning("GraphRAG reindex failed: {}", exc)
+        from rag import index_role_rag
+        chunks = index_role_rag(role, rag)
+    return {"status": "ok", "role": role, "chunks": chunks}
 
 
 @router.get("/api/rag/query")
 async def query_rag(request: Request, q: str = ""):
-    """Graph aware retrieval preview for the console search box."""
+    """Live chunk retrieval preview using hybrid search and GraphRAG."""
     role = _role_from_request(request)
-    from core.graph_rag import search as graph_search
+    query_str = (q or "").strip()
+    from core import graph_rag
 
-    matches = graph_search(role, (q or "").strip())
-    return {
-        "role": role,
-        "query": q,
-        "results": matches,
-        "graph": True,
-        "entity_count": len({e for m in matches for e in m.get("entities", [])}),
-    }
+    g_stats = graph_rag.stats(role)
+    if not g_stats.get("has_graph"):
+        rag = _current_role_rag(role)
+        if (rag or "").strip():
+            try:
+                graph_rag.build_graph(role, rag)
+            except Exception as exc:
+                logger.warning("GraphRAG auto-build failed: {}", exc)
+
+    results = []
+    try:
+        results = graph_rag.search(role, query_str, top_k=6)
+    except Exception as exc:
+        logger.warning("GraphRAG search failed: {}", exc)
+
+    if not results:
+        from rag import query_role_chunks
+        raw = query_role_chunks(role, query_str, top_k=6)
+        results = [
+            {
+                "chunk_id": i,
+                "score": 1.0,
+                "text": c.get("text", "") if isinstance(c, dict) else str(c),
+                "entities": [],
+            }
+            for i, c in enumerate(raw)
+        ]
+
+    return {"role": role, "query": q, "results": results}
 
 
 @router.post("/api/rag/upload")
@@ -907,7 +1264,7 @@ async def upload_rag_file(request: Request, file: UploadFile = File(...)):
         raise HTTPException(500, f"Extraction failed: {exc}")
 
     current_rag = _current_role_rag(role)
-    new_rag = (current_rag + "\n\n" + text).strip() if current_rag.strip() else text.strip()
+    new_rag, doc_info = add_rag_document(current_rag, file.filename or "Uploaded Document", text)
     save_role_state(role, rag=new_rag)
     from prompts.priya import set_role_rag_source_text
 
@@ -915,16 +1272,22 @@ async def upload_rag_file(request: Request, file: UploadFile = File(...)):
 
     chunks = 0
     try:
-        from rag import index_role_rag
-
-        chunks = index_role_rag(role, new_rag)
+        from core.graph_rag import build_graph
+        g_res = build_graph(role, new_rag)
+        chunks = g_res.get("chunks", 0)
     except Exception as exc:
-        logger.warning("RAG chunk index refresh failed after upload for role={}: {}", role, exc)
+        logger.warning("GraphRAG build failed after upload for role={}: {}", role, exc)
+        try:
+            from rag import index_role_rag
+            chunks = index_role_rag(role, new_rag)
+        except Exception:
+            pass
 
     return {
         "status": "ok",
         "filename": file.filename,
         "extracted_length": len(text),
+        "document": doc_info,
         "chunks": chunks,
     }
 
@@ -1630,67 +1993,6 @@ async def list_console_roles(request: Request):
 
 class RoleCreate(BaseModel):
     name: str = ""
-
-
-@router.delete("/api/roles/{role}")
-async def delete_console_role(role: str, request: Request):
-    """Delete an agent sandbox and everything that belongs to it.
-
-    The default agent (sales_1) cannot be removed, because it is the
-    account the console falls back to.
-    """
-    from core.tenant_store import get_tenant  # noqa: F401  (keeps tenant import explicit)
-    from core.tenancy import current_tenant_id
-
-    r = normalize_console_role(role)
-    if not is_console_role(r):
-        raise HTTPException(status_code=400, detail="Not a valid agent")
-    if r == "sales_1":
-        raise HTTPException(status_code=400, detail="The default agent cannot be deleted")
-
-    from core.storage import _get_conn
-
-    conn = _get_conn()
-    row = conn.execute(
-        "SELECT count(*) c FROM role_state WHERE role = %s", (r,)
-    ).fetchone()
-    if not row or int(row["c"] or 0) == 0:
-        raise HTTPException(status_code=404, detail="That agent does not exist")
-
-    # Remove the sandbox and its rows. The tenant scope is enforced by the
-    # database, so this can only ever touch the signed in workspace.
-    for table, column in (
-        ("role_state", "role"),
-        ("leads", "role"),
-        ("manual_calls", "role"),
-        ("incoming_calls", "role"),
-        ("call_attempts", "role"),
-        ("scheduled_callbacks", "role"),
-        ("schedules", "role"),
-        ("cases", "role"),
-        ("virtual_meets", "role"),
-        ("notifications", "role"),
-        ("conversation_messages", "role"),
-    ):
-        try:
-            conn.execute(f"DELETE FROM {table} WHERE {column} = %s", (r,))
-        except Exception:
-            # A table that does not carry the column is not fatal.
-            pass
-    try:
-        conn.execute("DELETE FROM dnc_list WHERE phone IN (SELECT phone FROM leads WHERE role = %s)", (r,))
-    except Exception:
-        pass
-
-    # Drop the knowledge base chunks for the role.
-    try:
-        from rag import get_rag_store
-
-        get_rag_store().clear_role(r)
-    except Exception:
-        pass
-
-    return {"status": "deleted", "role": r}
 
 
 @router.post("/api/roles")

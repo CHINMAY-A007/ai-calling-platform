@@ -14,8 +14,6 @@ leads, and pull those leads into a campaign. A CRM that pushes instead can
 call ``POST /api/mcp/inbound/leads`` with the shared secret of the connector.
 """
 
-from __future__ import annotations
-
 import inspect
 import json
 import uuid

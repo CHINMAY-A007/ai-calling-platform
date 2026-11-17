@@ -3528,6 +3528,26 @@ async def claim_next_immediate_callback(role: str, now_epoch: float) -> dict | N
     return await asyncio.to_thread(_claim_next_immediate_callback_sync, role, now_epoch)
 
 
+def get_active_voice_setting(role: str) -> str | None:
+    conn = _get_conn()
+    key = f"active_voice:{role}"
+    row = conn.execute("SELECT value FROM app_meta WHERE key = %s", (key,)).fetchone()
+    if row and row["value"]:
+        return str(row["value"])
+    return None
+
+
+def set_active_voice_setting(voice: str, role: str) -> None:
+    conn = _get_conn()
+    key = f"active_voice:{role}"
+    conn.execute(
+        "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
+        "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
+        (key, voice)
+    )
+    conn.commit()
+
+
 def _claim_next_immediate_callback_sync(role: str, now_epoch: float) -> dict | None:
     """Atomically fetch and claim the next due scheduled callback for a role."""
     conn = _get_conn()

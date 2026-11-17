@@ -1,0 +1,102 @@
+# ==============================================================================
+# AICALL AI CALLING PLATFORM — HERMETIC VPS SANDBOX DEPLOYMENT
+# ==============================================================================
+# Complete, self-contained, isolated sandbox.
+# - Zero host interference: DB & internal services are isolated within a private bridge network.
+# - Configurable single ingress port (AICALL_PORT, default 8010).
+# - All persistent state stored strictly in named volumes or ./sandbox_data.
+# - Safe to run alongside any existing applications on any VPS (DigitalOcean, AWS, GCP, etc.).
+# ==============================================================================
+
+version: '3.8'
+
+networks:
+  aicall_sandbox_net:
+    driver: bridge
+    internal: false
+    name: aicall_sandbox_net
+
+volumes:
+  aicall_pgdata:
+    name: aicall_pgdata
+  aicall_recordings:
+    name: aicall_recordings
+  aicall_rag_data:
+    name: aicall_rag_data
+  aicall_openwa_data:
+    name: aicall_openwa_data
+
+services:
+  # ── 1. Isolated PostgreSQL Database (Internal Only, No Host Port Exposed) ──
+  db:
+    image: postgres:16-alpine
+    container_name: aicall-postgres-sandbox
+    restart: unless-stopped
+    networks:
+      - aicall_sandbox_net
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aicall_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-REMOVED-SECRET-xxxxxxxx}
+      POSTGRES_DB: ${POSTGRES_DB:-aicall}
+    volumes:
+      - aicall_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aicall_app} -d ${POSTGRES_DB:-aicall}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── 2. AICall Core AI Voice Engine & Console ──
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aicall-bridge-sandbox
+    restart: unless-stopped
+    networks:
+      - aicall_sandbox_net
+    ports:
+      # Only one public port exposed to the host VPS, configurable via .env
+      - "${AICALL_BIND_IP:-0.0.0.0}:${AICALL_PORT:-8010}:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-aicall_app}:${POSTGRES_PASSWORD:-REMOVED-SECRET-xxxxxxxx}@db:5432/${POSTGRES_DB:-aicall}
+      HOST: 0.0.0.0
+      PORT: 8000
+      JWT_SECRET: ${JWT_SECRET:-REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxx}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENWA_BASE_URL: http://openwa:2785
+      OPENWA_API_KEY: ${OPENWA_API_KEY:-REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
+      RAG_DB_PATH: /app/backend/data/rag.db
+      CALL_RECORDINGS_DIR: /app/backend/data/call_recordings
+    volumes:
+      - aicall_recordings:/app/backend/data/call_recordings
+      - aicall_rag_data:/app/backend/data
+      - ./frontend:/app/frontend:ro
+      - ./backend:/app/backend:ro
+      - ./scripts:/app/backend/scripts:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── 3. WhatsApp Integration Service (Internal Only, No Host Port Exposed) ──
+  openwa:
+    image: rmyndharis/openwa:latest
+    container_name: aicall-openwa-sandbox
+    restart: unless-stopped
+    networks:
+      - aicall_sandbox_net
+    environment:
+      - OPENWA_API_KEY=${OPENWA_API_KEY:-REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
+      - OPENWA_SESSION_ID=00000000-0000-0000-0000-000000000001
+    volumes:
+      - aicall_openwa_data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:2785/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

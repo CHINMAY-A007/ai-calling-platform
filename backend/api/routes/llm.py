@@ -1,7 +1,5 @@
 """LLM and language settings, and the GraphRAG knowledge base."""
 
-from __future__ import annotations
-
 import json
 from typing import Optional
 
