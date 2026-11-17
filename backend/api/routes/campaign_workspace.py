@@ -452,7 +452,7 @@ async def import_confirm(
     invalid = 0
     duplicates = 0
 
-    from core.phone_number_utils import norm_phone_str
+    from core.phone_norm import norm_phone_str
 
     for r in rows:
         raw_phone = str(r.get(phone_col) or "").strip()
