@@ -1008,8 +1008,9 @@
 
       // Suggested action
       var disposition = c.intent || c.disposition || 'inquiry';
-      var suggestedActionTitle = an.next_action || an.suggested_action || c.next_action || c.suggested_action || '';
-      var suggestedActionDetails = an.next_steps || an.suggested_action_details || c.next_steps || c.suggested_action_details || '';
+      var saObj = (c.suggested_action && typeof c.suggested_action === 'object') ? c.suggested_action : ((an.suggested_action && typeof an.suggested_action === 'object') ? an.suggested_action : null);
+      var suggestedActionTitle = (saObj ? saObj.label : '') || an.next_action || an.suggested_action || c.next_action || c.suggested_action || '';
+      var suggestedActionDetails = (saObj ? saObj.text : '') || an.next_steps || an.suggested_action_details || c.next_steps || c.suggested_action_details || '';
       if (!suggestedActionTitle) {
         if (disposition === 'demo_booked') {
           suggestedActionTitle = 'Confirm Calendar Demo';
@@ -1041,14 +1042,15 @@
 
       // Emotion sentiment & QA score
       var sInfo = getSentimentInfo(c.emotion || c.emotion_label || c.sentiment || an.emotion || an.emotion_label);
-      var rawRating = c.rating != null ? c.rating : (an.rating != null ? an.rating : 9);
-      var qaScore = Number(rawRating) || 8;
-      if (qaScore > 10) qaScore = Math.round(qaScore / 10);
+      var rawRating = c.qa_rating != null ? c.qa_rating : (c.rating != null ? c.rating : (an.rating != null ? an.rating : 4));
+      var numRating = Number(rawRating) || 4;
+      var qaScore = numRating <= 5 ? Math.round(numRating * 2) : Math.round(numRating);
       qaScore = Math.max(1, Math.min(10, qaScore));
       var qaTone = qaScore >= 8 ? 'success' : (qaScore >= 5 ? 'warning' : 'danger');
       var qaBadge = qaScore >= 8 ? 'High Quality' : (qaScore >= 5 ? 'Standard' : 'Needs Review');
-      var confidence = an.emotion_confidence != null ? Math.round(an.emotion_confidence * (an.emotion_confidence <= 1 ? 100 : 1)) : (an.confidence ? Math.round(an.confidence * (an.confidence <= 1 ? 100 : 1)) : 92);
-      var emotionRationale = an.emotion_rationale || an.rationale || ('Customer expressed ' + sInfo.label + ' conversational tone with stable pacing.');
+      var emoConf = (c.emotion && typeof c.emotion === 'object' && c.emotion.confidence != null) ? c.emotion.confidence : an.emotion_confidence;
+      var confidence = emoConf != null ? Math.round(emoConf * (emoConf <= 1 ? 100 : 1)) : (an.confidence ? Math.round(an.confidence * (an.confidence <= 1 ? 100 : 1)) : 92);
+      var emotionRationale = (c.emotion && typeof c.emotion === 'object' && c.emotion.rationale) ? c.emotion.rationale : (an.emotion_rationale || an.rationale || c.qa_rating_basis || ('Customer expressed ' + sInfo.label + ' conversational tone with stable pacing.'));
 
       // Recommended actions bullets
       var rawBullets = an.recommended_actions || an.action_items || c.recommended_actions || an.next_steps || c.next_steps || [];

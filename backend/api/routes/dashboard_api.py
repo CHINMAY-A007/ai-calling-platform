@@ -952,10 +952,109 @@ async def api_incoming_calls(
 @router.get("/api/calls/{call_id}")
 async def api_call_detail(call_id: str, request: Request):
     role = _role_from_request(request)
-    row = next((c for c in _all_call_rows(role) if c["id"] == call_id), None)
+    cid = str(call_id).strip()
+    all_rows = _all_call_rows(role)
+    row = next(
+        (c for c in all_rows if c["id"] == cid or c["id"] == f"m{cid}" or c["id"].lstrip("mil") == cid.lstrip("mil")),
+        None,
+    )
+    if not row:
+        # Check manual_calls table directly by integer ID
+        try:
+            from core.storage import get_manual_call_by_id
+            m_id = int(re.sub(r"\D", "", cid))
+            m_row = await get_manual_call_by_id(m_id)
+            if m_row and (not role or m_row.get("role") == role):
+                an = _analysis_dict(m_row.get("analysis_json"))
+                phone = m_row.get("to_phone") or ""
+                stream_url = _vobiz_stream_url(m_row, phone)
+                rec_avail = bool(stream_url) or _recording_available(str(m_row.get("log_id") or m_row.get("camp_id") or ""), m_row)
+                if not stream_url and rec_avail:
+                    stream_url = f"/api/manual/calls/{m_row['id']}/recording?role={role}"
+                row = {
+                    "id": f"m{m_row['id']}",
+                    "name": m_row.get("callee_name") or "Unknown",
+                    "phone": phone,
+                    "vehicle": "—",
+                    "intent": an.get("disposition") or m_row.get("disposition") or m_row.get("summary") or m_row.get("status"),
+                    "duration_sec": m_row.get("duration_sec"),
+                    "duration": _fmt_duration(m_row.get("duration_sec")),
+                    "sentiment": an.get("emotion") or m_row.get("emotion_label") or "Neutral",
+                    "emotion": an.get("emotion") or m_row.get("emotion_label") or "",
+                    "language": an.get("language") or "—",
+                    "outcome": m_row.get("status"),
+                    "status": m_row.get("status"),
+                    "date": _fmt_date(m_row.get("started_at")),
+                    "raw_date": m_row.get("started_at"),
+                    "direction": "Outbound",
+                    "call_type": "manual",
+                    "rating": int(an.get("rating") or 0),
+                    "transcript": an.get("transcript") or m_row.get("summary") or "",
+                    "cost": "—",
+                    "recording_available": rec_avail,
+                    "recording_url": stream_url,
+                    "vobiz_call_uuid": m_row.get("vobiz_call_uuid") or "",
+                    "analysis": an,
+                }
+        except Exception:
+            pass
     if not row:
         raise HTTPException(404, "Call not found")
-    return row
+    from core.call_outcome import enrich_call_outcome
+    return enrich_call_outcome(row)
+
+
+@router.get("/api/manual/calls/{call_id}")
+async def dashboard_manual_call_detail(call_id: str, request: Request):
+    """Manual call outcome detail returning complete enriched analysis."""
+    role = _role_from_request(request)
+    cid = str(call_id).strip()
+    m_id_str = f"m{cid.lstrip('m')}"
+    all_rows = _all_call_rows(role)
+    row = next((c for c in all_rows if c["id"] == m_id_str or c["id"] == cid), None)
+    if not row:
+        try:
+            from core.storage import get_manual_call_by_id
+            m_id = int(re.sub(r"\D", "", cid))
+            m_row = await get_manual_call_by_id(m_id)
+            if m_row and (not role or m_row.get("role") == role):
+                an = _analysis_dict(m_row.get("analysis_json"))
+                phone = m_row.get("to_phone") or ""
+                stream_url = _vobiz_stream_url(m_row, phone)
+                rec_avail = bool(stream_url) or _recording_available(str(m_row.get("log_id") or m_row.get("camp_id") or ""), m_row)
+                if not stream_url and rec_avail:
+                    stream_url = f"/api/manual/calls/{m_row['id']}/recording?role={role}"
+                row = {
+                    "id": f"m{m_row['id']}",
+                    "name": m_row.get("callee_name") or "Unknown",
+                    "phone": phone,
+                    "vehicle": "—",
+                    "intent": an.get("disposition") or m_row.get("disposition") or m_row.get("summary") or m_row.get("status"),
+                    "duration_sec": m_row.get("duration_sec"),
+                    "duration": _fmt_duration(m_row.get("duration_sec")),
+                    "sentiment": an.get("emotion") or m_row.get("emotion_label") or "Neutral",
+                    "emotion": an.get("emotion") or m_row.get("emotion_label") or "",
+                    "language": an.get("language") or "—",
+                    "outcome": m_row.get("status"),
+                    "status": m_row.get("status"),
+                    "date": _fmt_date(m_row.get("started_at")),
+                    "raw_date": m_row.get("started_at"),
+                    "direction": "Outbound",
+                    "call_type": "manual",
+                    "rating": int(an.get("rating") or 0),
+                    "transcript": an.get("transcript") or m_row.get("summary") or "",
+                    "cost": "—",
+                    "recording_available": rec_avail,
+                    "recording_url": stream_url,
+                    "vobiz_call_uuid": m_row.get("vobiz_call_uuid") or "",
+                    "analysis": an,
+                }
+        except Exception:
+            pass
+    if not row:
+        raise HTTPException(404, "Manual call not found")
+    from core.call_outcome import enrich_call_outcome
+    return enrich_call_outcome(row)
 
 
 @router.get("/api/calls/{call_id}/download")
