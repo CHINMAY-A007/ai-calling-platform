@@ -134,10 +134,38 @@ _DEFAULT_TEMPLATE = "blank"
 # default is only the first-run default, once the operator saves a script
 # from the console the DB value takes over and this is ignored.
 _ROLE_PROMPT_OVERRIDES: dict[str, str] = {}
+_ROLE_RAG_OVERRIDES: dict[str, str] = {}
+
+_ROLE_TEMPLATE_MAP: dict[str, str] = {
+    "sales_2": "real_estate",
+    "sales_3": "real_estate",
+    "sales_4": "real_estate",
+    "sales_5": "real_estate",
+    "sales_7": "vehicle_renewal",
+}
 
 
 def _role_key(role: str) -> str:
     return (role or "sales_1").strip().lower()
+
+
+def _resolve_template_key(role: str) -> str:
+    r = _role_key(role)
+    if r in _ROLE_TEMPLATE_MAP:
+        return _ROLE_TEMPLATE_MAP[r]
+    if r in STARTER_TEMPLATES:
+        return r
+    return _DEFAULT_TEMPLATE
+
+
+def _find_role_rag_dir(role: str) -> Path | None:
+    r = _role_key(role)
+    for name in (r, (role or "").strip()):
+        if name:
+            d = _RAG_BASE_DIR / name
+            if d.is_dir():
+                return d
+    return None
 
 
 def list_starter_templates() -> list[dict[str, str]]:
@@ -160,6 +188,22 @@ def get_role_prompt_text(role: str) -> str:
     override = _ROLE_PROMPT_OVERRIDES.get(r) or ""
     if override.strip():
         return override
+
+    role_dir = _find_role_rag_dir(role)
+    if role_dir:
+        for fname in ("prompt.md", "system.md", "00_prompt.md"):
+            pfile = role_dir / fname
+            if pfile.is_file():
+                try:
+                    ptext = pfile.read_text(encoding="utf-8").strip()
+                    if ptext:
+                        return ptext
+                except Exception:
+                    pass
+
+    tpl_key = _resolve_template_key(role)
+    if tpl_key in STARTER_TEMPLATES:
+        return STARTER_TEMPLATES[tpl_key]["prompt"]
     return STARTER_TEMPLATES[_DEFAULT_TEMPLATE]["prompt"]
 
 
@@ -180,12 +224,14 @@ def update_role_prompt(role: str, text: str):
     set_role_prompt_text(role, text)
 
 
-def _read_rag_dir(subdir: str) -> str:
-    d = _RAG_BASE_DIR / subdir
+def _read_rag_dir(subdir: str | Path) -> str:
+    d = subdir if isinstance(subdir, Path) else _RAG_BASE_DIR / subdir
     if not d.is_dir():
         return ""
     parts = []
     for f in sorted(d.glob("*.md")):
+        if f.name.lower() in ("prompt.md", "system.md", "00_prompt.md"):
+            continue
         try:
             parts.append(f.read_text(encoding="utf-8").strip())
         except Exception:
@@ -195,9 +241,33 @@ def _read_rag_dir(subdir: str) -> str:
 
 def get_role_rag_source_text(role: str) -> str:
     r = _role_key(role)
-    subdir = STARTER_TEMPLATES[_DEFAULT_TEMPLATE]["rag_dir"]
-    return _read_rag_dir(subdir)
+    override = _ROLE_RAG_OVERRIDES.get(r) or ""
+    if override.strip():
+        return override
+
+    role_dir = _find_role_rag_dir(role)
+    if role_dir:
+        text = _read_rag_dir(role_dir)
+        if text.strip():
+            return text
+
+    tpl_key = _resolve_template_key(role)
+    if tpl_key in STARTER_TEMPLATES:
+        text = _read_rag_dir(STARTER_TEMPLATES[tpl_key]["rag_dir"])
+        if text.strip():
+            return text
+
+    return _read_rag_dir(STARTER_TEMPLATES[_DEFAULT_TEMPLATE]["rag_dir"])
 
 
 def set_role_rag_source_text(role: str, text: str):
-    pass
+    global _ROLE_RAG_OVERRIDES
+    r = _role_key(role)
+    if (text or "").strip():
+        _ROLE_RAG_OVERRIDES[r] = text or ""
+    else:
+        _ROLE_RAG_OVERRIDES.pop(r, None)
+
+
+def update_role_rag(role: str, text: str):
+    set_role_rag_source_text(role, text)

@@ -19,4 +19,5 @@ from .tenant_auth import router as tenant_auth_router
 from .campaign_workspace import router as campaign_workspace_router
 from .mcp import router as mcp_router
 from .llm import router as llm_router
+from .voice_settings import router as voice_settings_router
 

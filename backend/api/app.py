@@ -34,6 +34,7 @@ from api.routes import (
     campaign_workspace_router,
     mcp_router,
     llm_router,
+    voice_settings_router,
 )
 from pathlib import Path
 from config import FRONTEND_DIR
@@ -154,6 +155,7 @@ def create_app() -> FastAPI:
     app.include_router(campaign_workspace_router)
     app.include_router(mcp_router)
     app.include_router(llm_router)
+    app.include_router(voice_settings_router)
 
     static_dir = FRONTEND_DIR / "static"
     if static_dir.is_dir():

@@ -412,6 +412,7 @@ async def get_tuning(request: Request):
     }
 
 class TuningUpdate(BaseModel):
+    role: str = ""
     prompt: str = ""
     rag: str = ""
     greeting_text: str = ""
@@ -421,7 +422,7 @@ class TuningUpdate(BaseModel):
 
 @router.post("/api/tuning")
 async def update_tuning(data: TuningUpdate, request: Request):
-    role = _role_from_request(request)
+    role = (data.role or _role_from_request(request) or "sales_1").strip().lower()
     logger.info("update_tuning role={!r} qparams={}", role, dict(request.query_params))
 
     if not is_console_role(role):
@@ -1144,13 +1145,14 @@ async def delete_rag_doc(request: Request, id: str = "", role: str = ""):
 
 
 class RagUpdate(BaseModel):
+    role: str = ""
     rag: str = ""
 
 
 @router.post("/api/rag")
 async def update_rag(data: RagUpdate, request: Request):
     """Save the role's RAG knowledge from the console and rebuild its chunk index."""
-    role = _role_from_request(request)
+    role = (data.role or _role_from_request(request) or "sales_1").strip().lower()
     if not is_console_role(role):
         raise HTTPException(400, f"Invalid role: {role}")
 
@@ -1405,6 +1407,7 @@ async def get_role_variables(role: str, request: Request):
 
 
 class ManualCallReq(BaseModel):
+    role: str = ""
     to: str
     callee_name: str = ""
     title: str = "Mr."
@@ -1424,7 +1427,7 @@ async def manual_call(
     request: Request,
     _user: dict = Depends(get_current_user_optional),
 ):
-    role = _role_from_request(request)
+    role = (data.role or _role_from_request(request) or "sales_1").strip().lower()
     state = get_state(role)
     vobiz_config = state.get("vobiz", {})
 

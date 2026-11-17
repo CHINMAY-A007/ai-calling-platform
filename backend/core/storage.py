@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import json
 import threading
 import asyncio
@@ -332,6 +333,11 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                     pass
             try:
                 conn.execute("ALTER TABLE leads ADD COLUMN IF NOT EXISTS recording_url TEXT DEFAULT ''")
+                conn.execute("ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS address TEXT DEFAULT ''")
+                conn.execute("ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS direction TEXT DEFAULT 'outbound'")
+                conn.execute("ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS direction TEXT DEFAULT 'inbound'")
+                conn.execute("ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS matched_lead_id TEXT DEFAULT ''")
+                conn.execute("ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS matched_source TEXT DEFAULT ''")
             except psycopg2.Error:
                 pass
             conn.commit()

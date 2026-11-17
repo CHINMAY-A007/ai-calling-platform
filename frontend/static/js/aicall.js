@@ -3321,6 +3321,10 @@
   PAGES.knowledge = {
     title: 'Knowledge Base',
     sub: 'What the agent knows, and how it finds it',
+    actions: function () {
+      return '<div class="select-wrap" style="width:160px"><select class="select" id="rag-role">' +
+        (typeof agentOptions === 'function' ? agentOptions() : '<option value="' + esc(state.role) + '">' + esc(state.role) + '</option>') + '</select></div>';
+    },
     render: function () {
       return Promise.all([
         api('/api/rag' + roleParam()),
@@ -3338,10 +3342,8 @@
           '<div class="card" style="margin-top:16px"><div class="card-head"><div class="card-title">Source text</div>' +
           '<div class="card-head-actions"><button class="btn secondary" id="rag-reindex">Rebuild graph</button>' +
           '<span class="card-sub">' + (text.length || 0) + ' characters</span></div></div>' +
-          (text
-            ? '<textarea class="editor" id="rag-editor" style="min-height:34vh">' + esc(text) + '</textarea>' +
-              '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="rag-save">Save and rebuild</button></div>'
-            : emptyState('No knowledge yet', 'Add the facts the agent should know. The graph is built from this text.', null, null, 'book')) +
+          '<textarea class="editor" id="rag-editor" placeholder="Enter knowledge base text, product info, FAQs, etc..." style="min-height:34vh">' + esc(text) + '</textarea>' +
+          '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="rag-save">Save and rebuild</button></div>' +
           '</div>' +
           '<div class="grid-2" style="margin-top:16px">' +
           '<div class="card"><div class="card-head"><div class="card-title">Ask the knowledge base</div></div>' +
@@ -3359,14 +3361,23 @@
       });
     },
     after: function () {
+      var roleSelect = el('rag-role');
+      if (roleSelect) {
+        roleSelect.value = state.role;
+        roleSelect.onchange = function () {
+          state.role = roleSelect.value;
+          localStorage.setItem('aicall_role', state.role);
+          go('knowledge');
+        };
+      }
       var save = el('rag-save');
       if (save) {
         save.onclick = function () {
           save.disabled = true;
           save.innerHTML = 'Saving…';
-          api('/api/rag' + roleParam(), { method: 'POST', body: { rag: el('rag-editor').value } })
+          api('/api/rag' + roleParam(), { method: 'POST', body: { rag: el('rag-editor').value, role: state.role } })
             .then(function (d) {
-              toast('Saved. ' + d.chunks + ' chunks, ' + d.entities + ' entities, ' + d.edges + ' connections', 'success');
+              toast('Saved. ' + d.chunks + ' chunks, ' + (d.entities || 0) + ' entities, ' + (d.edges || 0) + ' connections', 'success');
               go('knowledge');
             })
             .catch(function (e) { toast(String(e.message || e), 'danger'); })
