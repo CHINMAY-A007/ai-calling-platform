@@ -138,7 +138,7 @@ def _invalidate_state_cache():
         conn = _get_conn()
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
             ("last_cache_invalidation_time", str(time.time())),
         )
         conn.commit()
@@ -498,7 +498,7 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                 "sales_2",
             ):
                 conn.execute(
-                    "INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (tenant_id, role) DO NOTHING",
+                    "INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (role) DO NOTHING",
                     (role,)
                 )
             conn.commit()
@@ -800,7 +800,7 @@ def _set_campaign_want_running_sync(role: str, wanted: bool) -> None:
     if wanted:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
             (k, "1"),
         )
     else:
@@ -843,7 +843,7 @@ def _set_campaign_globally_paused_sync(paused: bool) -> None:
     if paused:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
             (_CAMPAIGN_PAUSED_META, "1"),
         )
     else:
@@ -869,7 +869,7 @@ def _set_campaign_master_hold_sync(held: bool) -> None:
     if held:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
             (_CAMPAIGN_HOLD_META, "1"),
         )
     else:
@@ -966,7 +966,7 @@ def _save_role_state_sync(role: str, prompt: str = None, rag: str = None, vobiz_
     conn = _get_conn()
     role = (role or "sellers").strip().lower()
     # Ensure a row exists ??? bare UPDATE silently affects 0 rows if the role was never inserted.
-    conn.execute("INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (tenant_id, role) DO NOTHING", (role,))
+    conn.execute("INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (role) DO NOTHING", (role,))
     updates = []
     params = []
     if prompt is not None:
@@ -3567,7 +3567,7 @@ def set_paused_sources_sync(role: str, sources: list[str]) -> None:
     val_str = json.dumps(sources)
     conn.execute(
         "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-        "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
         (key, val_str)
     )
     conn.commit()
