@@ -529,8 +529,23 @@ async def vobiz_incoming(request: Request):
         _CAMPAIGN_DATA[camp_id]["_greeting_spoken"] = True
         _CAMPAIGN_DATA[camp_id]["_greeting_spoken_by_xml"] = False
 
+    rec_callback_url = ""
+    public_base = (
+        (settings.vobiz_public_base_url or "").rstrip("/")
+        or (f"{request.url.scheme}://{request.headers.get('host')}" if request and request.headers.get("host") else "")
+    )
+    if public_base:
+        rec_callback_url = f"{public_base}/vobiz/recording-callback?camp_id={camp_id}"
+
+    if caller_id:
+        asyncio.create_task(_start_vobiz_call_recording(caller_id, camp_id or ""))
+
     return Response(
-        content=build_incoming_stream_xml(wss_url, greeting_text=greeting_text),
+        content=build_incoming_stream_xml(
+            wss_url,
+            greeting_text=greeting_text,
+            recording_callback_url=rec_callback_url,
+        ),
         media_type="application/xml",
     )
 
@@ -562,6 +577,7 @@ async def vobiz_greeting_wav(role: str):
 
 
 @router.post("/vobiz/recording-callback")
+@router.get("/vobiz/recording-callback")
 async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = None):
     """Vobiz posts the finished telephony recording URL here (``record=true``).
 
