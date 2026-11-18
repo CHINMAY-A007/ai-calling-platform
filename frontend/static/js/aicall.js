@@ -3437,7 +3437,7 @@
   // ── voice settings ───────────────────────────────────────────────────────
   PAGES.voice = {
     title: 'Voice Settings',
-    sub: 'Select from prebuilt Gemini Live enterprise voices with on-demand audio preview synthesis',
+    sub: 'Select from prebuilt Gemini Live enterprise voices and audition the pre-recorded sample for each',
     actions: function () {
       return '<div class="select-wrap" style="width:160px"><select class="select" id="voice-role">' +
         (typeof agentOptions === 'function' ? agentOptions() : '<option value="' + esc(state.role) + '">' + esc(state.role) + '</option>') + '</select></div>';
@@ -3535,7 +3535,7 @@
               '<input class="input" id="voice-custom-text" value="Hello, this is AICall AI calling to confirm your appointment. Have a wonderful day!" placeholder="Enter text to synthesize preview with any voice" style="flex:1">' +
               '<button class="btn secondary" id="btn-reset-preview-text" style="white-space:nowrap" title="Reset sample text">' + icon('refresh', 14) + ' Reset Script</button>' +
             '</div>' +
-            '<div class="hint">Type any custom script above and click "Play Preview" on any card below to synthesize and audition in real-time. Audio is generated on-demand only.</div>' +
+            '<div class="hint">Click "Play Preview" on any card below to hear its pre-recorded sample clip. Voices without a sample are marked unavailable.</div>' +
           '</div>' +
         '</div>' +
         '<div class="voice-grid" id="voice-grid">' + cards + '</div>';
@@ -3603,7 +3603,12 @@
               body: { voice: vName, text: previewText }
             }).then(function (res) {
               prevBtn.disabled = false;
-              var audioSrc = res.audio_url || ('/static/audio/voices/' + vName.toLowerCase() + '.mp3');
+              if (!res || res.status === 'unavailable' || !res.audio_url) {
+                toast((res && res.detail) || 'No pre-recorded sample is available for this voice', 'warning');
+                if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
+                return;
+              }
+              var audioSrc = res.audio_url;
               if (audioElem) {
                 audioElem.src = audioSrc;
                 audioElem.play().then(function () {
@@ -3613,21 +3618,10 @@
                     labelSpan.innerHTML = '<span class="audio-wave-bars"><span></span><span></span><span></span><span></span></span> Playing…';
                   }
                 }).catch(function (playErr) {
-                  console.warn('Direct audio play blocked, falling back to speech synthesis:', playErr);
-                  if ('speechSynthesis' in window) {
-                    var utt = new SpeechSynthesisUtterance(previewText);
-                    utt.pitch = (vName.toLowerCase() === 'charon' || vName.toLowerCase() === 'orpheus') ? 0.75 : 1.1;
-                    speechSynthesis.cancel();
-                    speechSynthesis.speak(utt);
-                    if (labelSpan) labelSpan.innerHTML = '<span class="audio-wave-bars"><span></span><span></span><span></span></span> Speaking…';
-                    utt.onend = function () {
-                      if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
-                      activePrevBtn = null;
-                    };
-                  } else {
-                    toast('Browser blocked audio playback', 'warning');
-                    if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
-                  }
+                  console.warn('Audio playback blocked:', playErr);
+                  toast('Browser blocked audio playback - tap Play Preview again', 'warning');
+                  if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
+                  activePrevBtn = null;
                 });
 
                 audioElem.onended = function () {
