@@ -74,6 +74,16 @@ def total_active_vobiz_calls() -> int:
     return int(sum(_ACTIVE_VOBIZ_CALLS_BY_ROLE.values()))
 
 
+def is_system_at_call_capacity() -> bool:
+    """Return True if total active Vobiz calls reaches max system capacity."""
+    try:
+        from config import settings
+        max_cap = int(getattr(settings, "max_concurrent_calls", 20) or 20)
+        return total_active_vobiz_calls() >= max_cap
+    except Exception:
+        return False
+
+
 def acquire_vobiz_call_slot(role: str) -> None:
     """Reserve one telephony slot for ``role``; updates global active count for dashboards."""
     global _ACTIVE_VOBIZ_CALLS
