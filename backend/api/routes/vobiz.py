@@ -551,7 +551,7 @@ async def vobiz_incoming(request: Request):
 
 
 @router.get("/vobiz/greeting/{role}.wav")
-async def vobiz_greeting_wav(role: str):
+async def vobiz_greeting_wav(role: str, variant: str = ""):
     """Serve the pre-recorded greeting PCM as a 16 kHz mono WAV so Vobiz can
     play it instantly via the <Play> verb in the answer XML (no WS latency)."""
     try:
@@ -560,7 +560,7 @@ async def vobiz_greeting_wav(role: str):
         import io
         import wave
 
-        pcm, sr = load_recorded_greeting_pcm(role) or (b"", 16000)
+        pcm, sr = load_recorded_greeting_pcm(role, variant=variant) or (b"", 16000)
         if not pcm:
             return Response(content=b"", media_type="audio/x-wav", status_code=404)
         pcm16, _ = pcm_resample(pcm, int(sr or 16000), 16000)

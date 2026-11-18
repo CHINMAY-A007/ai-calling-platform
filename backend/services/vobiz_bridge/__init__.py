@@ -374,11 +374,13 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     role = None
     opening_pcm = None
     greeting_spoken = False
+    _inbound = False
     if camp_id and camp_id in _CAMPAIGN_DATA:
         entry = _CAMPAIGN_DATA[camp_id] or {}
         role = entry.get("_role") or entry.get("role")
         opening_pcm = entry.get("opening_pcm")
         greeting_spoken = bool(entry.get("_greeting_spoken"))
+        _inbound = bool(entry.get("_inbound"))
     role = (role or manual_role or "sales_1").strip().lower()
 
     # Sandbox / factory agent leg: the agent's own prompt + voice (and its
@@ -405,22 +407,7 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     else:
         prompt = (state.get("prompt") or "").strip() or (state.get("prompt_parts", {}).get("system") or "").strip() or get_role_prompt_text(role)
 
-    # Append any extra prompt parts (fallback, escalation, closing, compliance)
-    parts = state.get("prompt_parts") or {}
-    extra_sections = []
-    for field_name, heading in [
-        ("fallback", "FALLBACK INSTRUCTIONS"),
-        ("escalation", "ESCALATION INSTRUCTIONS"),
-        ("closing", "CLOSING INSTRUCTIONS"),
-        ("compliance", "COMPLIANCE INSTRUCTIONS"),
-    ]:
-        val = (parts.get(field_name) or "").strip()
-        if val:
-            extra_sections.append(f"## {heading}:\n{val}")
-
     system_text = prompt.strip()
-    if extra_sections:
-        system_text += "\n\n" + "\n\n".join(extra_sections)
 
     # Cap the persona/prompt FIRST so the knowledge base is never the part
     # that gets sliced off when the (DB-edited) prompt is large.
@@ -454,17 +441,32 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
                 f"{rag_text[:rag_budget].strip()}"
             )
 
-    from core.state import resolved_greeting_text
+    from core.state import resolved_greeting_text, resolved_inbound_greeting
     from core.opening_line import looks_like_real_name, _interpolate_first_name
 
     g_text = ""
-    if camp_id and camp_id in _CAMPAIGN_DATA:
-        g_text = (_CAMPAIGN_DATA[camp_id].get("greeting_text") or "").strip()
-    if not g_text and not is_factory:
+    if _inbound and not is_factory:
         try:
-            g_text = resolved_greeting_text(role).strip()
+            g_text = resolved_inbound_greeting(role).strip()
         except Exception:
             g_text = ""
+    elif camp_id and camp_id in _CAMPAIGN_DATA:
+        g_text = (_CAMPAIGN_DATA[camp_id].get("greeting_text") or "").strip()
+
+    if not g_text and not is_factory:
+        try:
+            g_text = (resolved_inbound_greeting(role) if _inbound else resolved_greeting_text(role)).strip()
+        except Exception:
+            g_text = ""
+
+    if _inbound and not opening_pcm:
+        try:
+            from core.greeting_pcm import load_recorded_greeting_pcm
+            inbound_pcm = load_recorded_greeting_pcm(role, variant="inbound", greeting_text=g_text)
+            if inbound_pcm:
+                opening_pcm = inbound_pcm
+        except Exception:
+            pass
 
     callee_name = ""
     if lead_name and looks_like_real_name(lead_name):
@@ -570,7 +572,11 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
         # factory agent defines its own opener via its prompt, so never inject
         # this generic line for it.
         if not g_text and not is_factory:
-            g_text = "Hello, may I know who I am speaking with please?"
+            g_text = (
+                resolved_inbound_greeting(role)
+                if _inbound
+                else "Hello, may I know who I am speaking with please?"
+            )
         system_text = (
             "[CRITICAL CALLEE NAME HANDLING - NO NAME PROVIDED INITIALLY - STRICT 'MR.' & NO-SUFFIX RULE]:\n"
             "- No prospect name was provided initially for this call.\n"
@@ -589,10 +595,11 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     needs_kick = False
 
     greeting_instruction = (
-        "CRITICAL GREETING INSTRUCTION: The outbound call just connected with the prospect. "
-        f"You MUST speak this opening greeting as your very first response, word for word:\n\"{g_text}\"\n"
-        "Speak with an authentic, natural, distinct Indian accent (zero American or Western accent) and realistic conversational emotion. "
-        "After speaking this opening greeting, stop, listen carefully to the caller's answer, and then continue the conversation naturally in an authentic Indian accent based on your prompt and the Knowledge Base.\n\n"
+        "CRITICAL GREETING INSTRUCTION: "
+        + ("The caller just called in. " if _inbound else "The outbound call just connected with the prospect. ")
+        + f"You MUST speak this opening greeting as your very first response, word for word:\n\"{g_text}\"\n"
+        + "Speak with an authentic, natural, distinct Indian accent (zero American or Western accent) and realistic conversational emotion. "
+        + "After speaking this opening greeting, stop, listen carefully to the caller's answer, and then continue the conversation naturally in an authentic Indian accent based on your prompt and the Knowledge Base.\n\n"
     ) if g_text else ""
 
     if opening_pcm:

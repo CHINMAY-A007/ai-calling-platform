@@ -135,6 +135,33 @@ def resolved_greeting_text(role: str) -> str:
     return text
 
 
+def resolved_inbound_greeting(role: str) -> str:
+    """Resolved inbound greeting text for role, substituting placeholders."""
+    state = get_state(role)
+    parts = state.get("prompt_parts") or {}
+    if isinstance(parts, str):
+        try:
+            parts = json.loads(parts)
+        except Exception:
+            parts = {}
+
+    template = (
+        state.get("inbound_greeting_template")
+        or (parts.get("inbound_greeting") if isinstance(parts, dict) else None)
+        or "Hello, thank you for calling. My name is {agent_name}. How can I help you today?"
+    )
+    if not isinstance(template, str) or not template.strip():
+        template = "Hello, thank you for calling. My name is {agent_name}. How can I help you today?"
+
+    agent_name = (state.get("agent_name") or "Priya").strip() if state.get("agent_name") else "Priya"
+    company_name = (state.get("company_name") or "AICall AI").strip() if state.get("company_name") else "AICall AI"
+
+    resolved = template.replace("{agent_name}", agent_name).replace("{company_name}", company_name)
+    resolved = resolved.replace("{Agent_Name}", agent_name).replace("{Company_Name}", company_name)
+    resolved = resolved.replace("{AGENT_NAME}", agent_name).replace("{COMPANY_NAME}", company_name)
+    return resolved.strip()
+
+
 def init_state():
     """Initialize campaign tasks for all roles."""
     for role in _ROLES:

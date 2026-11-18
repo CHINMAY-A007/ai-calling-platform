@@ -373,9 +373,9 @@ async def get_tuning(request: Request):
         "history": parts.get("history") or [],
     }
 
-    inbound_template = state.get("inbound_greeting_template") or "Hi, this is {agent_name} from {company_name}. May I know your name?"
+    inbound_template = state.get("inbound_greeting_template") or "Hello, thank you for calling. My name is {agent_name}. How can I help you today?"
     agent_name = state.get("agent_name") or "Priya"
-    company_name = state.get("company_name") or "AICall"
+    company_name = state.get("company_name") or "AICall AI"
     prompts["inbound_greeting"] = parts.get("inbound_greeting") or inbound_template
 
     # Surface any custom user-added prompt sections dynamically
@@ -2114,7 +2114,7 @@ async def cancel_virtual_meet(lead_id: int, request: Request):
 @router.get("/api/roles")
 async def list_console_roles(request: Request):
     from core.role_sandbox import ROLE_DISPLAY_NAMES
-    names = set(ALL_CONSOLE_ROLES)
+    names = {"sales_1"}
     try:
         from core.storage import _get_conn
         conn = _get_conn()
@@ -2133,7 +2133,7 @@ async def list_console_roles(request: Request):
         return int(tail) if tail.isdigit() else 0
 
     return {"roles": [
-        {"role": r, "display": ROLE_DISPLAY_NAMES.get(r, r)}
+        {"role": r, "display": ROLE_DISPLAY_NAMES.get(r, f"Agent {r.split('_')[-1]}" if r.startswith("sales_") else r)}
         for r in sorted(names, key=_num)
     ]}
 
@@ -2164,4 +2164,45 @@ async def create_console_role(request: Request, data: RoleCreate = RoleCreate())
         index_role_rag(role, "")
     except Exception:
         pass
-    return {"status": "created", "role": role, "display": role}
+    logger.info("Created new console role {}", role)
+    return {"status": "created", "role": role, "display": f"Agent {n}"}
+
+
+@router.delete("/api/roles/{role}")
+async def delete_console_role(role: str, request: Request):
+    r = (role or "").strip().lower()
+    if r in ("sales_1", "default"):
+        raise HTTPException(400, "The default agent (sales_1) cannot be deleted.")
+    if not is_console_role(r):
+        raise HTTPException(404, f"Agent role {r} not found.")
+
+    from core.storage import _get_conn
+    conn = _get_conn()
+    conn.execute("DELETE FROM role_state WHERE role = %s", (r,))
+    try:
+        conn.execute("DELETE FROM app_settings WHERE key LIKE %s", (f"%{r}%",))
+    except Exception:
+        pass
+    try:
+        conn.execute("DELETE FROM rag_chunks WHERE role = %s", (r,))
+    except Exception:
+        pass
+
+    # Clear memory overrides and disk greeting caches
+    try:
+        from prompts.priya import _ROLE_PROMPT_OVERRIDES, _ROLE_RAG_OVERRIDES
+        _ROLE_PROMPT_OVERRIDES.pop(r, None)
+        _ROLE_RAG_OVERRIDES.pop(r, None)
+    except Exception:
+        pass
+
+    try:
+        from core.greeting_pcm import greeting_pcm_paths
+        p1, p2 = greeting_pcm_paths(r)
+        p1.unlink(missing_ok=True)
+        p2.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    logger.info("Successfully deleted agent role {}", r)
+    return {"status": "deleted", "role": r}

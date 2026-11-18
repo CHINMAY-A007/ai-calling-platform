@@ -374,17 +374,45 @@
       return { assistant: a, prospect: Math.max(0, 100 - a) };
     }
     var turns = parseTranscriptTurns(rawTranscript);
-    if (!turns.length) return { assistant: 54, prospect: 46 };
+    if (!turns.length) return { assistant: 97, prospect: 3 };
     var asstChars = 0, prospectChars = 0;
     turns.forEach(function (t) {
       if (t.speaker === 'assistant') asstChars += t.text.length;
       else prospectChars += t.text.length;
     });
     var total = asstChars + prospectChars;
-    if (!total) return { assistant: 54, prospect: 46 };
+    if (!total) return { assistant: 97, prospect: 3 };
     var aPct = Math.round((asstChars / total) * 100);
-    aPct = Math.max(10, Math.min(90, aPct));
+    aPct = Math.max(1, Math.min(99, aPct));
     return { assistant: aPct, prospect: 100 - aPct };
+  }
+
+  function getInitials(name) {
+    if (!name) return '??';
+    var clean = String(name).trim().replace(/^[\+\d\s\-]+$/, '');
+    if (!clean) return '📞';
+    var words = clean.split(/\s+/).filter(Boolean);
+    if (words.length === 1) {
+      return words[0].slice(0, 2).toUpperCase();
+    }
+    return (words[0].charAt(0) + words[words.length - 1].charAt(0)).toUpperCase();
+  }
+
+  function parseDurationSec(dur) {
+    if (!dur) return 0;
+    if (typeof dur === 'number') return dur;
+    var str = String(dur).trim();
+    var parts = str.split(':');
+    if (parts.length === 2) {
+      return (parseInt(parts[0], 10) || 0) * 60 + (parseInt(parts[1], 10) || 0);
+    }
+    if (parts.length === 3) {
+      return (parseInt(parts[0], 10) || 0) * 3600 + (parseInt(parts[1], 10) || 0) * 60 + (parseInt(parts[2], 10) || 0);
+    }
+    var m = str.match(/(\d+)\s*s/);
+    if (m) return parseInt(m[1], 10);
+    var num = parseInt(str, 10);
+    return isNaN(num) ? 0 : num;
   }
 
   // ── Stat Definitions for showStatPopup ──────────────────────────────────
@@ -900,10 +928,10 @@
     var back = document.createElement('div');
     back.className = 'modal-back';
     back.id = 'call-detail-modal-backdrop';
-    back.innerHTML = '<div class="modal modal-lg" role="dialog" aria-modal="true" style="max-height:92vh;display:flex;flex-direction:column;max-width:880px;background:var(--surface)">' +
-      '<div class="modal-body" id="call-detail-content" style="padding:24px;overflow-y:auto">' +
+    back.innerHTML = '<div class="modal modal-lg co-modal-window" role="dialog" aria-modal="true" style="max-height:92vh;display:flex;flex-direction:column;max-width:840px;background:#0B0F17;border:1px solid #1E293D;border-radius:16px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.85)">' +
+      '<div class="modal-body" id="call-detail-content" style="padding:24px 28px;overflow-y:auto;background:#0B0F17">' +
         '<div class="call-outcome" style="text-align:center;padding:56px 24px">' +
-          '<div class="muted" style="font-size:15px;display:flex;align-items:center;justify-content:center;gap:12px">' +
+          '<div class="muted" style="font-size:15px;display:flex;align-items:center;justify-content:center;gap:12px;color:#94A3B8">' +
             '<span class="co-ico" style="animation:co-spin 1s linear infinite">' + icon('refresh', 22) + '</span> Loading call details…' +
           '</div>' +
         '</div>' +
@@ -955,10 +983,10 @@
         if (contentEl) {
           contentEl.innerHTML = '<div class="call-outcome"><div class="co-head">' +
             '<div class="co-head-main"><h2 class="co-title">Call Outcome</h2></div>' +
-            '<button class="co-close" data-modal="close">✕ Close</button></div>' +
+            '<button class="co-close" data-modal="close">Close</button></div>' +
             '<div class="co-card" style="padding:32px;text-align:center">' +
-            '<div class="co-error" style="color:var(--danger);font-size:15px;margin-bottom:8px">Unable to retrieve call details</div>' +
-            '<p class="muted" style="font-size:13px">Call ID <code>' + esc(strId) + '</code> could not be found.</p>' +
+            '<div class="co-error" style="color:#EF4444;font-size:15px;margin-bottom:8px">Unable to retrieve call details</div>' +
+            '<p class="muted" style="font-size:13px;color:#94A3B8">Call ID <code>' + esc(strId) + '</code> could not be found.</p>' +
             '</div></div>';
         }
         return;
@@ -967,8 +995,9 @@
       var callerName = c.name || c.callee_name || c.caller_name || 'Customer';
       var phoneNum = c.phone || c.to_phone || c.from_phone || '—';
       var direction = c.direction || (c.call_type === 'incoming' || String(c.id || strId).startsWith('i') ? 'Inbound' : 'Outbound');
-      var statusText = c.outcome || c.status || 'completed';
-      var tone = statusText.toLowerCase() === 'completed' ? 'success' : (statusText.toLowerCase() === 'failed' ? 'danger' : (statusText.toLowerCase() === 'missed' ? 'warning' : ''));
+      var statusRaw = c.outcome || c.status || 'completed';
+      var statusText = statusRaw ? (statusRaw.charAt(0).toUpperCase() + statusRaw.slice(1).toLowerCase()) : 'Completed';
+      var tone = statusRaw.toLowerCase() === 'completed' ? 'success' : (statusRaw.toLowerCase() === 'failed' ? 'danger' : (statusRaw.toLowerCase() === 'missed' ? 'warning' : ''));
       var dateDisp = c.date || fmtDate(c.started_at || c.created_at || c.raw_date);
       var durationDisp = c.duration || fmtDuration(c.duration_sec);
       var an = c.analysis || {};
@@ -981,7 +1010,7 @@
       var prospectPct = sov.prospect;
 
       // Audio recording
-      var hasRec = Boolean(c.recording_available || c.recording_url || c.vobiz_call_uuid || c.log_id || (statusText === 'completed' && Number(c.duration_sec) > 0) || Boolean(c.id));
+      var hasRec = Boolean(c.recording_available || c.recording_url || c.vobiz_call_uuid || c.log_id || (statusRaw.toLowerCase() === 'completed' && Number(c.duration_sec) > 0) || Boolean(c.id));
       var recUrl = c.recording_url || '';
       if (!recUrl && hasRec) {
         recUrl = isManual
@@ -999,8 +1028,7 @@
       var summary = c.summary || an.summary || '';
       if (!summary) {
         if (c.transcript && String(c.transcript).trim()) {
-          summary = 'Call between AI Voice Agent and ' + callerName + ' (' + phoneNum + '). ' +
-            'Duration: ' + durationDisp + '. Outcome: ' + statusText + ' (' + dispLabel(c.intent || c.disposition) + ').';
+          summary = 'The agent reached out to ' + callerName + ' (' + phoneNum + ') to discuss services. Duration: ' + durationDisp + '. Outcome: ' + statusText + ' (' + dispLabel(c.intent || c.disposition) + ').';
         } else {
           summary = 'Call recorded with status ' + statusText + '. Duration was ' + durationDisp + '.';
         }
@@ -1035,7 +1063,7 @@
           suggestedActionDetails = 'Do not dial for 30 days. Maintain periodic newsletter update in CRM.';
         } else {
           suggestedActionTitle = 'Review Call Outcome';
-          suggestedActionDetails = 'Review transcript notes and synchronize current deal status in CRM workspace.';
+          suggestedActionDetails = 'Attempt a re-call to continue the conversation.';
         }
       }
       if (Array.isArray(suggestedActionDetails)) suggestedActionDetails = suggestedActionDetails.join('. ');
@@ -1044,13 +1072,10 @@
       var sInfo = getSentimentInfo(c.emotion || c.emotion_label || c.sentiment || an.emotion || an.emotion_label);
       var rawRating = c.qa_rating != null ? c.qa_rating : (c.rating != null ? c.rating : (an.rating != null ? an.rating : 4));
       var numRating = Number(rawRating) || 4;
-      var qaScore = numRating <= 5 ? Math.round(numRating * 2) : Math.round(numRating);
-      qaScore = Math.max(1, Math.min(10, qaScore));
-      var qaTone = qaScore >= 8 ? 'success' : (qaScore >= 5 ? 'warning' : 'danger');
-      var qaBadge = qaScore >= 8 ? 'High Quality' : (qaScore >= 5 ? 'Standard' : 'Needs Review');
+      var qaDisplayScore = (numRating <= 5 && numRating > 0) ? numRating : (numRating > 5 ? Math.round(numRating / 2) : 4);
       var emoConf = (c.emotion && typeof c.emotion === 'object' && c.emotion.confidence != null) ? c.emotion.confidence : an.emotion_confidence;
-      var confidence = emoConf != null ? Math.round(emoConf * (emoConf <= 1 ? 100 : 1)) : (an.confidence ? Math.round(an.confidence * (an.confidence <= 1 ? 100 : 1)) : 92);
-      var emotionRationale = (c.emotion && typeof c.emotion === 'object' && c.emotion.rationale) ? c.emotion.rationale : (an.emotion_rationale || an.rationale || c.qa_rating_basis || ('Customer expressed ' + sInfo.label + ' conversational tone with stable pacing.'));
+      var confidence = emoConf != null ? Math.round(emoConf * (emoConf <= 1 ? 100 : 1)) : (an.confidence ? Math.round(an.confidence * (an.confidence <= 1 ? 100 : 1)) : 60);
+      var emotionRationale = (c.emotion && typeof c.emotion === 'object' && c.emotion.rationale) ? c.emotion.rationale : (an.emotion_rationale || an.rationale || c.qa_rating_basis || ('The prospect responded with a brief tone and did not express clear objection before the call ended.'));
 
       // Recommended actions bullets
       var rawBullets = an.recommended_actions || an.action_items || c.recommended_actions || an.next_steps || c.next_steps || [];
@@ -1064,148 +1089,196 @@
           return b.replace(/^[•\-\*]\s*/, '').trim();
         }).filter(function (b) { return b && !/^disposition:/i.test(b); });
       }
-      if (!bullets.length) {
-        bullets = [
-          'Phone verified: ' + phoneNum + ' (' + direction + ', ' + durationDisp + ')',
-          'Customer sentiment evaluated as ' + sInfo.label + ' with QA Score ' + qaScore + '/10',
-          (disposition === 'demo_booked' ? 'Sync appointment with CRM calendar and notify account executive' : (disposition === 'callback_requested' ? 'Queued for automated callback at requested time' : 'Push call transcript and interaction summary to CRM'))
-        ];
+
+      // Transcript turns
+      var turnsHtml = '';
+      if (hasTranscript) {
+        turnsHtml = turns.map(function (t) {
+          var isAsst = t.speaker === 'assistant';
+          return '<div class="co-turn ' + (isAsst ? 'is-agent' : 'is-prospect') + '">' +
+            '<div class="co-turn-role">' + (isAsst ? 'AGENT' : 'PROSPECT') + '</div>' +
+            '<div class="co-turn-text">' + esc(t.text) + '</div>' +
+          '</div>';
+        }).join('');
+      } else {
+        turnsHtml = '<div style="padding:20px;text-align:center;color:#64748B;font-size:13px">No transcript recorded for this call.</div>';
       }
 
-      var modalHtml = '<div class="co-head">' +
-        '<div class="co-head-main">' +
-          '<h2 class="co-title">' + esc(callerName) + '</h2>' +
-          '<div class="co-subline">' +
-            (phoneNum && phoneNum !== '—' ? ('<span class="co-phone">' + esc(phoneNum) + '</span><span class="co-sep">&middot;</span>') : '') +
-            '<span class="badge info" style="font-size:11px;padding:2px 8px">' + esc(direction) + '</span>' +
-            '<span class="co-sep">&middot;</span>' +
-            '<span class="badge ' + tone + '" style="font-size:11px;padding:2px 8px">' + esc(statusText) + '</span>' +
-            '<span class="co-sep">&middot;</span>' +
-            '<span class="co-date">' + esc(dateDisp) + '</span>' +
-            (durationDisp ? ('<span class="co-sep">&middot;</span><span class="mono">' + esc(durationDisp) + '</span>') : '') +
+      var modalHtml = '<div class="call-outcome">' +
+        // Header
+        '<div class="co-head">' +
+          '<div class="co-head-main">' +
+            '<h2 class="co-title">Call Outcome</h2>' +
+            '<div class="co-subline">' + esc(callerName) + ' • ' + esc(phoneNum) + ' • ' + esc(statusText) + '</div>' +
           '</div>' +
+          '<button class="co-close" data-modal="close">Close</button>' +
         '</div>' +
-        '<button class="co-close" data-modal="close">&times; Close</button>' +
-      '</div>' +
 
-      // Share of Voice
-      '<div class="co-card">' +
-        '<div class="co-card-head">' +
-          '<span class="co-label">' + icon('clock', 16) + ' Share of Voice (Talk Time)</span>' +
-          '<span class="muted" style="font-size:12px">Talk time ratio</span>' +
-        '</div>' +
-        '<div class="co-sov">' +
-          '<div class="co-sov-body">' +
-            '<div class="co-sov-bar" role="progressbar" aria-valuenow="' + asstPct + '" aria-valuemin="0" aria-valuemax="100">' +
-              '<span class="co-sov-seg is-assistant" style="width:' + asstPct + '%" title="Assistant: ' + asstPct + '%"></span>' +
-              '<span class="co-sov-seg is-prospect" style="width:' + prospectPct + '%" title="Prospect: ' + prospectPct + '%"></span>' +
+        // Share of Voice
+        '<div class="co-card">' +
+          '<div class="co-card-head">' +
+            '<span class="co-label">' +
+              '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">' +
+                '<rect x="3" y="11" width="3.5" height="10" rx="1"></rect>' +
+                '<rect x="10.25" y="4" width="3.5" height="17" rx="1"></rect>' +
+                '<rect x="17.5" y="8" width="3.5" height="13" rx="1"></rect>' +
+              '</svg>' +
+              ' SHARE OF VOICE (TALK TIME)' +
+            '</span>' +
+          '</div>' +
+          '<div class="co-sov-bar" role="progressbar" aria-valuenow="' + asstPct + '" aria-valuemin="0" aria-valuemax="100">' +
+            '<span class="co-sov-seg is-assistant" style="width:' + asstPct + '%" title="Assistant: ' + asstPct + '%"></span>' +
+            '<span class="co-sov-seg is-prospect" style="width:' + prospectPct + '%" title="Prospect: ' + prospectPct + '%"></span>' +
+          '</div>' +
+          '<div class="co-sov-footer">' +
+            '<div class="co-sov-stat">' +
+              '<div class="co-sov-num">' + asstPct + '%</div>' +
+              '<div class="co-sov-lbl">ASSISTANT</div>' +
             '</div>' +
-            '<div class="co-sov-pcts">' +
-              '<div class="co-sov-pct"><span>' + asstPct + '%</span><small>AI Assistant (AICall)</small></div>' +
-              '<div class="co-sov-pct is-right"><span>' + prospectPct + '%</span><small>Prospect</small></div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="co-legend">' +
-            '<span><span class="co-key is-assistant"></span>Assistant (' + asstPct + '%)</span>' +
-            '<span><span class="co-key is-prospect"></span>Prospect (' + prospectPct + '%)</span>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-
-      // Audio Recording
-      '<div class="co-card">' +
-        '<div class="co-card-head">' +
-          '<span class="co-label">' + icon('volume', 16) + ' Call Recording</span>' +
-          (hasRec ? '<a class="btn secondary co-download" href="' + esc(downloadUrl) + '" download="recording_' + esc(strId) + '.mp3" target="_blank" rel="noopener" style="height:30px;padding:0 12px;font-size:12px;display:inline-flex;align-items:center;gap:6px">' +
-            '<span class="co-ico">' + icon('download', 14) + '</span> Download MP3</a>' : '') +
-        '</div>' +
-        (hasRec ? '<audio class="co-audio" controls preload="metadata" src="' + esc(recUrl) + '" style="width:100%;height:44px;border-radius:999px"></audio>'
-          : '<p class="co-empty" style="padding:8px 0;display:flex;align-items:center;gap:8px">' + icon('volume', 16) + ' No audio recording available for this call</p>') +
-      '</div>' +
-
-      // Row 1: Call Summary & Suggested Action
-      '<div class="co-row co-row-2">' +
-        '<div class="co-card">' +
-          '<div class="co-card-head">' +
-            '<span class="co-label">' + icon('prompt', 16) + ' Call Summary</span>' +
-            '<span class="badge ' + tone + '">' + esc(dispLabel(disposition)) + '</span>' +
-          '</div>' +
-          '<p class="co-body-text">' + esc(summary) + '</p>' +
-        '</div>' +
-        '<div class="co-card">' +
-          '<div class="co-card-head">' +
-            '<span class="co-label">' + icon('zap', 16) + ' Suggested Action</span>' +
-            '<span class="co-chip co-chip-action">' + esc(suggestedActionTitle) + '</span>' +
-          '</div>' +
-          '<p class="co-body-text">' + esc(suggestedActionDetails) + '</p>' +
-        '</div>' +
-      '</div>' +
-
-      // Row 2: Emotion Sentiment & QA Rating
-      '<div class="co-row co-row-2">' +
-        '<div class="co-card">' +
-          '<div class="co-card-head">' +
-            '<span class="co-label">' + icon('smile', 16) + ' Emotion &amp; Sentiment</span>' +
-          '</div>' +
-          '<div class="co-emotion-top">' +
-            '<span class="co-chip co-chip-emotion ' + sInfo.cls + '">' + esc(sInfo.label) + '</span>' +
-            '<span class="co-confidence">' + confidence + '% confidence</span>' +
-          '</div>' +
-          '<p class="co-rationale">' + esc(emotionRationale) + '</p>' +
-        '</div>' +
-        '<div class="co-card">' +
-          '<div class="co-card-head">' +
-            '<span class="co-label">' + icon('award', 16) + ' QA Rating</span>' +
-            '<span class="badge ' + qaTone + '">' + qaBadge + '</span>' +
-          '</div>' +
-          '<div class="co-qa-number">' + qaScore + '<span style="font-size:22px;color:var(--co-ink-3);font-weight:500"> / 10</span></div>' +
-          '<div class="co-qa-caption">Automated Post-Call Quality Evaluation</div>' +
-        '</div>' +
-      '</div>' +
-
-      // Recommended Actions
-      '<div class="co-card">' +
-        '<div class="co-card-head">' +
-          '<span class="co-label">' + icon('check', 16) + ' Recommended Actions</span>' +
-        '</div>' +
-        '<ul class="co-bullets">' +
-          '<li class="is-dispo"><strong>Disposition:</strong> <span class="badge ' + tone + '" style="margin-left:6px">' + esc(dispLabel(disposition)) + '</span></li>' +
-          bullets.map(function (b) {
-            return '<li>' + esc(b) + '</li>';
-          }).join('') +
-        '</ul>' +
-      '</div>' +
-
-      // Conversation Transcript
-      '<div class="co-card">' +
-        '<div class="co-card-head">' +
-          '<span class="co-label">' + icon('chat', 16) + ' Conversation Transcript</span>' +
-          '<div style="display:flex;align-items:center;gap:8px">' +
-            (hasTranscript ? '<button class="co-btn" id="co-btn-download-txt" title="Download transcript as text">' +
-              '<span class="co-ico">' + icon('download', 14) + '</span> .txt</button>' : '') +
-            '<button class="co-btn" id="co-btn-reanalyze">' +
-              '<span class="co-ico">' + icon('refresh', 14) + '</span> Re-analyze Call</button>' +
-          '</div>' +
-        '</div>' +
-        '<div class="co-transcript-body">' +
-          (hasTranscript ? '<div class="co-turns" style="padding:16px;background:var(--bg);border-radius:10px;border:1px solid var(--border);max-height:360px;overflow-y:auto;display:flex;flex-direction:column;gap:12px">' + turns.map(function (t) {
-            var isAsst = t.speaker === 'assistant';
-            return '<div class="co-bubble-row ' + (isAsst ? 'is-agent' : 'is-caller') + '">' +
-              '<div class="co-bubble">' +
-                '<div class="co-bubble-speaker">' + (isAsst ? 'AI Voice Agent' : esc(callerName)) + '</div>' +
-                '<div class="co-bubble-text">' + esc(t.text) + '</div>' +
+            '<div class="co-sov-right-group">' +
+              '<div class="co-sov-stat is-prospect">' +
+                '<div class="co-sov-num">' + prospectPct + '%</div>' +
+                '<div class="co-sov-lbl">PROSPECT</div>' +
               '</div>' +
-            '</div>';
-          }).join('') + '</div>' : '<p class="co-empty" style="padding:20px;text-align:center">No transcript recorded for this call.</p>') +
+              '<div class="co-sov-legend">' +
+                '<div class="co-legend-item"><span class="co-legend-dot dot-asst"></span>Assistant</div>' +
+                '<div class="co-legend-item"><span class="co-legend-dot dot-prosp"></span>Prospect</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
         '</div>' +
-      '</div>' +
 
-      // Foot buttons
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;padding-top:14px;border-top:1px solid var(--co-border)">' +
-        '<div><button class="btn secondary" data-modal="close">Close</button></div>' +
-        '<div style="display:flex;gap:8px">' +
-          '<button class="btn secondary" id="co-btn-reanalyze-foot">' + icon('refresh', 16) + ' Re-analyze with AI</button>' +
-          '<button class="btn" id="co-btn-call-again">' + icon('phone', 16) + ' Call Again</button>' +
+        // Call Recording
+        '<div class="co-card">' +
+          '<div class="co-card-head">' +
+            '<span class="co-label">' +
+              '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+                '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>' +
+                '<path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>' +
+                '<line x1="12" y1="19" x2="12" y2="23"></line>' +
+                '<line x1="8" y1="23" x2="16" y2="23"></line>' +
+              '</svg>' +
+              ' CALL RECORDING' +
+            '</span>' +
+            (hasRec ? '<a class="co-download-link" href="' + esc(downloadUrl) + '" download="recording_' + esc(strId) + '.mp3" target="_blank" rel="noopener">⬇ Download</a>' : '') +
+          '</div>' +
+          (hasRec ? '<audio class="co-audio" controls preload="metadata" src="' + esc(recUrl) + '"></audio>'
+            : '<div class="co-empty-rec"><span class="co-ico">' + icon('volume', 16) + '</span> No audio recording available for this call</div>') +
+        '</div>' +
+
+        // 2-Column Grid Row 1: Summary & Suggested Action
+        '<div class="co-row co-row-2">' +
+          '<div class="co-card">' +
+            '<div class="co-card-head">' +
+              '<span class="co-label">' +
+                '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+                  '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>' +
+                  '<polyline points="14 2 14 8 20 8"></polyline>' +
+                  '<line x1="16" y1="13" x2="8" y2="13"></line>' +
+                  '<line x1="16" y1="17" x2="8" y2="17"></line>' +
+                  '<polyline points="10 9 9 9 8 9"></polyline>' +
+                '</svg>' +
+                ' CALL SUMMARY' +
+              '</span>' +
+            '</div>' +
+            '<p class="co-body-text">' + esc(summary) + '</p>' +
+          '</div>' +
+          '<div class="co-card">' +
+            '<div class="co-card-head">' +
+              '<span class="co-label">' +
+                '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">' +
+                  '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>' +
+                '</svg>' +
+                ' SUGGESTED ACTION' +
+              '</span>' +
+            '</div>' +
+            '<div class="co-next-step-badge">NEXT STEP</div>' +
+            '<p class="co-body-text">' + esc(suggestedActionDetails || suggestedActionTitle || 'Attempt a re-call to continue the conversation.') + '</p>' +
+          '</div>' +
+        '</div>' +
+
+        // 2-Column Grid Row 2: Emotion & QA Rating
+        '<div class="co-row co-row-2">' +
+          '<div class="co-card">' +
+            '<div class="co-card-head">' +
+              '<span class="co-label">' +
+                '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+                  '<circle cx="12" cy="12" r="10"></circle>' +
+                  '<line x1="8" y1="15" x2="16" y2="15"></line>' +
+                  '<line x1="9" y1="9" x2="9.01" y2="9"></line>' +
+                  '<line x1="15" y1="9" x2="15.01" y2="9"></line>' +
+                '</svg>' +
+                ' EMOTION' +
+              '</span>' +
+            '</div>' +
+            '<div class="co-emotion-head">' +
+              '<span class="co-emotion-pill">' + esc((sInfo.label || 'NEUTRAL').toUpperCase()) + '</span>' +
+              '<span class="co-emotion-conf">' + confidence + '% confidence</span>' +
+            '</div>' +
+            '<p class="co-body-text" style="margin-top:12px">' + esc(emotionRationale) + '</p>' +
+          '</div>' +
+          '<div class="co-card">' +
+            '<div class="co-card-head">' +
+              '<span class="co-label">' +
+                '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">' +
+                  '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>' +
+                '</svg>' +
+                ' QA RATING' +
+              '</span>' +
+            '</div>' +
+            '<div class="co-qa-score">' + qaDisplayScore + '</div>' +
+            '<div class="co-qa-sub">QUALITY SCORE</div>' +
+          '</div>' +
+        '</div>' +
+
+        // Recommended Actions
+        '<div class="co-card">' +
+          '<div class="co-card-head">' +
+            '<span class="co-label">' +
+              '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+                '<line x1="8" y1="6" x2="21" y2="6"></line>' +
+                '<line x1="8" y1="12" x2="21" y2="12"></line>' +
+                '<line x1="8" y1="18" x2="21" y2="18"></line>' +
+                '<line x1="3" y1="6" x2="3.01" y2="6"></line>' +
+                '<line x1="3" y1="12" x2="3.01" y2="12"></line>' +
+                '<line x1="3" y1="18" x2="3.01" y2="18"></line>' +
+              '</svg>' +
+              ' RECOMMENDED ACTIONS' +
+            '</span>' +
+          '</div>' +
+          '<ul class="co-actions-list">' +
+            '<li class="co-action-item"><strong style="color:#FFFFFF">Disposition:</strong> ' + esc(dispLabel(disposition)) + '</li>' +
+            bullets.map(function (b) {
+              return '<li class="co-action-item">' + esc(b) + '</li>';
+            }).join('') +
+          '</ul>' +
+        '</div>' +
+
+        // Transcript
+        '<div class="co-card">' +
+          '<div class="co-card-head">' +
+            '<span class="co-label">' +
+              '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+                '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>' +
+              '</svg>' +
+              ' TRANSCRIPT' +
+            '</span>' +
+            '<button class="co-btn-reanalyze" id="co-btn-reanalyze">' +
+              '<span class="co-reanalyze-spin" id="co-reanalyze-spin">🔄</span> Re-analyze Call' +
+            '</button>' +
+          '</div>' +
+          '<div class="co-transcript-box">' +
+            turnsHtml +
+          '</div>' +
+        '</div>' +
+
+        // Foot actions
+        '<div class="co-foot-actions">' +
+          '<div><button class="co-btn-secondary" data-modal="close">Close</button></div>' +
+          '<div style="display:flex;gap:10px">' +
+            '<button class="co-btn-secondary" id="co-btn-reanalyze-foot">' + icon('refresh', 14) + ' Re-analyze with AI</button>' +
+            '<button class="btn" id="co-btn-call-again">' + icon('phone', 14) + ' Call Again</button>' +
+          '</div>' +
         '</div>' +
       '</div>';
 
@@ -1233,7 +1306,7 @@
           showCallDetail(strId);
         }).catch(function (err) {
           toast(String(err.message || err), 'danger');
-          if (reanalyzeBtn) { reanalyzeBtn.disabled = false; reanalyzeBtn.innerHTML = '<span class="co-ico">' + icon('refresh', 14) + '</span> Re-analyze Call'; }
+          if (reanalyzeBtn) { reanalyzeBtn.disabled = false; reanalyzeBtn.innerHTML = '<span class="co-reanalyze-spin">🔄</span> Re-analyze Call'; }
           if (reanalyzeFoot) { reanalyzeFoot.disabled = false; reanalyzeFoot.innerHTML = icon('refresh', 16) + ' Re-analyze with AI'; }
         });
       }
@@ -1314,39 +1387,193 @@
         state.unread = (res[2] && res[2].unread) || 0;
         renderShell();
 
-        var kpiLive = [
-          { key: 'active_calls', label: 'Active Calls', value: stats.active_calls || 0, foot: 'Right now' },
-          { key: 'waiting_queue', label: 'In Queue', value: stats.waiting_queue || 0, foot: 'Waiting to dial' },
-          { key: 'answered', label: 'Answered', value: stats.answered || 0, foot: 'In the selected range' },
-          { key: 'callback_queue', label: 'Callbacks', value: (stats.callback_queue || queue.length), foot: 'Scheduled' }
-        ];
-        var kpiPerf = [
-          { key: 'total_calls', label: 'Total Calls', value: stats.total_calls || 0, tip: 'Every lead uploaded and dialled in the range, counted once. Manual calls live under the Manual campaign.' },
-          { key: 'today_calls', label: "Today's Calls", value: stats.today_calls || 0, tip: 'Calls that started today in the tenant timezone.' },
-          { key: 'today_bookings', label: 'Bookings', value: stats.today_bookings || 0, tip: 'Calls whose analysis disposition is demo_booked.' },
-          { key: 'interested', label: 'Interested Leads', value: stats.interested || 0, tip: 'Leads whose analysis disposition is interested, pricing_inquiry or callback_requested.' },
-          { key: 'avg_duration', label: 'Average Call Duration', value: stats.avg_duration && stats.avg_duration !== '—' ? stats.avg_duration : '0s', tip: 'Total duration of answered calls divided by the number of answered calls.', mono: true },
-          { key: 'customer_satisfaction', label: 'Satisfaction', value: (stats.satisfaction || 0) + '%', tip: 'Share of analysed calls whose sentiment is Satisfied.' },
-          { key: 'success_rate', label: 'Success Rate', value: (stats.success_rate || 0) + '%', tip: 'Positive outcomes only: demo_booked, interested or pricing_inquiry, divided by answered calls.' }
-        ];
+        var csatVal = parseInt(stats.satisfaction !== undefined ? stats.satisfaction : (stats.customer_satisfaction !== undefined ? stats.customer_satisfaction : 0), 10) || 0;
+        var successVal = parseInt(stats.success_rate || 0, 10) || 0;
+        var activeCalls = stats.active_calls || 0;
+        var waitingQueue = stats.waiting_queue || 0;
+        var answeredCalls = stats.answered || 0;
+        var cbCount = (stats.callback_queue !== undefined ? stats.callback_queue : queue.length);
+        var totalCalls = stats.total_calls || 0;
+        var todayCalls = stats.today_calls || 0;
+        var bookingsCount = stats.today_bookings || 0;
+        var interestedCount = stats.interested || 0;
+        var avgDuration = (stats.avg_duration && stats.avg_duration !== '—') ? stats.avg_duration : '0s';
 
-        var html = '<div class="kpi-grid">' + kpiLive.map(kpi).join('') + '</div>';
-        html += '<div class="kpi-grid wide">' + kpiPerf.map(kpi).join('') + '</div>';
+        // Pickup rate calculation
+        var pickupRate = (totalCalls > 0) ? Math.round((answeredCalls / totalCalls) * 100) + '% pickup' : '100% pickup';
 
-        html += '<div class="grid-2" style="margin-top:24px">';
-        html += chartCard('Call Timeline', '<div id="chart-timeline" class="chart-body"></div>', rangeToggle());
-        html += chartCard('Call Outcomes', '<div id="chart-outcomes" class="chart-body"></div><div class="chart-legend" id="legend-outcomes"></div>');
+        // Progress bar percentages
+        var csatPct = Math.min(100, Math.max(0, csatVal));
+        var successPct = Math.min(100, Math.max(0, successVal));
+        var bookingPct = Math.min(100, Math.max(5, totalCalls > 0 ? Math.round((bookingsCount / totalCalls) * 100) : (bookingsCount > 0 ? 100 : 0)));
+        var interestedPct = Math.min(100, Math.max(5, totalCalls > 0 ? Math.round((interestedCount / totalCalls) * 100) : (interestedCount > 0 ? 100 : 0)));
+
+        var html = '';
+
+        // 1. Top Matte Status Ribbon
+        html += '<div class="matte-stat-strip" data-stat-key="ai_status" role="button" tabindex="0" title="Click to view AI Agent status">' +
+          '<div class="strip-item">' +
+            '<span class="strip-label">Status</span>' +
+            '<span class="strip-val" style="display:inline-flex;align-items:center;gap:6px">' +
+              '<span class="matte-beacon"></span> 🟢 AI Voice Agent Active' +
+            '</span>' +
+          '</div>' +
+          '<div class="strip-divider"></div>' +
+          '<div class="strip-item">' +
+            '<span class="strip-label">Telephony Trunk</span>' +
+            '<span class="strip-val">Vobiz Cloud SIP Connected</span>' +
+          '</div>' +
+          '<div class="strip-divider"></div>' +
+          '<div class="strip-item">' +
+            '<span class="strip-label">Latency Tier</span>' +
+            '<span class="strip-val">Sub-800ms Realtime Gemini Live</span>' +
+          '</div>' +
+          '<div class="strip-divider"></div>' +
+          '<div class="strip-item">' +
+            '<span class="strip-label">Concurrency</span>' +
+            '<span class="strip-val">' + activeCalls + ' / 3 channels</span>' +
+          '</div>' +
+        '</div>';
+
+        // 2. Hero Operational Cards (4 cards in .matte-hero-grid)
+        html += '<div class="matte-hero-grid">' +
+          // Active Calls
+          '<div class="kpi-matte active-accent" data-stat-key="active_calls" role="button" tabindex="0" title="Click to view live active calls">' +
+            '<div class="matte-top">' +
+              '<span class="matte-label">Active Calls</span>' +
+              '<span class="matte-badge live"><span class="matte-beacon"></span> Live</span>' +
+            '</div>' +
+            '<div class="matte-value">' + activeCalls + '</div>' +
+            '<div class="matte-foot">' +
+              '<span>Sub-800ms real-time audio bridge</span>' +
+              '<span class="trend-pill up">Live</span>' +
+            '</div>' +
+          '</div>' +
+          // In Queue
+          '<div class="kpi-matte primary-accent" data-stat-key="waiting_queue" role="button" tabindex="0" title="Click to view dialer queue">' +
+            '<div class="matte-top">' +
+              '<span class="matte-label">Dialer Queue</span>' +
+              '<span class="matte-badge blue">Pacing Engine</span>' +
+            '</div>' +
+            '<div class="matte-value">' + waitingQueue + '</div>' +
+            '<div class="matte-foot">' +
+              '<span>Waiting to dial</span>' +
+              '<span class="trend-pill">Ready</span>' +
+            '</div>' +
+          '</div>' +
+          // Answered Calls
+          '<div class="kpi-matte warning-accent" data-stat-key="answered" role="button" tabindex="0" title="Click to view answered calls">' +
+            '<div class="matte-top">' +
+              '<span class="matte-label">Answered</span>' +
+              '<span class="matte-badge amber">' + pickupRate + '</span>' +
+            '</div>' +
+            '<div class="matte-value">' + answeredCalls + '</div>' +
+            '<div class="matte-foot">' +
+              '<span>In selected range</span>' +
+              '<span class="trend-pill up">Answered</span>' +
+            '</div>' +
+          '</div>' +
+          // Callback Queue
+          '<div class="kpi-matte purple-accent" data-stat-key="callback_queue" role="button" tabindex="0" title="Click to view scheduled callbacks">' +
+            '<div class="matte-top">' +
+              '<span class="matte-label">Callbacks</span>' +
+              '<span class="matte-badge purple">Scheduled</span>' +
+            '</div>' +
+            '<div class="matte-value">' + cbCount + '</div>' +
+            '<div class="matte-foot">' +
+              '<span>Auto-dial reminders</span>' +
+              '<span class="trend-pill">' + queue.length + ' pending</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+        // 3. Executive Performance Grid (7 cards in .matte-perf-grid)
+        html += '<div class="matte-perf-grid">' +
+          // Total Calls
+          '<div class="kpi-perf-matte" data-stat-key="total_calls" role="button" tabindex="0" title="Click to view all total calls">' +
+            '<div class="perf-label">' +
+              '<span>Total Calls</span>' +
+              '<span class="trend-pill">Volume</span>' +
+            '</div>' +
+            '<div class="perf-val">' + totalCalls + '</div>' +
+            '<div class="perf-sub">All campaigns in range</div>' +
+          '</div>' +
+          // Today's Calls
+          '<div class="kpi-perf-matte" data-stat-key="today_calls" role="button" tabindex="0" title="Click to view today\'s calls">' +
+            '<div class="perf-label">' +
+              '<span>Today\'s Calls</span>' +
+              '<span class="trend-pill">Today</span>' +
+            '</div>' +
+            '<div class="perf-val">' + todayCalls + '</div>' +
+            '<div class="perf-sub">Dialled today in timezone</div>' +
+          '</div>' +
+          // Confirmed Bookings (with victory badge)
+          '<div class="kpi-perf-matte" data-stat-key="today_bookings" role="button" tabindex="0" title="Click to view confirmed bookings">' +
+            '<div class="perf-label">' +
+              '<span>Confirmed Bookings</span>' +
+              '<span class="trend-pill victory">🎯 Won</span>' +
+            '</div>' +
+            '<div class="perf-val">' + bookingsCount + '</div>' +
+            '<div class="perf-sub">High-value appointments</div>' +
+            '<div class="mini-bar-track"><div class="mini-bar-fill purple" style="width:' + bookingPct + '%"></div></div>' +
+          '</div>' +
+          // Interested Leads (high intent)
+          '<div class="kpi-perf-matte" data-stat-key="interested" role="button" tabindex="0" title="Click to view interested leads">' +
+            '<div class="perf-label">' +
+              '<span>Interested Leads</span>' +
+              '<span class="trend-pill up">High Intent</span>' +
+            '</div>' +
+            '<div class="perf-val">' + interestedCount + '</div>' +
+            '<div class="perf-sub">Callback or demo intent</div>' +
+            '<div class="mini-bar-track"><div class="mini-bar-fill" style="width:' + interestedPct + '%"></div></div>' +
+          '</div>' +
+          // Avg Duration (mono font)
+          '<div class="kpi-perf-matte" data-stat-key="avg_duration" role="button" tabindex="0" title="Click to view call durations">' +
+            '<div class="perf-label">' +
+              '<span>Avg Duration</span>' +
+              '<span class="trend-pill">Talk Time</span>' +
+            '</div>' +
+            '<div class="perf-val mono">' + esc(avgDuration) + '</div>' +
+            '<div class="perf-sub">Across answered calls</div>' +
+          '</div>' +
+          // Customer CSAT (% gauge)
+          '<div class="kpi-perf-matte" data-stat-key="customer_satisfaction" role="button" tabindex="0" title="Click to view customer satisfaction">' +
+            '<div class="perf-label">' +
+              '<span>Customer CSAT</span>' +
+              '<span class="trend-pill up">' + csatVal + '%</span>' +
+            '</div>' +
+            '<div class="perf-val">' + csatVal + '%</div>' +
+            '<div class="perf-sub">Satisfied customer score</div>' +
+            '<div class="mini-bar-track"><div class="mini-bar-fill success" style="width:' + csatPct + '%"></div></div>' +
+          '</div>' +
+          // Success Rate (with mini progress bar)
+          '<div class="kpi-perf-matte" data-stat-key="success_rate" role="button" tabindex="0" title="Click to view success rate">' +
+            '<div class="perf-label">' +
+              '<span>Success Rate</span>' +
+              '<span class="trend-pill up">' + successVal + '%</span>' +
+            '</div>' +
+            '<div class="perf-val">' + successVal + '%</div>' +
+            '<div class="perf-sub">Positive call outcomes</div>' +
+            '<div class="mini-bar-track"><div class="mini-bar-fill" style="width:' + successPct + '%"></div></div>' +
+          '</div>' +
+        '</div>';
+
+        // 4. Matte Chart Cards
+        html += '<div class="grid-2" style="margin-top:20px">';
+        html += matteChartCard('Call Timeline', 'Call volume and trend over selected range', 'history', '<div id="chart-timeline" class="chart-body"></div>', rangeToggle());
+        html += matteChartCard('Call Outcomes', 'Disposition breakdown across calls', 'phone', '<div id="chart-outcomes" class="chart-body"></div><div class="chart-legend" id="legend-outcomes"></div>');
         html += '</div>';
         html += '<div class="grid-2" style="margin-top:16px">';
-        html += chartCard('Sentiment', '<div id="chart-sentiment" class="chart-body"></div><div class="chart-legend" id="legend-sentiment"></div>');
-        html += chartCard('Hourly Distribution', '<div id="chart-hourly" class="chart-body"></div>');
+        html += matteChartCard('Sentiment Analysis', 'Real-time customer sentiment scoring', 'headset', '<div id="chart-sentiment" class="chart-body"></div><div class="chart-legend" id="legend-sentiment"></div>');
+        html += matteChartCard('Hourly Distribution', 'Call traffic pattern across the 24h clock', 'clock', '<div id="chart-hourly" class="chart-body"></div>');
         html += '</div>';
 
+        // 5. Recent Activity & Callback Queue
         html += '<div class="grid-2" style="margin-top:16px">';
-        html += '<div class="card"><div class="card-head"><div class="card-title">Recent Activity</div>' +
+        html += '<div class="card"><div class="card-head"><div class="chart-title-wrap"><div class="chart-icon-box" style="width:28px;height:28px;border-radius:6px;background:#EFF6FF;color:#1D4ED8">' + icon('history', 16) + '</div><div class="card-title">Recent Activity</div></div>' +
           '<div class="card-head-actions"><span class="card-sub">' + (dash.recent_calls || []).length + ' calls</span></div></div>' +
           '<div id="recent-activity">' + recentActivity(dash.recent_calls || []) + '</div></div>';
-        html += '<div class="card"><div class="card-head"><div class="card-title">Callback Queue</div>' +
+        html += '<div class="card"><div class="card-head"><div class="chart-title-wrap"><div class="chart-icon-box" style="width:28px;height:28px;border-radius:6px;background:#F5F3FF;color:#7C3AED">' + icon('clock', 16) + '</div><div class="card-title">Callback Queue</div></div>' +
           '<div class="card-head-actions"><span class="card-sub">' + queue.length + ' scheduled</span></div></div>' +
           '<div id="callback-queue">' + callbackQueue(queue) + '</div></div>';
         html += '</div>';
@@ -1357,10 +1584,11 @@
       var dash = window.__aicall_dash;
       drawCharts(dash);
 
-      // Bind KPI card clicks
-      var kpiCards = document.querySelectorAll('#page-body .kpi[data-stat-key]');
+      // Bind KPI card clicks (.kpi-matte, .kpi-perf-matte, .matte-stat-strip, and legacy .kpi)
+      var kpiCards = document.querySelectorAll('#page-body .kpi[data-stat-key], #page-body .kpi-matte[data-stat-key], #page-body .kpi-perf-matte[data-stat-key], #page-body .matte-stat-strip[data-stat-key]');
       Array.prototype.forEach.call(kpiCards, function (card) {
-        card.onclick = function () {
+        card.onclick = function (e) {
+          if (e.target.closest('.info, button, a, input, select')) return;
           var key = card.getAttribute('data-stat-key');
           if (key) showStatPopup(key);
         };
@@ -1369,6 +1597,20 @@
             e.preventDefault();
             var key = card.getAttribute('data-stat-key');
             if (key) showStatPopup(key);
+          }
+        };
+      });
+
+      // Bind Range Toggle Chips
+      var rangeChips = document.querySelectorAll('#page-body [data-range]');
+      Array.prototype.forEach.call(rangeChips, function (chip) {
+        chip.onclick = function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          var r = chip.getAttribute('data-range');
+          if (r && r !== state.range) {
+            state.range = r;
+            go('dashboard');
           }
         };
       });
@@ -1412,6 +1654,22 @@
       });
     }
   };
+
+  function matteChartCard(title, subtitle, iconName, body, actions) {
+    return '<div class="matte-chart-card">' +
+      '<div class="card-head">' +
+        '<div class="chart-title-wrap">' +
+          '<div class="chart-icon-box">' + icon(iconName || 'dashboard', 18) + '</div>' +
+          '<div>' +
+            '<div class="chart-title">' + esc(title) + '</div>' +
+            (subtitle ? '<div class="chart-subtitle">' + esc(subtitle) + '</div>' : '') +
+          '</div>' +
+        '</div>' +
+        (actions ? '<div class="card-head-actions">' + actions + '</div>' : '') +
+      '</div>' +
+      body +
+    '</div>';
+  }
 
   function kpi(k) {
     var dataAttr = k.key ? ' data-stat-key="' + esc(k.key) + '"' : '';
@@ -1479,119 +1737,320 @@
     var hourly = stats.hourly || { labels: [], counts: [] };
     var sentiment = stats.sentiment || {};
 
+    // 1. Timeline: smooth Spline Area Chart with 2-color gradient fill (Enterprise Blue to transparent) and clean grid
     var tEl = el('chart-timeline');
     if (tEl) {
+      tEl.innerHTML = '';
       new ApexCharts(tEl, {
-        chart: { type: 'bar', height: 240, fontFamily: 'IBM Plex Sans, sans-serif', toolbar: { show: false }, animations: { enabled: false } },
-        series: [{ name: 'Calls', data: timeline.counts || [] }],
-        colors: [C.primary],
-        plotOptions: { bar: { borderRadius: 0, columnWidth: '55%' } },
-        dataLabels: { enabled: true, offsetY: -4, style: { fontSize: '12px' } },
-        xaxis: { categories: timeline.labels || [], labels: { style: { fontSize: '12px' } }, axisBorder: { show: false }, axisTicks: { show: false } },
-        yaxis: { labels: { formatter: function (v) { return Math.round(v); } }, tickAmount: 4, min: 0 },
-        grid: { borderColor: C.border, strokeDashArray: 0 },
-        legend: { show: false },
-        tooltip: { theme: 'light' }
+        chart: {
+          type: 'area',
+          height: 250,
+          fontFamily: 'IBM Plex Sans, sans-serif',
+          toolbar: { show: false },
+          animations: { enabled: true, easing: 'easeinout', speed: 500 }
+        },
+        series: [{ name: 'Call Volume', data: timeline.counts || [] }],
+        colors: ['#1D4ED8'],
+        stroke: { curve: 'smooth', width: 2.5 },
+        fill: {
+          type: 'gradient',
+          gradient: {
+            type: 'vertical',
+            shadeIntensity: 1,
+            opacityFrom: 0.45,
+            opacityTo: 0.02,
+            stops: [0, 95, 100],
+            colorStops: [
+              { offset: 0, color: '#1D4ED8', opacity: 0.42 },
+              { offset: 100, color: '#1D4ED8', opacity: 0.0 }
+            ]
+          }
+        },
+        markers: {
+          size: (timeline.counts && timeline.counts.length <= 14) ? 4 : 2,
+          colors: ['#1D4ED8'],
+          strokeColors: '#FFFFFF',
+          strokeWidth: 2,
+          hover: { size: 6 }
+        },
+        dataLabels: { enabled: false },
+        xaxis: {
+          categories: timeline.labels || [],
+          labels: { style: { colors: '#64748B', fontSize: '11px', fontFamily: 'IBM Plex Sans, sans-serif' } },
+          axisBorder: { show: false },
+          axisTicks: { show: false }
+        },
+        yaxis: {
+          labels: {
+            formatter: function (v) { return Math.round(v); },
+            style: { colors: '#64748B', fontSize: '11px', fontFamily: 'IBM Plex Sans, sans-serif' }
+          },
+          tickAmount: 4,
+          min: 0
+        },
+        grid: {
+          borderColor: '#E2E8F0',
+          strokeDashArray: 3,
+          xaxis: { lines: { show: false } },
+          yaxis: { lines: { show: true } }
+        },
+        tooltip: {
+          theme: 'light',
+          y: { formatter: function (v) { return v + (v === 1 ? ' call' : ' calls'); } }
+        }
       }).render();
     }
 
+    // 2. Outcomes: Matte Donut with total count inside the center hole
     var oEl = el('chart-outcomes');
     if (oEl) {
+      oEl.innerHTML = '';
       var outcomes = [
-        { label: 'Completed', value: stats.completed || 0, color: C.success },
-        { label: 'Missed', value: stats.missed || 0, color: C.warning },
-        { label: 'Failed', value: stats.failed || 0, color: C.danger },
-        { label: 'No answer', value: stats.no_answer || 0, color: C.neutral }
+        { label: 'Completed', value: stats.completed !== undefined ? stats.completed : (stats.answered || 0), color: '#10B981' },
+        { label: 'Missed', value: stats.missed || 0, color: '#F59E0B' },
+        { label: 'Failed', value: stats.failed || 0, color: '#EF4444' },
+        { label: 'No Answer', value: stats.no_answer || 0, color: '#94A3B8' }
       ];
       var total = outcomes.reduce(function (a, b) { return a + b.value; }, 0);
+      var leg = el('legend-outcomes');
       if (!total) {
         oEl.innerHTML = emptyState('No outcomes yet', 'Outcome totals appear once calls have been analysed.', null, null, 'chart');
+        if (leg) leg.innerHTML = '';
       } else {
-        oEl.parentElement.classList.add('donut-wrap');
         new ApexCharts(oEl, {
-          chart: { type: 'donut', height: 240, fontFamily: 'IBM Plex Sans, sans-serif', animations: { enabled: false } },
+          chart: {
+            type: 'donut',
+            height: 250,
+            fontFamily: 'IBM Plex Sans, sans-serif',
+            animations: { enabled: true, speed: 400 }
+          },
           series: outcomes.map(function (o) { return o.value; }),
           labels: outcomes.map(function (o) { return o.label; }),
           colors: outcomes.map(function (o) { return o.color; }),
-          stroke: { width: 0 },
+          stroke: { width: 2, colors: ['#FFFFFF'] },
           dataLabels: { enabled: false },
           legend: { show: false },
-          plotOptions: { pie: { donut: { size: '68%', labels: { show: false } } } },
-          tooltip: { theme: 'light' }
+          plotOptions: {
+            pie: {
+              donut: {
+                size: '72%',
+                labels: {
+                  show: true,
+                  name: {
+                    show: true,
+                    fontSize: '12px',
+                    fontFamily: 'IBM Plex Sans, sans-serif',
+                    fontWeight: 600,
+                    color: '#64748B',
+                    offsetY: -4
+                  },
+                  value: {
+                    show: true,
+                    fontSize: '26px',
+                    fontFamily: 'IBM Plex Sans, sans-serif',
+                    fontWeight: 700,
+                    color: '#0F172A',
+                    offsetY: 6,
+                    formatter: function (v) { return v; }
+                  },
+                  total: {
+                    show: true,
+                    label: 'Total Calls',
+                    fontSize: '12px',
+                    fontFamily: 'IBM Plex Sans, sans-serif',
+                    fontWeight: 600,
+                    color: '#64748B',
+                    formatter: function (w) {
+                      return w.globals.seriesTotals.reduce(function (a, b) { return a + b; }, 0);
+                    }
+                  }
+                }
+              }
+            }
+          },
+          tooltip: {
+            theme: 'light',
+            y: { formatter: function (v) { return v + (v === 1 ? ' call' : ' calls'); } }
+          }
         }).render();
-        var centre = document.createElement('div');
-        centre.className = 'donut-center';
-        centre.innerHTML = '<div style="font-size:28px;line-height:36px;font-weight:600">' + total + '</div>' +
-          '<div style="font-size:12px;line-height:16px;color:#526074">Total</div>';
-        oEl.parentElement.appendChild(centre);
-        el('legend-outcomes').innerHTML = outcomes.map(function (o) {
-          var pct = total ? Math.round((o.value / total) * 100) : 0;
-          return '<div class="legend-item"><span class="legend-swatch" style="background:' + o.color + '"></span>' +
-            esc(o.label) + '<span class="pct">' + o.value + ' · ' + pct + '%</span></div>';
-        }).join('');
+
+        if (leg) {
+          leg.innerHTML = outcomes.map(function (o) {
+            var pct = total ? Math.round((o.value / total) * 100) : 0;
+            return '<div class="legend-item"><span class="legend-swatch" style="background:' + o.color + '"></span>' +
+              esc(o.label) + '<span class="pct" style="margin-left:auto;font-weight:600;color:#0F172A">' + o.value + ' <span style="color:#64748B;font-weight:400">(' + pct + '%)</span></span></div>';
+          }).join('');
+        }
       }
     }
 
+    // 3. Sentiment: Donut chart
     var sEl = el('chart-sentiment');
     if (sEl) {
+      sEl.innerHTML = '';
+      var satisfiedCount = (sentiment.satisfied || 0) + (sentiment.Satisfied || 0) + (sentiment.Happy || 0) + (sentiment.Excited || 0);
+      var neutralCount = (sentiment.neutral || 0) + (sentiment.Neutral || 0);
+      var dissatisfiedCount = (sentiment.dissatisfied || 0) + (sentiment.Dissatisfied || 0) + (sentiment.Annoyed || 0) + (sentiment.Urgent || 0);
+
       var s = [
-        { label: 'Satisfied', value: sentiment.satisfied || sentiment.Satisfied || 0, color: C.success },
-        { label: 'Neutral', value: sentiment.neutral || sentiment.Neutral || 0, color: C.neutral },
-        { label: 'Dissatisfied', value: sentiment.dissatisfied || sentiment.Dissatisfied || 0, color: C.danger }
+        { label: 'Satisfied', value: satisfiedCount, color: '#10B981' },
+        { label: 'Neutral', value: neutralCount, color: '#94A3B8' },
+        { label: 'Dissatisfied', value: dissatisfiedCount, color: '#EF4444' }
       ];
       var st = s.reduce(function (a, b) { return a + b.value; }, 0);
+      var sLeg = el('legend-sentiment');
       if (!st) {
         sEl.innerHTML = emptyState('No analysed calls', 'Sentiment appears once a call has been analysed.', null, null, 'chart');
+        if (sLeg) sLeg.innerHTML = '';
       } else {
-        sEl.parentElement.classList.add('donut-wrap');
         new ApexCharts(sEl, {
-          chart: { type: 'donut', height: 240, fontFamily: 'IBM Plex Sans, sans-serif', animations: { enabled: false } },
+          chart: {
+            type: 'donut',
+            height: 250,
+            fontFamily: 'IBM Plex Sans, sans-serif',
+            animations: { enabled: true, speed: 400 }
+          },
           series: s.map(function (x) { return x.value; }),
           labels: s.map(function (x) { return x.label; }),
           colors: s.map(function (x) { return x.color; }),
-          stroke: { width: 0 },
+          stroke: { width: 2, colors: ['#FFFFFF'] },
           dataLabels: { enabled: false },
           legend: { show: false },
-          plotOptions: { pie: { donut: { size: '68%', labels: { show: false } } } },
-          tooltip: { theme: 'light' }
+          plotOptions: {
+            pie: {
+              donut: {
+                size: '72%',
+                labels: {
+                  show: true,
+                  name: {
+                    show: true,
+                    fontSize: '12px',
+                    fontFamily: 'IBM Plex Sans, sans-serif',
+                    fontWeight: 600,
+                    color: '#64748B',
+                    offsetY: -4
+                  },
+                  value: {
+                    show: true,
+                    fontSize: '26px',
+                    fontFamily: 'IBM Plex Sans, sans-serif',
+                    fontWeight: 700,
+                    color: '#0F172A',
+                    offsetY: 6,
+                    formatter: function (v) { return v; }
+                  },
+                  total: {
+                    show: true,
+                    label: 'Analysed',
+                    fontSize: '12px',
+                    fontFamily: 'IBM Plex Sans, sans-serif',
+                    fontWeight: 600,
+                    color: '#64748B',
+                    formatter: function (w) {
+                      return w.globals.seriesTotals.reduce(function (a, b) { return a + b; }, 0);
+                    }
+                  }
+                }
+              }
+            }
+          },
+          tooltip: {
+            theme: 'light',
+            y: { formatter: function (v) { return v + (v === 1 ? ' call' : ' calls'); } }
+          }
         }).render();
-        var sCentre = document.createElement('div');
-        sCentre.className = 'donut-center';
-        sCentre.innerHTML = '<div style="font-size:28px;line-height:36px;font-weight:600">' + st + '</div>' +
-          '<div style="font-size:12px;line-height:16px;color:#526074">Analysed</div>';
-        sEl.parentElement.appendChild(sCentre);
-        el('legend-sentiment').innerHTML = s.map(function (x) {
-          var pct = st ? Math.round((x.value / st) * 100) : 0;
-          return '<div class="legend-item"><span class="legend-swatch" style="background:' + x.color + '"></span>' +
-            esc(x.label) + '<span class="pct">' + x.value + ' · ' + pct + '%</span></div>';
-        }).join('');
+
+        if (sLeg) {
+          sLeg.innerHTML = s.map(function (x) {
+            var pct = st ? Math.round((x.value / st) * 100) : 0;
+            return '<div class="legend-item"><span class="legend-swatch" style="background:' + x.color + '"></span>' +
+              esc(x.label) + '<span class="pct" style="margin-left:auto;font-weight:600;color:#0F172A">' + x.value + ' <span style="color:#64748B;font-weight:400">(' + pct + '%)</span></span></div>';
+          }).join('');
+        }
       }
     }
 
+    // 4. Hourly: Area spline curve showing calling distribution throughout the day
     var hEl = el('chart-hourly');
     if (hEl) {
+      hEl.innerHTML = '';
       new ApexCharts(hEl, {
-        chart: { type: 'bar', height: 240, fontFamily: 'IBM Plex Sans, sans-serif', animations: { enabled: false } },
-        series: [{ name: 'Calls', data: hourly.counts || [] }],
-        colors: [C.info],
-        plotOptions: { bar: { borderRadius: 0, columnWidth: '70%' } },
-        dataLabels: { enabled: true, offsetY: -4, style: { fontSize: '11px' } },
-        xaxis: { categories: hourly.labels || [], labels: { style: { fontSize: '11px' } }, axisBorder: { show: false }, axisTicks: { show: false } },
-        yaxis: { labels: { formatter: function (v) { return Math.round(v); } }, tickAmount: 4, min: 0 },
-        grid: { borderColor: C.border, strokeDashArray: 0 },
-        legend: { show: false },
-        tooltip: { theme: 'light' }
+        chart: {
+          type: 'area',
+          height: 250,
+          fontFamily: 'IBM Plex Sans, sans-serif',
+          toolbar: { show: false },
+          animations: { enabled: true, easing: 'easeinout', speed: 500 }
+        },
+        series: [{ name: 'Call Distribution', data: hourly.counts || [] }],
+        colors: ['#0EA5E9'],
+        stroke: { curve: 'smooth', width: 2.5 },
+        fill: {
+          type: 'gradient',
+          gradient: {
+            type: 'vertical',
+            shadeIntensity: 1,
+            opacityFrom: 0.42,
+            opacityTo: 0.02,
+            stops: [0, 95, 100],
+            colorStops: [
+              { offset: 0, color: '#0EA5E9', opacity: 0.4 },
+              { offset: 100, color: '#0EA5E9', opacity: 0.0 }
+            ]
+          }
+        },
+        markers: {
+          size: (hourly.counts && hourly.counts.length <= 24) ? 3 : 1,
+          colors: ['#0EA5E9'],
+          strokeColors: '#FFFFFF',
+          strokeWidth: 2,
+          hover: { size: 5 }
+        },
+        dataLabels: { enabled: false },
+        xaxis: {
+          categories: hourly.labels || [],
+          labels: { style: { colors: '#64748B', fontSize: '11px', fontFamily: 'IBM Plex Sans, sans-serif' } },
+          axisBorder: { show: false },
+          axisTicks: { show: false }
+        },
+        yaxis: {
+          labels: {
+            formatter: function (v) { return Math.round(v); },
+            style: { colors: '#64748B', fontSize: '11px', fontFamily: 'IBM Plex Sans, sans-serif' }
+          },
+          tickAmount: 4,
+          min: 0
+        },
+        grid: {
+          borderColor: '#E2E8F0',
+          strokeDashArray: 3,
+          xaxis: { lines: { show: false } },
+          yaxis: { lines: { show: true } }
+        },
+        tooltip: {
+          theme: 'light',
+          y: { formatter: function (v) { return v + (v === 1 ? ' call' : ' calls'); } }
+        }
       }).render();
     }
   }
 
   // Global event delegation for dashboard interactions
   document.addEventListener('click', function (e) {
-    var kpiEl = e.target.closest('.kpi[data-stat-key]');
-    if (kpiEl && !e.target.closest('.info')) {
+    var kpiEl = e.target.closest('.kpi[data-stat-key], .kpi-matte[data-stat-key], .kpi-perf-matte[data-stat-key], .matte-stat-strip[data-stat-key], [data-stat-key]');
+    if (kpiEl && !e.target.closest('.info, button, a, input, select')) {
       var key = kpiEl.getAttribute('data-stat-key');
       if (key) {
         showStatPopup(key);
+        return;
+      }
+    }
+    var rangeBtn = e.target.closest('#page-body [data-range]');
+    if (rangeBtn) {
+      var r = rangeBtn.getAttribute('data-range');
+      if (r && r !== state.range) {
+        state.range = r;
+        go('dashboard');
         return;
       }
     }
@@ -1628,36 +2087,218 @@
   PAGES.calls = {
     title: 'Call History',
     sub: 'Every call, its outcome, transcript and recording',
+    actions: function () {
+      return '<div style="display:flex;gap:8px">' +
+        '<button class="btn secondary" id="calls-refresh-btn">' + icon('refresh', 14) + ' Refresh</button>' +
+        '<button class="btn" id="calls-dial-btn">' + icon('phone', 14) + ' Make a Call</button>' +
+        '</div>';
+    },
     render: function () {
-      return api('/api/calls' + roleParam()).then(function (data) {
+      return api('/api/calls' + roleParam() + (roleParam() ? '&' : '?') + 'per_page=100').then(function (data) {
         var calls = data.calls || [];
-        if (!calls.length) return '<div class="card">' + emptyState('No calls recorded', 'Upload leads and start a campaign, or place a manual call, to see the history.', null, null, 'phone') + '</div>';
+        if (!calls.length) return '<div class="card">' + emptyState('No calls recorded', 'Upload leads and start a campaign, or place a manual call, to see the history.', 'Make a Call', function () { if (window.openDialModal) window.openDialModal(); }, 'phone') + '</div>';
+
+        var totalCalls = calls.length;
+        var completedCalls = 0;
+        var totalSec = 0;
+        var validSecCount = 0;
+
+        calls.forEach(function (c) {
+          var st = String(c.outcome || c.status || '').toLowerCase();
+          if (st === 'completed') completedCalls++;
+          var sec = Number(c.duration_sec);
+          if (isNaN(sec) || sec <= 0) {
+            sec = parseDurationSec(c.duration);
+          }
+          if (sec > 0) {
+            totalSec += sec;
+            validSecCount++;
+          }
+        });
+
+        var connectRate = totalCalls > 0 ? Math.round((completedCalls / totalCalls) * 100) + '%' : '0%';
+        var avgDurationSec = validSecCount > 0 ? Math.round(totalSec / validSecCount) : (completedCalls > 0 ? Math.round(totalSec / completedCalls) : 0);
+        var avgDuration = fmtDuration(avgDurationSec);
+
+        var statStrip = '<div class="calls-kpi-strip">' +
+          '<div class="calls-kpi-item">' +
+            '<div class="calls-kpi-label">TOTAL CALLS</div>' +
+            '<div class="calls-kpi-val">' + totalCalls + '</div>' +
+            '<div class="calls-kpi-sub">All inbound &amp; outbound</div>' +
+          '</div>' +
+          '<div class="calls-kpi-item">' +
+            '<div class="calls-kpi-label">COMPLETED</div>' +
+            '<div class="calls-kpi-val" style="color:#10B981">' + completedCalls + '</div>' +
+            '<div class="calls-kpi-sub">Connected calls</div>' +
+          '</div>' +
+          '<div class="calls-kpi-item">' +
+            '<div class="calls-kpi-label">CONNECT RATE</div>' +
+            '<div class="calls-kpi-val" style="color:#3B82F6">' + connectRate + '</div>' +
+            '<div class="calls-kpi-sub">Answer / pickup ratio</div>' +
+          '</div>' +
+          '<div class="calls-kpi-item">' +
+            '<div class="calls-kpi-label">AVG DURATION</div>' +
+            '<div class="calls-kpi-val mono">' + avgDuration + '</div>' +
+            '<div class="calls-kpi-sub">Talk time per call</div>' +
+          '</div>' +
+        '</div>';
+
+        var toolbar = '<div class="calls-toolbar">' +
+          '<div class="calls-search-wrap">' +
+            '<span class="calls-search-icon">' + icon('search', 15) + '</span>' +
+            '<input type="text" class="calls-search-input" id="calls-search-input" placeholder="Search caller name, phone number, outcome…" autocomplete="off">' +
+          '</div>' +
+          '<div class="calls-filters">' +
+            '<select class="calls-select" id="calls-filter-status">' +
+              '<option value="">All Statuses</option>' +
+              '<option value="completed">Completed</option>' +
+              '<option value="missed">Missed</option>' +
+              '<option value="failed">Failed</option>' +
+              '<option value="busy">Busy / Unreachable</option>' +
+              '<option value="no_answer">No Answer</option>' +
+            '</select>' +
+            '<select class="calls-select" id="calls-filter-dispo">' +
+              '<option value="">All Outcomes</option>' +
+              '<option value="interested">Interested</option>' +
+              '<option value="demo_booked">Demo Booked</option>' +
+              '<option value="callback_requested">Callback</option>' +
+              '<option value="pricing_inquiry">Pricing</option>' +
+              '<option value="service_booking">Service</option>' +
+              '<option value="not_interested">Not Interested</option>' +
+              '<option value="other">Other</option>' +
+            '</select>' +
+            '<select class="calls-select" id="calls-filter-direction">' +
+              '<option value="">All Directions</option>' +
+              '<option value="outbound">Outbound</option>' +
+              '<option value="inbound">Inbound</option>' +
+            '</select>' +
+            '<span class="calls-badge-count" id="calls-count-badge">' + totalCalls + ' Calls</span>' +
+          '</div>' +
+        '</div>';
+
         var rows = calls.map(function (c) {
-          var status = String(c.status || c.outcome || '').toLowerCase();
-          var tone = status === 'completed' ? 'success' : (status === 'failed' ? 'danger' : (status === 'missed' ? 'warning' : ''));
-          return '<tr data-call-id="' + esc(c.id) + '" style="cursor:pointer" class="clickable" title="Click to view Call Outcome">' +
-            '<td data-label="Name">' + esc(c.name || c.callee_name || c.to_phone || 'Unknown') + '</td>' +
-            '<td data-label="Status">' + badge(c.outcome || c.status || 'unknown', tone) + '</td>' +
-            '<td data-label="Outcome">' + esc(c.intent || c.disposition || '—') + '</td>' +
-            '<td data-label="Duration" class="n mono">' + esc(c.duration || fmtDuration(c.duration_sec)) + '</td>' +
-            '<td data-label="When">' + esc(c.date || fmtDate(c.raw_date || c.started_at || c.created_at)) + '</td>' +
-            '<td data-label="Action" style="text-align:right">' +
-              '<button class="btn secondary" data-view-call="' + esc(c.id) + '" style="height:28px;padding:0 10px;font-size:12px">Details</button>' +
+          var name = c.name || c.callee_name || c.caller_name || 'Customer';
+          var phone = c.phone || c.to_phone || c.from_phone || '—';
+          var status = String(c.outcome || c.status || '').toLowerCase();
+          var tone = status === 'completed' ? 'success' : (status === 'failed' ? 'danger' : (status === 'missed' || status === 'no_answer' ? 'warning' : ''));
+          var statusLabel = status === 'no_answer' ? 'No Answer' : (status ? (status.charAt(0).toUpperCase() + status.slice(1)) : 'Unknown');
+          var direction = c.direction || (c.call_type === 'incoming' || String(c.id).startsWith('i') ? 'Inbound' : 'Outbound');
+          var dirTone = direction.toLowerCase() === 'inbound' ? 'info' : 'primary';
+          var duration = c.duration || fmtDuration(c.duration_sec);
+          var when = c.date || fmtDate(c.raw_date || c.started_at || c.created_at);
+          var dispo = c.intent || c.disposition || 'inquiry';
+          var dispoText = dispLabel(dispo);
+          var initials = getInitials(name);
+          var searchKey = (name + ' ' + phone + ' ' + status + ' ' + dispoText + ' ' + direction).toLowerCase();
+
+          return '<tr data-call-id="' + esc(c.id) + '" data-search="' + esc(searchKey) + '" data-status="' + esc(status) + '" data-dispo="' + esc(dispo.toLowerCase()) + '" data-direction="' + esc(direction.toLowerCase()) + '" class="clickable calls-table-row" title="Click to view Call Outcome">' +
+            '<td data-label="Caller">' +
+              '<div class="caller-cell">' +
+                '<div class="caller-avatar">' + esc(initials) + '</div>' +
+                '<div class="caller-meta">' +
+                  '<div class="caller-name">' + esc(name) + '</div>' +
+                  '<div class="caller-phone">' + esc(phone) + '</div>' +
+                '</div>' +
+              '</div>' +
             '</td>' +
-            '</tr>';
+            '<td data-label="Direction">' +
+              '<span class="badge ' + dirTone + '" style="font-size:11px;padding:2px 8px">' + esc(direction) + '</span>' +
+            '</td>' +
+            '<td data-label="Status">' +
+              badge(statusLabel, tone) +
+            '</td>' +
+            '<td data-label="Outcome">' +
+              '<span class="calls-dispo-chip">' + esc(dispoText) + '</span>' +
+            '</td>' +
+            '<td data-label="Duration" class="n mono font-bold">' + esc(duration) + '</td>' +
+            '<td data-label="When" class="muted" style="font-size:12.5px">' + esc(when) + '</td>' +
+            '<td data-label="Action" style="text-align:right">' +
+              '<button class="btn secondary calls-view-btn" data-view-call="' + esc(c.id) + '">Outcome &rarr;</button>' +
+            '</td>' +
+          '</tr>';
         }).join('');
-        return '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
-          '<th>Name</th><th>Status</th><th>Outcome</th><th class="n">Duration</th><th>When</th><th style="text-align:right">Action</th>' +
-          '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+
+        var table = '<div class="calls-table-card">' +
+          '<div class="tbl-wrap"><table class="tbl calls-table"><thead><tr>' +
+            '<th>Caller</th>' +
+            '<th>Direction</th>' +
+            '<th>Status</th>' +
+            '<th>Outcome</th>' +
+            '<th class="n">Duration</th>' +
+            '<th>When</th>' +
+            '<th style="text-align:right">Action</th>' +
+          '</tr></thead><tbody id="calls-table-tbody">' + rows + '</tbody></table></div>' +
+          '<div class="calls-empty-filter" id="calls-empty-filter" style="display:none;padding:40px 20px;text-align:center">' +
+            '<div class="muted" style="font-size:14px">No calls match your search or filter criteria.</div>' +
+          '</div>' +
+        '</div>';
+
+        return statStrip + toolbar + table;
       });
     },
     after: function () {
-      var body = el('page-body');
-      if (body) {
-        body.querySelectorAll('tr[data-call-id]').forEach(function (row) {
-          row.style.cursor = 'pointer';
-        });
+      var searchInput = el('calls-search-input');
+      var statusSelect = el('calls-filter-status');
+      var dispoSelect = el('calls-filter-dispo');
+      var dirSelect = el('calls-filter-direction');
+      var countBadge = el('calls-count-badge');
+      var emptyNotice = el('calls-empty-filter');
+      var tbody = el('calls-table-tbody');
+      var refreshBtn = el('calls-refresh-btn');
+      var dialBtn = el('calls-dial-btn');
+
+      if (refreshBtn) {
+        refreshBtn.onclick = function () {
+          navigate('calls');
+        };
       }
+      if (dialBtn) {
+        dialBtn.onclick = function () {
+          if (window.openDialModal) window.openDialModal();
+        };
+      }
+
+      function filterRows() {
+        if (!tbody) return;
+        var q = (searchInput && searchInput.value) ? searchInput.value.toLowerCase().trim() : '';
+        var st = (statusSelect && statusSelect.value) ? statusSelect.value.toLowerCase().trim() : '';
+        var dp = (dispoSelect && dispoSelect.value) ? dispoSelect.value.toLowerCase().trim() : '';
+        var dir = (dirSelect && dirSelect.value) ? dirSelect.value.toLowerCase().trim() : '';
+
+        var rows = tbody.querySelectorAll('tr[data-call-id]');
+        var visibleCount = 0;
+
+        rows.forEach(function (r) {
+          var rowSearch = (r.getAttribute('data-search') || '').toLowerCase();
+          var rowStatus = (r.getAttribute('data-status') || '').toLowerCase();
+          var rowDispo = (r.getAttribute('data-dispo') || '').toLowerCase();
+          var rowDir = (r.getAttribute('data-direction') || '').toLowerCase();
+
+          var matchSearch = !q || rowSearch.indexOf(q) !== -1;
+          var matchStatus = !st || rowStatus === st;
+          var matchDispo = !dp || rowDispo.indexOf(dp) !== -1;
+          var matchDir = !dir || rowDir === dir;
+
+          if (matchSearch && matchStatus && matchDispo && matchDir) {
+            r.style.display = '';
+            visibleCount++;
+          } else {
+            r.style.display = 'none';
+          }
+        });
+
+        if (countBadge) {
+          countBadge.textContent = visibleCount + ' Calls';
+        }
+        if (emptyNotice) {
+          emptyNotice.style.display = visibleCount === 0 ? 'block' : 'none';
+        }
+      }
+
+      if (searchInput) searchInput.addEventListener('input', filterRows);
+      if (statusSelect) statusSelect.addEventListener('change', filterRows);
+      if (dispoSelect) dispoSelect.addEventListener('change', filterRows);
+      if (dirSelect) dirSelect.addEventListener('change', filterRows);
     }
   };
 
@@ -3023,8 +3664,7 @@
   };
 
   // ── prompts ──────────────────────────────────────────────────────────────
-  var PROMPT_SECTIONS = ['system', 'greeting', 'fallback', 'escalation', 'closing',
-    'compliance', 'variables', 'history'];
+  var PROMPT_SECTIONS = ['system', 'greeting', 'inbound_greeting', 'variables', 'history'];
 
   function agentOptions() {
     return state.roles.map(function (r) {
@@ -3078,13 +3718,14 @@
           var count = '';
           if (tab === 'variables' && detected.length) count = '<span class="count">' + detected.length + '</span>';
           if (tab === 'history' && history.length) count = '<span class="count">' + history.length + '</span>';
-          var label = tab.charAt(0).toUpperCase() + tab.slice(1);
+          var label = tab === 'inbound_greeting' ? 'Inbound greeting' : (tab.charAt(0).toUpperCase() + tab.slice(1));
           return '<button class="tab' + (i === 0 ? ' active' : '') + '" data-tab="' + tab + '">' + label + count + '</button>';
         }).join('');
 
         var html = '<div class="tabs" id="prompt-tabs">' + tabs + '</div>' +
           '<div class="card" style="margin-top:16px">' +
-          '<div class="card-head"><div class="card-title" id="prompt-section-title">System prompt</div>' +
+          '<div class="card-head"><div><div class="card-title" id="prompt-section-title">System prompt</div>' +
+          '<div class="card-sub" id="prompt-section-sub" style="display:none;margin-top:4px"></div></div>' +
           '<div class="card-head-actions"><span class="badge" id="prompt-state">' +
           (parts.published ? 'Published' : 'Draft') + '</span>' +
           '<span class="card-sub">' + esc(parts.version || 'v1.0') + '</span></div></div>' +
@@ -3096,8 +3737,8 @@
           '<button class="btn" id="prompt-publish">Publish</button></div>' +
 
           '<div id="greeting-tools" style="display:none;margin-top:16px;border-top:1px solid var(--border);padding-top:16px">' +
-          '<div class="card-title">Greeting audio</div>' +
-          '<p class="muted" style="margin:8px 0 12px">The greeting is played on the call as pre recorded audio before the agent connects. ' +
+          '<div class="card-title" id="greeting-tools-title">Greeting audio</div>' +
+          '<p class="muted" id="greeting-tools-desc" style="margin:8px 0 12px">The greeting is played on the call as pre recorded audio before the agent connects. ' +
           'Capture it live with the same voice the agent uses, or upload a recording.</p>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn" id="greeting-capture">Capture live audio</button>' +
@@ -3158,9 +3799,33 @@
           var body = currentTab === 'system' ? (parts.system || '') : (parts[currentTab] || '');
           editor.value = typeof body === 'string' ? body : '';
           editor.readOnly = (currentTab === 'variables' || currentTab === 'history');
-          el('prompt-section-title').textContent = currentTab.charAt(0).toUpperCase() + currentTab.slice(1) +
-            (currentTab === 'variables' ? ' (filled in from the documents you upload)' : '');
-          el('greeting-tools').style.display = currentTab === 'greeting' ? 'block' : 'none';
+          var titleEl = el('prompt-section-title');
+          var subEl = el('prompt-section-sub');
+          var gtTitle = el('greeting-tools-title');
+          var gtDesc = el('greeting-tools-desc');
+          var player = el('greeting-player');
+
+          if (currentTab === 'inbound_greeting') {
+            titleEl.textContent = 'Inbound greeting';
+            if (subEl) {
+              subEl.textContent = 'The greeting spoken by the agent when someone calls in. Supports placeholders: {agent_name} and {company_name}.';
+              subEl.style.display = 'block';
+            }
+            if (gtTitle) gtTitle.textContent = 'Inbound greeting audio';
+            if (gtDesc) gtDesc.textContent = 'The inbound greeting is played when someone calls in as pre recorded audio before the agent connects. Capture it live with the same voice the agent uses, or upload a recording.';
+            if (player) player.src = '/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav?variant=inbound';
+          } else {
+            titleEl.textContent = (currentTab === 'system' ? 'System prompt' : (currentTab.charAt(0).toUpperCase() + currentTab.slice(1))) +
+              (currentTab === 'variables' ? ' (filled in from the documents you upload)' : '');
+            if (subEl) {
+              subEl.textContent = '';
+              subEl.style.display = 'none';
+            }
+            if (gtTitle) gtTitle.textContent = 'Greeting audio';
+            if (gtDesc) gtDesc.textContent = 'The greeting is played on the call as pre recorded audio before the agent connects. Capture it live with the same voice the agent uses, or upload a recording.';
+            if (player && currentTab === 'greeting') player.src = '/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav';
+          }
+          el('greeting-tools').style.display = (currentTab === 'greeting' || currentTab === 'inbound_greeting') ? 'block' : 'none';
           el('history-panel').style.display = currentTab === 'history' ? 'block' : 'none';
           count();
         });
@@ -3249,10 +3914,12 @@
           if (!text.trim()) { toast('Write the greeting text first', 'warning'); return; }
           capture.disabled = true;
           el('greeting-status').textContent = 'Capturing the greeting with the live voice…';
-          api('/api/tuning/capture-greeting-live' + roleParam(), { method: 'POST', body: { greeting_text: text } })
+          var isIb = currentTab === 'inbound_greeting';
+          var captureUrl = '/api/tuning/capture-greeting-live' + roleParam() + (isIb ? '&variant=inbound' : '');
+          api(captureUrl, { method: 'POST', body: { greeting_text: text } })
             .then(function (d) {
               el('greeting-status').textContent = 'Greeting captured and saved as the pre recorded opener.';
-              var url = d.audio_url || d.url || ('/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav');
+              var url = d.audio_url || d.url || ('/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav' + (isIb ? '?variant=inbound' : ''));
               el('greeting-player').src = url;
               toast('Greeting captured', 'success');
             })
@@ -3272,10 +3939,12 @@
           var form = new FormData();
           form.append('file', gfile.files[0]);
           upload.disabled = true;
-          api('/api/tuning/record-greeting' + roleParam(), { method: 'POST', body: form })
+          var isIb = currentTab === 'inbound_greeting';
+          var uploadUrl = '/api/tuning/record-greeting' + roleParam() + (isIb ? '&variant=inbound' : '');
+          api(uploadUrl, { method: 'POST', body: form })
             .then(function () {
               el('greeting-status').textContent = 'Greeting uploaded.';
-              el('greeting-player').src = '/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav?t=' + Date.now();
+              el('greeting-player').src = '/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav?t=' + Date.now() + (isIb ? '&variant=inbound' : '');
               toast('Greeting uploaded', 'success');
             })
             .catch(function (e) { toast(String(e.message || e), 'danger'); })
@@ -3328,7 +3997,9 @@
     sub: 'What the agent knows, and how it finds it',
     actions: function () {
       return '<div class="select-wrap" style="width:160px"><select class="select" id="rag-role">' +
-        (typeof agentOptions === 'function' ? agentOptions() : '<option value="' + esc(state.role) + '">' + esc(state.role) + '</option>') + '</select></div>';
+        (typeof agentOptions === 'function' ? agentOptions() : '<option value="' + esc(state.role) + '">' + esc(state.role) + '</option>') + '</select></div>' +
+        '<button class="btn secondary" id="rag-add-agent">' + icon('plus', 16) + ' Add agent</button>' +
+        '<button class="btn secondary" id="rag-del-agent">' + icon('trash', 16) + ' Delete agent</button>';
     },
     render: function () {
       return Promise.all([
@@ -3373,6 +4044,46 @@
           state.role = roleSelect.value;
           localStorage.setItem('aicall_role', state.role);
           go('knowledge');
+        };
+      }
+      var addBtn = el('rag-add-agent');
+      if (addBtn) {
+        addBtn.onclick = function () {
+          addBtn.disabled = true;
+          api('/api/roles', { method: 'POST', body: { name: '' } })
+            .then(function (d) {
+              return api('/api/roles').then(function (r) {
+                state.roles = (r && r.roles) || [];
+                state.role = d.role;
+                localStorage.setItem('aicall_role', d.role);
+                go('knowledge');
+                toast('Created ' + d.role + '. Add its knowledge base and prompt.', 'success');
+              });
+            })
+            .catch(function (e) { toast(String(e.message || e), 'danger'); })
+            .finally(function () { addBtn.disabled = false; });
+        };
+      }
+      var delBtn = el('rag-del-agent');
+      if (delBtn) {
+        delBtn.onclick = function () {
+          var role = state.role;
+          if (role === 'sales_1') { toast('The default agent cannot be deleted', 'warning'); return; }
+          confirmModal('Delete ' + role + '?',
+            'This removes the knowledge base, the prompt, the leads, the calls and the notifications of this agent. It cannot be undone.',
+            'Delete agent', function () {
+              api('/api/roles/' + encodeURIComponent(role), { method: 'DELETE' })
+                .then(function () {
+                  state.role = 'sales_1';
+                  localStorage.setItem('aicall_role', 'sales_1');
+                  return api('/api/roles').then(function (r) {
+                    state.roles = (r && r.roles) || [];
+                    go('knowledge');
+                    toast('Deleted ' + role, 'success');
+                  });
+                })
+                .catch(function (e) { toast(String(e.message || e), 'danger'); });
+            });
         };
       }
       var save = el('rag-save');
