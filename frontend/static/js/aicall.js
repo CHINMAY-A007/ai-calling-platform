@@ -1495,7 +1495,7 @@
         var bookingPct = Math.min(100, Math.max(5, totalCalls > 0 ? Math.round((bookingsCount / totalCalls) * 100) : (bookingsCount > 0 ? 100 : 0)));
         var interestedPct = Math.min(100, Math.max(5, totalCalls > 0 ? Math.round((interestedCount / totalCalls) * 100) : (interestedCount > 0 ? 100 : 0)));
 
-        var conc = data.concurrency || {};
+        var conc = (stats && stats.concurrency) || (dash && dash.concurrency) || {};
         var maxCap = conc.max_total || 3;
         var inCalls = conc.active_incoming !== undefined ? conc.active_incoming : 0;
         var outCalls = conc.active_outgoing !== undefined ? conc.active_outgoing : activeCalls;
