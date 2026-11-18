@@ -163,7 +163,21 @@
 
   // ── shell ────────────────────────────────────────────────────────────────
   function renderShell() {
+    var brandName = (state.tenant && state.tenant.company) || localStorage.getItem('aicall_company_name') || 'AICall';
+    var personaName = (state.tenant && state.tenant.agent_persona) || localStorage.getItem('aicall_agent_persona') || brandName;
+    var brandInitial = (brandName.trim().charAt(0) || 'S').toUpperCase();
+
     var nav = '';
+    // Mobile Drawer Top Header
+    nav += '<div class="sidebar-mobile-header">' +
+      '<div class="sidebar-mobile-brand">' +
+        '<div class="brand-mark" style="width:30px;height:30px;font-size:14px;">' + esc(brandInitial) + '</div>' +
+        '<span style="font-size:16px;font-weight:700;color:var(--text);">' + esc(brandName) + '</span>' +
+      '</div>' +
+      '<button type="button" class="drawer-close" id="btn-drawer-close" aria-label="Close navigation" title="Close">&times;</button>' +
+    '</div>';
+
+    nav += '<div class="sidebar-nav-container">';
     NAV.forEach(function (group) {
       nav += '<div class="nav-group"><div class="nav-group-label">' + esc(group.group) + '</div>';
       group.items.forEach(function (item) {
@@ -177,12 +191,10 @@
       '<div class="status-pill ' + pill + '" id="status-pill" title="' + esc(state.health.reason || '') + '">' +
       '<span class="dot"></span><span id="status-text">' + esc(state.health.state === 'online' ? 'Online' : state.health.state === 'degraded' ? 'Degraded' : 'Offline') + '</span></div>' +
       '<button class="sidebar-logout" data-page="logout">' + icon('logout', 18) + ' Log out</button>' +
-      '<div class="sidebar-brand">Powered by AICall</div></div>';
-    el('sidebar').innerHTML = nav;
+      '<div class="sidebar-brand">Powered by ' + esc(brandName) + '</div></div>';
+    nav += '</div>'; // close .sidebar-nav-container
 
-    var brandName = (state.tenant && state.tenant.company) || localStorage.getItem('aicall_company_name') || 'AICall';
-    var personaName = (state.tenant && state.tenant.agent_persona) || localStorage.getItem('aicall_agent_persona') || brandName;
-    var brandInitial = (brandName.trim().charAt(0) || 'S').toUpperCase();
+    el('sidebar').innerHTML = nav;
 
     if (el('brand-mark')) el('brand-mark').textContent = brandInitial;
     if (el('brand-word')) el('brand-word').textContent = brandName;
@@ -198,22 +210,43 @@
   }
 
   function bindShell() {
+    function closeSidebar() {
+      var sb = el('sidebar');
+      if (sb) sb.classList.remove('open');
+      var backs = document.querySelectorAll('.drawer-back');
+      for (var i = 0; i < backs.length; i++) {
+        backs[i].remove();
+      }
+    }
+
     el('sidebar').addEventListener('click', function (e) {
+      if (e.target.closest('.drawer-close') || e.target.closest('#btn-drawer-close')) {
+        closeSidebar();
+        return;
+      }
       var link = e.target.closest('[data-page]');
       if (!link) return;
       var page = link.getAttribute('data-page');
+      closeSidebar();
       if (page === 'logout') { doLogout(); return; }
       go(page);
-      el('sidebar').classList.remove('open');
-      document.querySelector('.drawer-back')?.remove();
     });
 
-    el('btn-drawer').onclick = function () {
+    el('btn-drawer').onclick = function (e) {
+      e.stopPropagation();
       var sb = el('sidebar');
+      if (sb.classList.contains('open')) {
+        closeSidebar();
+        return;
+      }
       sb.classList.add('open');
+      var oldBacks = document.querySelectorAll('.drawer-back');
+      for (var i = 0; i < oldBacks.length; i++) {
+        oldBacks[i].remove();
+      }
       var back = document.createElement('div');
       back.className = 'drawer-back';
-      back.onclick = function () { sb.classList.remove('open'); back.remove(); };
+      back.onclick = function () { closeSidebar(); };
       el('overlay-host').appendChild(back);
     };
 
