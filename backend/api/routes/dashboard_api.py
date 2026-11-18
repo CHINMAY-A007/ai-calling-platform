@@ -1610,18 +1610,18 @@ async def api_select_voice(request: Request):
 
 @router.post("/api/voices/preview")
 async def api_preview_voice(request: Request):
-    """Generate or retrieve a synthetic audio preview for a voice and sample text."""
+    """Play the real pre-recorded sample clip for a voice.
+
+    AUDIT-FIX: when no pre-recorded clip exists the endpoint reports the
+    sample as explicitly unavailable instead of returning a synthesized
+    tone. A generated beep must never masquerade as a voice sample.
+    """
     body = await request.json()
     voice = (body.get("voice") or "Aoede").strip()
-    text = (body.get("text") or "Hello, this is AICall AI calling assistant.").strip()
     from config import FRONTEND_DIR
-    import re
-    import wave
-    import struct
-    import math
 
-    # Prefer the real pre-recorded clip for this voice (generated offline) so
-    # the preview plays the actual voice instead of a synthesized tone.
+    # Serve the repo's real pre-generated sample clip when one exists so the
+    # preview demonstrates the actual configured voice.
     try:
         m_file = FRONTEND_DIR / "static" / "audio" / "voices" / "manifest.json"
         if m_file.is_file():
@@ -1641,33 +1641,11 @@ async def api_preview_voice(request: Request):
     except Exception:
         pass
 
-    preview_dir = FRONTEND_DIR / "static" / "audio" / "previews"
-    preview_dir.mkdir(parents=True, exist_ok=True)
-    voice_slug = re.sub(r'[^a-zA-Z0-9_-]', '_', voice.lower())
-    preview_path = preview_dir / f"preview_{voice_slug}.wav"
-
-    sample_rate = 24000
-    words = max(1, len(text.split()))
-    duration = max(2.0, min(10.0, round(words / 2.6, 2)))
-    total_samples = int(sample_rate * duration)
-    is_female = any(v["name"].lower() == voice.lower() and v.get("gender") == "Female" for v in PREBUILT_VOICES)
-    base_f = 240.0 if is_female else 150.0
-
-    frames = bytearray()
-    for i in range(total_samples):
-        t = float(i) / sample_rate
-        env = min(1.0, t / 0.1) * min(1.0, (duration - t) / 0.2)
-        val = int(env * (math.sin(2.0 * math.pi * base_f * t) + 0.35 * math.sin(4.0 * math.pi * base_f * t)) * 12000.0)
-        frames.extend(struct.pack("<h", max(-32767, min(32767, val))))
-
-    with wave.open(str(preview_path), "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(sample_rate)
-        wav.writeframes(frames)
-
-    audio_url = f"/static/audio/previews/preview_{voice_slug}.wav"
-    return {"status": "ok", "voice": voice, "audio_url": audio_url, "duration": round(duration, 2)}
+    return {
+        "status": "unavailable",
+        "voice": voice,
+        "detail": "No pre-recorded sample is available for this voice.",
+    }
 
 
 @router.post("/api/voices/regenerate")
