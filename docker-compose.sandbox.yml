@@ -58,6 +58,8 @@ services:
     ports:
       # Only one public port exposed to the host VPS, configurable via .env
       - "${AICALL_BIND_IP:-0.0.0.0}:${AICALL_PORT:-8010}:8000"
+    env_file:
+      - .env.production
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-aicall_app}:${POSTGRES_PASSWORD:-REMOVED-SECRET-xxxxxxxx}@db:5432/${POSTGRES_DB:-aicall}
       HOST: 0.0.0.0
