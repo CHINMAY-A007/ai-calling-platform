@@ -50,6 +50,8 @@ def apply_to_connection(conn) -> None:
     """
     tid = current_tenant_id()
     if not tid:
+        tid = default_tenant_id()
+    if not tid:
         return
     try:
         conn.execute("SELECT set_config('app.tenant_id', %s, false)", (tid,))

@@ -1214,6 +1214,20 @@ async def _analyze_and_update_lead(role: str, lead_id: int, log_id: str, callbac
     from core.storage import update_lead_retry_state
     await update_lead_retry_state(lead_id, status=new_status, extra=extra, analysis=analysis)
 
+    # Persist live Vobiz cloud recording URL if captured on the leg
+    try:
+        from core.storage import _get_conn
+        from core.state import _CAMPAIGN_DATA
+        c_entry = _CAMPAIGN_DATA.get(log_id) or {}
+        rec_url_live = str(c_entry.get("recording_url") or "").strip()
+        if rec_url_live and lead_id:
+            _get_conn().execute(
+                "UPDATE leads SET recording_url = %s WHERE id = %s",
+                (rec_url_live, lead_id),
+            )
+    except Exception as _r_err:
+        logger.debug("Failed to set lead recording_url from campaign data: {}", _r_err)
+
     # Record this call attempt so the dashboard can show historical retakes.
     try:
         from core.storage import add_call_attempt, get_lead as _ca_get_lead

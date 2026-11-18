@@ -798,6 +798,14 @@
                 '<div class="select-wrap"><select class="select" id="dial-select-line">' + numOpts + '</select></div>' +
               '</div>' +
             '</div>' +
+            '<div id="dial-vars-section" style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px">' +
+              '<div style="font-weight:600;font-size:12px;color:var(--text);margin-bottom:8px;display:flex;align-items:center;gap:6px">' +
+                icon('tag', 14) + ' Dynamic Call Variables' +
+              '</div>' +
+              '<div id="dial-vars-container">' +
+                '<div class="hint" style="color:var(--muted);font-size:11px">Loading variables…</div>' +
+              '</div>' +
+            '</div>' +
             '<div id="dial-status-box" style="display:none;margin-top:12px"></div>' +
           '</form>' +
         '</div>' +
@@ -808,6 +816,65 @@
       '</div>';
 
       el('overlay-host').appendChild(back);
+
+      function renderDialVariables(targetRole) {
+        var container = el('dial-vars-container');
+        if (!container) return;
+        container.innerHTML = '<div class="hint" style="color:var(--muted);font-size:11px">Loading variables for ' + esc(targetRole) + '…</div>';
+        api('/api/roles/' + encodeURIComponent(targetRole) + '/variables')
+          .then(function (res) {
+            var vars = [];
+            var seen = {};
+            (res.custom_variables || []).forEach(function (v) {
+              if (v && v.key && !seen[v.key]) { seen[v.key] = true; vars.push(v); }
+            });
+            (res.detected_variables || []).forEach(function (v) {
+              if (v && v.key && !seen[v.key]) { seen[v.key] = true; vars.push(v); }
+            });
+            if (!vars.length && res.all_variables) {
+              res.all_variables.forEach(function (v) {
+                if (v && v.key && v.key !== 'callee_name' && v.key !== 'to' && v.key !== 'address' && !seen[v.key]) {
+                  seen[v.key] = true; vars.push(v);
+                }
+              });
+            }
+
+            if (!vars.length) {
+              container.innerHTML = '<div class="hint" style="color:var(--muted);font-size:11px;padding:2px 0">No dynamic variables for this persona. Standard parameters (Name, Phone, Address) will be injected.</div>';
+              return;
+            }
+
+            container.innerHTML = '<div class="grid-2" style="gap:10px">' +
+              vars.map(function (v) {
+                var val = '';
+                if (prefill.variables && prefill.variables[v.key] !== undefined) {
+                  val = prefill.variables[v.key];
+                } else if (prefill[v.key] !== undefined) {
+                  val = prefill[v.key];
+                } else if (v.default) {
+                  val = v.default;
+                }
+                return '<div class="field" style="margin-bottom:6px">' +
+                  '<label for="dial-var-' + esc(v.key) + '" style="font-size:11px">' + esc(v.label || v.key) + (v.required ? ' *' : '') + '</label>' +
+                  '<input class="input" style="height:32px;font-size:12px" id="dial-var-' + esc(v.key) + '" data-dial-var-key="' + esc(v.key) + '" value="' + esc(val) + '" placeholder="' + esc(v.default || ('Enter ' + (v.label || v.key))) + '">' +
+                  '</div>';
+              }).join('') +
+              '</div>';
+          })
+          .catch(function () {
+            if (container) {
+              container.innerHTML = '<div class="hint" style="color:var(--muted);font-size:11px">No dynamic variables configured.</div>';
+            }
+          });
+      }
+
+      var roleSelect = el('dial-select-role');
+      if (roleSelect) {
+        renderDialVariables(roleSelect.value);
+        roleSelect.addEventListener('change', function () {
+          renderDialVariables(this.value);
+        });
+      }
 
       var phoneInput = el('dial-input-phone');
       if (phoneInput) setTimeout(function () { phoneInput.focus(); }, 60);
@@ -854,13 +921,25 @@
               '</div>';
           }
 
+          var dynamicVars = {};
+          var dVarsContainer = el('dial-vars-container');
+          if (dVarsContainer) {
+            var dInputs = dVarsContainer.querySelectorAll('[data-dial-var-key]');
+            for (var di = 0; di < dInputs.length; di++) {
+              var dk = dInputs[di].getAttribute('data-dial-var-key');
+              var dv = dInputs[di].value.trim();
+              if (dv) dynamicVars[dk] = dv;
+            }
+          }
+
           var idemKey = 'dial_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
           var payload = {
             to: fullNum,
             callee_name: name || 'Valued Customer',
             address: address,
             role: selectedRole,
-            idempotency_key: idemKey
+            idempotency_key: idemKey,
+            variables: dynamicVars
           };
           if (selectedLine) payload.from_number = selectedLine;
 
@@ -3336,7 +3415,21 @@
         state.roles = (res[0] && res[0].roles) || [];
         var numbers = (res[1] && (res[1].all_numbers || res[1].numbers || res[1].phone_numbers || [])) || [];
         var varData = res[2] || {};
-        var customVars = varData.custom_variables || [];
+        var customVars = [];
+        var seenVars = {};
+        (varData.custom_variables || []).forEach(function (v) {
+          if (v && v.key && !seenVars[v.key]) { seenVars[v.key] = true; customVars.push(v); }
+        });
+        (varData.detected_variables || []).forEach(function (v) {
+          if (v && v.key && !seenVars[v.key]) { seenVars[v.key] = true; customVars.push(v); }
+        });
+        if (!customVars.length && varData.all_variables) {
+          varData.all_variables.forEach(function (v) {
+            if (v && v.key && v.key !== 'callee_name' && v.key !== 'to' && v.key !== 'address' && !seenVars[v.key]) {
+              seenVars[v.key] = true; customVars.push(v);
+            }
+          });
+        }
 
         var roles = state.roles.map(function (r) {
           var rName = typeof r === 'string' ? r : r.role;
@@ -3354,7 +3447,7 @@
           ? customVars.map(function (v) {
               return '<div class="field" style="margin-bottom:12px">' +
                 '<label for="mc-var-' + esc(v.key) + '">' + esc(v.label || v.key) + (v.required ? ' *' : '') + '</label>' +
-                '<input class="input" id="mc-var-' + esc(v.key) + '" data-var-key="' + esc(v.key) + '" placeholder="' + esc(v.default || ('Enter ' + (v.label || v.key))) + '">' +
+                '<input class="input" id="mc-var-' + esc(v.key) + '" data-var-key="' + esc(v.key) + '" value="' + esc(v.default || '') + '" placeholder="' + esc(v.default || ('Enter ' + (v.label || v.key))) + '">' +
                 '<div class="hint" style="font-size:11px">Agent variable &#123;&#123;' + esc(v.key) + '&#125;&#125;</div>' +
                 '</div>';
             }).join('')
@@ -3426,7 +3519,21 @@
           var varData = res[0] || {};
           var numData = res[1] || {};
           var numbers = numData.all_numbers || numData.numbers || numData.phone_numbers || [];
-          var customVars = varData.custom_variables || [];
+          var customVars = [];
+          var seenVars = {};
+          (varData.custom_variables || []).forEach(function (v) {
+            if (v && v.key && !seenVars[v.key]) { seenVars[v.key] = true; customVars.push(v); }
+          });
+          (varData.detected_variables || []).forEach(function (v) {
+            if (v && v.key && !seenVars[v.key]) { seenVars[v.key] = true; customVars.push(v); }
+          });
+          if (!customVars.length && varData.all_variables) {
+            varData.all_variables.forEach(function (v) {
+              if (v && v.key && v.key !== 'callee_name' && v.key !== 'to' && v.key !== 'address' && !seenVars[v.key]) {
+                seenVars[v.key] = true; customVars.push(v);
+              }
+            });
+          }
 
           if (callerSelect) {
             callerSelect.innerHTML = '<option value="">Auto — default line</option>' + (numbers.length
@@ -3441,7 +3548,7 @@
             varsContainer.innerHTML = customVars.map(function (v) {
               return '<div class="field" style="margin-bottom:12px">' +
                 '<label for="mc-var-' + esc(v.key) + '">' + esc(v.label || v.key) + (v.required ? ' *' : '') + '</label>' +
-                '<input class="input" id="mc-var-' + esc(v.key) + '" data-var-key="' + esc(v.key) + '" placeholder="' + esc(v.default || ('Enter ' + (v.label || v.key))) + '">' +
+                '<input class="input" id="mc-var-' + esc(v.key) + '" data-var-key="' + esc(v.key) + '" value="' + esc(v.default || '') + '" placeholder="' + esc(v.default || ('Enter ' + (v.label || v.key))) + '">' +
                 '<div class="hint" style="font-size:11px">Agent variable &#123;&#123;' + esc(v.key) + '&#125;&#125;</div>' +
                 '</div>';
             }).join('');
@@ -3704,19 +3811,24 @@
         '<button class="btn secondary" id="prompt-del-agent">' + icon('trash', 16) + ' Delete agent</button>';
     },
     render: function () {
-      return api('/api/tuning' + roleParam()).then(function (t) {
+      return Promise.all([
+        api('/api/tuning' + roleParam()),
+        api('/api/roles/' + encodeURIComponent(state.role) + '/variables').catch(function () { return { custom_variables: [], detected_variables: [], all_variables: [] }; })
+      ]).then(function (results) {
+        var t = results[0];
+        var varData = results[1] || {};
         var parts = t.prompts || t.prompt_parts || {};
         if (typeof parts === 'string') { try { parts = JSON.parse(parts); } catch (e) { parts = {}; } }
         window.__aicall_sections = parts;
-        var variables = parts.variables || '';
-        var detected = (variables || '').split('\n')
-          .filter(function (l) { return l.trim().indexOf('- ') === 0; })
-          .map(function (l) { return l.trim().substring(2); });
+        window.__aicall_current_role_vars = varData.custom_variables || [];
+        window.__aicall_detected_role_vars = varData.detected_variables || [];
+
+        var varCount = (window.__aicall_current_role_vars.length) || (window.__aicall_detected_role_vars.length);
         var history = parts.history || [];
 
         var tabs = PROMPT_SECTIONS.map(function (tab, i) {
           var count = '';
-          if (tab === 'variables' && detected.length) count = '<span class="count">' + detected.length + '</span>';
+          if (tab === 'variables' && varCount) count = '<span class="count">' + varCount + '</span>';
           if (tab === 'history' && history.length) count = '<span class="count">' + history.length + '</span>';
           var label = tab === 'inbound_greeting' ? 'Inbound greeting' : (tab.charAt(0).toUpperCase() + tab.slice(1));
           return '<button class="tab' + (i === 0 ? ' active' : '') + '" data-tab="' + tab + '">' + label + count + '</button>';
@@ -3729,12 +3841,79 @@
           '<div class="card-head-actions"><span class="badge" id="prompt-state">' +
           (parts.published ? 'Published' : 'Draft') + '</span>' +
           '<span class="card-sub">' + esc(parts.version || 'v1.0') + '</span></div></div>' +
-          '<textarea class="editor" id="prompt-editor" spellcheck="false">' + esc(parts.system || t.prompt || '') + '</textarea>' +
-          '<div class="editor-meta"><span id="prompt-chars">0 characters</span><span id="prompt-tokens">0 tokens</span>' +
-          '<span class="muted">Drafts are saved to the database. Publish bumps the version.</span></div>' +
-          '<div style="display:flex;gap:8px;margin-top:16px">' +
-          '<button class="btn secondary" id="prompt-save">Save draft</button>' +
-          '<button class="btn" id="prompt-publish">Publish</button></div>' +
+
+          '<div id="prompt-editor-wrap">' +
+            '<textarea class="editor" id="prompt-editor" spellcheck="false">' + esc(parts.system || t.prompt || '') + '</textarea>' +
+            '<div class="editor-meta" id="prompt-editor-meta"><span id="prompt-chars">0 characters</span><span id="prompt-tokens">0 tokens</span>' +
+            '<span class="muted">Drafts are saved to the database. Publish bumps the version.</span></div>' +
+            '<div id="prompt-editor-actions" style="display:flex;gap:8px;margin-top:16px">' +
+            '<button class="btn secondary" id="prompt-save">Save draft</button>' +
+            '<button class="btn" id="prompt-publish">Publish</button></div>' +
+          '</div>' +
+
+          '<div id="variables-panel" style="display:none;margin-top:8px">' +
+            '<div class="card-sub" style="margin-bottom:16px;padding:12px 14px;background:var(--bg);border-radius:8px;border:1px solid var(--border);line-height:1.6">' +
+              '<div style="font-weight:600;color:var(--text);margin-bottom:4px;display:flex;align-items:center;gap:6px">' +
+                icon('tag', 14) + ' Prompt &amp; Knowledge Variables' +
+              '</div>' +
+              '<div>Variables can be referenced in your <strong>Prompt</strong>, <strong>Greeting</strong>, or <strong>Knowledge Base (RAG)</strong> using single braces <code class="mono" style="background:var(--card);padding:2px 6px;border-radius:4px;font-weight:600">{variable_name}</code> or double braces <code class="mono" style="background:var(--card);padding:2px 6px;border-radius:4px;font-weight:600">{{variable_name}}</code>. During outbound calls, these are automatically replaced with caller-specific data.</div>' +
+            '</div>' +
+
+            '<div style="margin-bottom:20px;padding:14px;background:var(--bg);border-radius:8px;border:1px solid var(--border)">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">' +
+                '<div style="font-weight:600;font-size:13px;color:var(--text);display:flex;align-items:center;gap:6px">' +
+                  icon('search', 14) + ' Auto-Detected Variables' +
+                '</div>' +
+                '<span class="muted" style="font-size:11px" id="var-detected-count">0 detected</span>' +
+              '</div>' +
+              '<div id="var-detected-list" style="display:flex;flex-wrap:wrap;gap:8px;min-height:36px;align-items:center">' +
+              '</div>' +
+              '<div class="hint" style="margin-top:8px;font-size:11px">Extracted automatically from Prompt and RAG documents. Click any tag to add it to Configured Variables.</div>' +
+            '</div>' +
+
+            '<div style="margin-bottom:20px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
+                '<div style="font-weight:600;font-size:13px;color:var(--text);display:flex;align-items:center;gap:6px">' +
+                  icon('tag', 14) + ' Configured Role Variables' +
+                '</div>' +
+                '<span class="muted" style="font-size:11px" id="var-configured-count">0 configured</span>' +
+              '</div>' +
+              '<div id="var-table-container"></div>' +
+            '</div>' +
+
+            '<div style="margin-bottom:20px;padding:14px;background:var(--bg);border-radius:8px;border:1px solid var(--border)">' +
+              '<div style="font-weight:600;font-size:13px;margin-bottom:10px;color:var(--text)">+ Add Variable</div>' +
+              '<div class="grid-4" style="gap:10px;align-items:flex-end">' +
+                '<div class="field" style="margin:0">' +
+                  '<label for="var-new-key" style="font-size:11px">Variable Key *</label>' +
+                  '<input class="input mono" id="var-new-key" placeholder="e.g. loan_amount" style="height:34px;font-size:12px">' +
+                '</div>' +
+                '<div class="field" style="margin:0">' +
+                  '<label for="var-new-label" style="font-size:11px">Display Label</label>' +
+                  '<input class="input" id="var-new-label" placeholder="e.g. Loan Amount" style="height:34px;font-size:12px">' +
+                '</div>' +
+                '<div class="field" style="margin:0">' +
+                  '<label for="var-new-default" style="font-size:11px">Default Value</label>' +
+                  '<input class="input" id="var-new-default" placeholder="e.g. 500000" style="height:34px;font-size:12px">' +
+                '</div>' +
+                '<div style="display:flex;align-items:center;gap:8px;height:34px">' +
+                  '<label style="display:flex;align-items:center;gap:4px;font-size:12px;margin:0;cursor:pointer;white-space:nowrap">' +
+                    '<input type="checkbox" id="var-new-required"> Required' +
+                  '</label>' +
+                  '<button class="btn secondary" id="var-add-btn" style="height:34px;white-space:nowrap;padding:0 12px;font-size:12px">' +
+                    icon('plus', 12) + ' Add' +
+                  '</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+
+            '<div style="display:flex;align-items:center;gap:12px">' +
+              '<button class="btn" id="var-save-btn" style="min-width:140px;justify-content:center">' +
+                icon('ok', 14) + ' Save Variables' +
+              '</button>' +
+              '<span class="muted" style="font-size:12px">Saved variables will automatically appear in Make a Call section.</span>' +
+            '</div>' +
+          '</div>' +
 
           '<div id="greeting-tools" style="display:none;margin-top:16px;border-top:1px solid var(--border);padding-top:16px">' +
           '<div class="card-title" id="greeting-tools-title">Greeting audio</div>' +
@@ -3787,6 +3966,171 @@
       count();
       editor.addEventListener('input', count);
 
+      function renderVariablesUI() {
+        var detList = window.__aicall_detected_role_vars || [];
+        var curList = window.__aicall_current_role_vars || [];
+
+        var detCountEl = el('var-detected-count');
+        if (detCountEl) detCountEl.textContent = detList.length + ' detected';
+
+        var detListEl = el('var-detected-list');
+        if (detListEl) {
+          if (!detList.length) {
+            detListEl.innerHTML = '<span class="muted" style="font-size:12px">No variables detected yet. Add {var_name} or {{var_name}} in your prompt or knowledge documents.</span>';
+          } else {
+            detListEl.innerHTML = detList.map(function (v) {
+              return '<span class="badge" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:4px 8px;font-size:12px;user-select:none" data-add-detected="' + esc(v.key) + '" title="Click to add to configured variables">' +
+                '<code class="mono" style="font-weight:600">' + esc(v.key) + '</code>' +
+                '<span style="font-size:10px;opacity:0.75;background:rgba(0,0,0,0.08);padding:1px 4px;border-radius:3px">' + esc(v.source || 'detected') + '</span>' +
+                icon('plus', 10) +
+              '</span>';
+            }).join('');
+          }
+        }
+
+        var cfgCountEl = el('var-configured-count');
+        if (cfgCountEl) cfgCountEl.textContent = curList.length + ' configured';
+
+        var tblContainer = el('var-table-container');
+        if (tblContainer) {
+          if (!curList.length) {
+            tblContainer.innerHTML = '<div style="padding:16px;background:var(--bg);border-radius:8px;text-align:center;color:var(--muted);font-size:13px">No custom variables configured yet. Click any auto-detected variable above or use the form below to add one.</div>';
+          } else {
+            tblContainer.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+              '<th>Variable Key</th><th>Display Label</th><th>Default Value</th><th>Required</th><th style="width:50px"></th>' +
+              '</tr></thead><tbody>' +
+              curList.map(function (v, idx) {
+                return '<tr>' +
+                  '<td data-label="Key"><code class="mono" style="font-weight:600">' + esc(v.key) + '</code></td>' +
+                  '<td data-label="Label">' + esc(v.label || v.key) + '</td>' +
+                  '<td data-label="Default">' + (v.default ? ('<span class="mono">' + esc(v.default) + '</span>') : '<span class="muted">—</span>') + '</td>' +
+                  '<td data-label="Required">' + (v.required ? '<span class="badge danger" style="font-size:10px">Required</span>' : '<span class="badge" style="font-size:10px">Optional</span>') + '</td>' +
+                  '<td data-label="Action" style="text-align:right"><button class="icon-btn" data-del-var="' + idx + '" title="Remove variable" style="color:var(--danger)">' + icon('trash', 14) + '</button></td>' +
+                '</tr>';
+              }).join('') +
+              '</tbody></table></div>';
+          }
+        }
+      }
+
+      var detListEl = el('var-detected-list');
+      if (detListEl) {
+        detListEl.onclick = function (e) {
+          var pill = e.target.closest('[data-add-detected]');
+          if (!pill) return;
+          var key = pill.getAttribute('data-add-detected');
+          var det = (window.__aicall_detected_role_vars || []).find(function (x) { return x.key === key; }) || { key: key };
+          window.__aicall_current_role_vars = window.__aicall_current_role_vars || [];
+          var exists = window.__aicall_current_role_vars.some(function (x) { return x.key === key; });
+          if (exists) {
+            toast('Variable ' + key + ' is already in configured variables', 'warning');
+            return;
+          }
+          window.__aicall_current_role_vars.push({
+            key: det.key,
+            label: det.label || det.key.replace(/_/g, ' ').replace(/\b\w/g, function (l) { return l.toUpperCase(); }),
+            default: det.default || '',
+            required: false
+          });
+          renderVariablesUI();
+          toast('Added ' + key + ' to configured variables. Click "Save Variables" to persist.', 'info');
+        };
+      }
+
+      var tblContainer = el('var-table-container');
+      if (tblContainer) {
+        tblContainer.onclick = function (e) {
+          var delBtn = e.target.closest('[data-del-var]');
+          if (!delBtn) return;
+          var idx = parseInt(delBtn.getAttribute('data-del-var'), 10);
+          if (window.__aicall_current_role_vars && window.__aicall_current_role_vars[idx]) {
+            var removed = window.__aicall_current_role_vars.splice(idx, 1);
+            renderVariablesUI();
+            toast('Removed ' + (removed[0] ? removed[0].key : 'variable') + '. Click "Save Variables" to persist.', 'info');
+          }
+        };
+      }
+
+      var addVarBtn = el('var-add-btn');
+      if (addVarBtn) {
+        addVarBtn.onclick = function () {
+          var keyEl = el('var-new-key');
+          var labelEl = el('var-new-label');
+          var defEl = el('var-new-default');
+          var reqEl = el('var-new-required');
+          var rawKey = (keyEl ? keyEl.value : '').trim();
+          if (!rawKey) { toast('Variable key is required', 'warning'); return; }
+          if (!/^[a-zA-Z0-9_]+$/.test(rawKey)) {
+            toast('Variable key must contain only letters, numbers, and underscores', 'warning');
+            return;
+          }
+          window.__aicall_current_role_vars = window.__aicall_current_role_vars || [];
+          var exists = window.__aicall_current_role_vars.some(function (x) { return x.key === rawKey; });
+          if (exists) {
+            toast('Variable ' + rawKey + ' already exists', 'warning');
+            return;
+          }
+          var rawLabel = (labelEl ? labelEl.value.trim() : '') || rawKey.replace(/_/g, ' ').replace(/\b\w/g, function (l) { return l.toUpperCase(); });
+          var rawDef = (defEl ? defEl.value.trim() : '');
+          var isReq = !!(reqEl && reqEl.checked);
+          window.__aicall_current_role_vars.push({
+            key: rawKey,
+            label: rawLabel,
+            default: rawDef,
+            required: isReq
+          });
+          if (keyEl) keyEl.value = '';
+          if (labelEl) labelEl.value = '';
+          if (defEl) defEl.value = '';
+          if (reqEl) reqEl.checked = false;
+          renderVariablesUI();
+          toast('Added ' + rawKey + '. Click "Save Variables" to persist.', 'info');
+        };
+      }
+
+      var saveVarBtn = el('var-save-btn');
+      if (saveVarBtn) {
+        saveVarBtn.onclick = function () {
+          saveVarBtn.disabled = true;
+          saveVarBtn.innerHTML = 'Saving…';
+          api('/api/roles/' + encodeURIComponent(state.role) + '/variables', {
+            method: 'POST',
+            body: { variables: window.__aicall_current_role_vars || [] }
+          }).then(function (res) {
+            toast('Variables saved successfully', 'success');
+            window.__aicall_current_role_vars = res.custom_variables || window.__aicall_current_role_vars;
+            if (window.__aicall_sections) {
+              window.__aicall_sections.variables = (window.__aicall_current_role_vars || []).map(function (v) { return '- ' + v.key; }).join('\n');
+            }
+            var tabsEl = el('prompt-tabs');
+            var vTab = tabsEl ? tabsEl.querySelector('[data-tab="variables"]') : null;
+            if (vTab) {
+              var countBadge = vTab.querySelector('.count');
+              var cLen = (window.__aicall_current_role_vars || []).length;
+              if (cLen) {
+                if (!countBadge) {
+                  countBadge = document.createElement('span');
+                  countBadge.className = 'count';
+                  vTab.appendChild(countBadge);
+                }
+                countBadge.textContent = String(cLen);
+              } else if (countBadge) {
+                countBadge.remove();
+              }
+            }
+            api('/api/roles/' + encodeURIComponent(state.role) + '/variables').then(function (fresh) {
+              window.__aicall_detected_role_vars = fresh.detected_variables || [];
+              renderVariablesUI();
+            }).catch(function () {});
+          }).catch(function (err) {
+            toast(String(err.message || err), 'danger');
+          }).finally(function () {
+            saveVarBtn.disabled = false;
+            saveVarBtn.innerHTML = icon('ok', 14) + ' Save Variables';
+          });
+        };
+      }
+
       var tabs = el('prompt-tabs');
       if (tabs) {
         tabs.addEventListener('click', function (e) {
@@ -3805,6 +4149,23 @@
           var gtDesc = el('greeting-tools-desc');
           var player = el('greeting-player');
 
+          var editorWrap = el('prompt-editor-wrap');
+          var varPanel = el('variables-panel');
+
+          if (currentTab === 'variables') {
+            if (editorWrap) editorWrap.style.display = 'none';
+            if (varPanel) varPanel.style.display = 'block';
+            titleEl.textContent = 'Variables Management';
+            if (subEl) {
+              subEl.textContent = 'Variables auto-detected from prompt and RAG, plus custom parameters injected during calls.';
+              subEl.style.display = 'block';
+            }
+            renderVariablesUI();
+          } else {
+            if (editorWrap) editorWrap.style.display = 'block';
+            if (varPanel) varPanel.style.display = 'none';
+          }
+
           if (currentTab === 'inbound_greeting') {
             titleEl.textContent = 'Inbound greeting';
             if (subEl) {
@@ -3814,9 +4175,8 @@
             if (gtTitle) gtTitle.textContent = 'Inbound greeting audio';
             if (gtDesc) gtDesc.textContent = 'The inbound greeting is played when someone calls in as pre recorded audio before the agent connects. Capture it live with the same voice the agent uses, or upload a recording.';
             if (player) player.src = '/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav?variant=inbound';
-          } else {
-            titleEl.textContent = (currentTab === 'system' ? 'System prompt' : (currentTab.charAt(0).toUpperCase() + currentTab.slice(1))) +
-              (currentTab === 'variables' ? ' (filled in from the documents you upload)' : '');
+          } else if (currentTab !== 'variables') {
+            titleEl.textContent = (currentTab === 'system' ? 'System prompt' : (currentTab.charAt(0).toUpperCase() + currentTab.slice(1)));
             if (subEl) {
               subEl.textContent = '';
               subEl.style.display = 'none';

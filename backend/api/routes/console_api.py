@@ -129,7 +129,7 @@ def _manual_call_row_to_summary(row: dict) -> dict:
 
     # Build the best recording URL — prefer Vobiz cloud
     if db_rec_url:
-        m = _re.search(r"/Recording/([a-f0-9\-]{36})\.(mp3|wav)", db_rec_url)
+        m = _re.search(r"/Recording/([a-zA-Z0-9_\-]+)(?:\.(?:mp3|wav))?", db_rec_url)
         stream_url = f"/api/vobiz/recordings/{m.group(1)}/stream" if m else (
             f"/api/vobiz/recordings/lookup/{vobiz_uuid}/stream?to={phone_clean}" if vobiz_uuid else ""
         )
@@ -199,6 +199,15 @@ def _manual_call_detail_response(row: dict) -> dict:
             "emotion_rationale": row.get("emotion_rationale"),
             "emotion_confidence": row.get("emotion_confidence"),
         }
+    rec_detail_url = ""
+    if db_rec_url_det:
+        m = re.search(r"/Recording/([a-zA-Z0-9_\-]+)(?:\.(?:mp3|wav))?", db_rec_url_det)
+        if m:
+            rec_detail_url = f"/api/vobiz/recordings/{m.group(1)}/stream"
+    if not rec_detail_url and (vobiz_uuid_det or log_id):
+        to_clean = re.sub(r"\D", "", row.get("to_phone") or "")
+        rec_detail_url = f"/api/vobiz/recordings/lookup/{vobiz_uuid_det or log_id}/stream?to={to_clean}"
+
     resp = {
         "id": row["id"],
         "role": row["role"],
@@ -225,7 +234,7 @@ def _manual_call_detail_response(row: dict) -> dict:
         "analysis": aj,
         "error": row.get("error") or "",
         "recording_available": recording_available,
-        "recording_url": f"/api/vobiz/recordings/lookup/{vobiz_uuid_det or log_id}/stream" if recording_available else "",
+        "recording_url": rec_detail_url if recording_available else "",
     }
     return enrich_call_outcome(resp, raw_transcript_override=raw)
 
@@ -234,8 +243,24 @@ def _incoming_call_row_to_summary(row: dict) -> dict:
     log_id = row.get("log_id") or row.get("camp_id") or ""
     vobiz_uuid = (row.get("vobiz_call_uuid") or "").strip()
     db_rec_url = (row.get("recording_url") or "").strip()
+    from_phone = row.get("from_phone") or ""
+    import re as _re
+    from_clean = _re.sub(r"\D", "", from_phone)
+
+    stream_url = ""
+    if db_rec_url:
+        m = _re.search(r"/Recording/([a-zA-Z0-9_\-]+)(?:\.(?:mp3|wav))?", db_rec_url)
+        stream_url = f"/api/vobiz/recordings/{m.group(1)}/stream" if m else ""
+    if not stream_url and vobiz_uuid:
+        stream_url = f"/api/vobiz/recordings/lookup/{vobiz_uuid}/stream?from={from_clean}"
+    elif not stream_url and log_id:
+        stream_url = f"/api/vobiz/recordings/lookup/{log_id}/stream?from={from_clean}"
+
     # Recording is available if Vobiz has a cloud URL, UUID, or call has a log
-    recording_available = bool(vobiz_uuid or db_rec_url or log_id)
+    recording_available = bool(stream_url) or bool(vobiz_uuid) or bool(db_rec_url) or bool(log_id)
+    if not stream_url and recording_available:
+        stream_url = f"/api/vobiz/recordings/lookup/{vobiz_uuid or log_id}/stream?from={from_clean}"
+
     return {
         "id": row["id"],
         "role": row["role"],
@@ -250,7 +275,7 @@ def _incoming_call_row_to_summary(row: dict) -> dict:
         "disposition": row.get("disposition") or "",
         "summary": (row.get("summary") or "")[:400],
         "recording_available": recording_available,
-        "recording_url": f"/api/vobiz/recordings/lookup/{vobiz_uuid or log_id}/stream" if recording_available else "",
+        "recording_url": stream_url,
     }
 
 
@@ -289,6 +314,16 @@ def _incoming_call_detail_response(row: dict) -> dict:
             "emotion_rationale": row.get("emotion_rationale"),
             "emotion_confidence": row.get("emotion_confidence"),
         }
+
+    rec_in_detail_url = ""
+    if db_rec_url_in:
+        m = re.search(r"/Recording/([a-zA-Z0-9_\-]+)(?:\.(?:mp3|wav))?", db_rec_url_in)
+        if m:
+            rec_in_detail_url = f"/api/vobiz/recordings/{m.group(1)}/stream"
+    if not rec_in_detail_url and (vobiz_uuid_in or log_id):
+        from_clean = re.sub(r"\D", "", row.get("from_phone") or "")
+        rec_in_detail_url = f"/api/vobiz/recordings/lookup/{vobiz_uuid_in or log_id}/stream?from={from_clean}"
+
     resp = {
         "id": row["id"],
         "role": row["role"],
@@ -317,7 +352,7 @@ def _incoming_call_detail_response(row: dict) -> dict:
         "analysis": aj,
         "error": row.get("error") or "",
         "recording_available": recording_available,
-        "recording_url": f"/api/vobiz/recordings/lookup/{vobiz_uuid_in or log_id}/stream" if recording_available else "",
+        "recording_url": rec_in_detail_url if recording_available else "",
     }
     return enrich_call_outcome(resp, raw_transcript_override=raw)
 
@@ -1327,6 +1362,16 @@ async def update_vobiz(data: VobizUpdate, request: Request):
 _MANUAL_IDEMPOTENCY_CACHE: dict[str, float] = {}
 
 
+_VAR_EXTRACT_REGEX = re.compile(r"\{+\s*([a-zA-Z0-9_]+)\s*\}+")
+
+_SYSTEM_IGNORE_KEYS = frozenset({
+    "name", "phone", "first_name", "last_name", "salutation", "title",
+    "salutation_gj", "salutation_hi", "address", "callee_name", "to",
+    "phone_number", "contact_number", "caller_name", "role", "id",
+    "agent_name", "company_name"
+})
+
+
 @router.get("/api/roles/{role}/variables")
 async def get_role_variables(role: str, request: Request):
     norm_role = normalize_console_role(role)
@@ -1339,27 +1384,117 @@ async def get_role_variables(role: str, request: Request):
         except Exception:
             pass
     greeting_text = str(st.get("greeting_text") or "")
+    inbound_greeting_template = str(st.get("inbound_greeting_template") or "")
     prompt_parts = dict(st.get("prompt_parts") or {})
-    parts_text = " ".join(
-        str(v)
-        for k, v in prompt_parts.items()
-        if k not in ("history", "version", "published") and v
-    )
 
-    combined = f"{prompt_text} {greeting_text} {parts_text}"
-    found = re.findall(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", combined)
+    detected_sources: dict[str, set[str]] = {}
 
-    # Also detect variables listed in prompt_parts['variables']
+    def scan_text(txt: Any, source_name: str):
+        if not txt or not isinstance(txt, str):
+            return
+        for m in _VAR_EXTRACT_REGEX.finditer(txt):
+            k = m.group(1).strip()
+            if not k or k.isdigit() or k.lower() in _SYSTEM_IGNORE_KEYS:
+                continue
+            if k not in detected_sources:
+                detected_sources[k] = set()
+            detected_sources[k].add(source_name)
+
+    # 1. Greetings
+    scan_text(greeting_text, "greeting")
+    scan_text(inbound_greeting_template, "greeting")
+    scan_text(prompt_parts.get("greeting"), "greeting")
+    scan_text(prompt_parts.get("inbound_greeting"), "greeting")
+
+    # 2. Prompts
+    scan_text(prompt_text, "prompt")
+    for pk, pv in prompt_parts.items():
+        if pk in ("greeting", "inbound_greeting"):
+            continue
+        if pk not in ("history", "version", "published", "custom_variables") and isinstance(pv, str):
+            scan_text(pv, "prompt")
+
+    # 3. RAG / Knowledge Base
+    scan_text(st.get("rag"), "rag")
+    try:
+        scan_text(_current_role_rag(norm_role), "rag")
+    except Exception:
+        pass
+
+    # 4. Explicit variables listed in prompt_parts['variables']
     if prompt_parts.get("variables"):
         var_lines = str(prompt_parts["variables"]).split("\n")
         for line in var_lines:
             line_str = line.strip()
             if line_str.startswith("- "):
                 v_name = line_str[2:].strip().replace(" ", "_")
-                if re.match(r"^[a-zA-Z0-9_]+$", v_name):
-                    found.append(v_name)
+                if re.match(r"^[a-zA-Z0-9_]+$", v_name) and not v_name.isdigit() and v_name.lower() not in _SYSTEM_IGNORE_KEYS:
+                    if v_name not in detected_sources:
+                        detected_sources[v_name] = set()
+                    detected_sources[v_name].add("prompt")
 
-    unique_keys = list(dict.fromkeys(found))
+    detected_variables = []
+    for k, sources in detected_sources.items():
+        source_str = ", ".join(sorted(sources))
+        detected_variables.append({
+            "key": k,
+            "label": k.replace("_", " ").title(),
+            "source": source_str,
+            "required": False,
+            "type": "text",
+            "default": "",
+        })
+
+    # Retrieve custom variables from role state
+    raw_custom = st.get("custom_variables")
+    if not raw_custom:
+        raw_custom = st.get("variables")
+    if not raw_custom:
+        raw_custom = prompt_parts.get("custom_variables")
+    if not raw_custom:
+        raw_custom = []
+
+    if isinstance(raw_custom, str):
+        try:
+            raw_custom = json.loads(raw_custom)
+        except Exception:
+            raw_custom = []
+
+    custom_vars = []
+    seen_custom_keys = set()
+    if isinstance(raw_custom, list):
+        for item in raw_custom:
+            if isinstance(item, dict):
+                k = str(item.get("key") or item.get("name") or "").strip()
+                if not k or k.isdigit() or k.lower() in _SYSTEM_IGNORE_KEYS or not re.match(r"^[a-zA-Z0-9_]+$", k):
+                    continue
+                if k in seen_custom_keys:
+                    continue
+                seen_custom_keys.add(k)
+                lbl = str(item.get("label") or "").strip() or k.replace("_", " ").title()
+                custom_vars.append({
+                    "key": k,
+                    "label": lbl,
+                    "default": str(item.get("default") or item.get("value") or "").strip(),
+                    "required": bool(item.get("required", False)),
+                    "description": str(item.get("description") or "").strip(),
+                    "type": str(item.get("type") or "text"),
+                })
+            elif isinstance(item, str):
+                k = item.strip()
+                if not k or k.isdigit() or k.lower() in _SYSTEM_IGNORE_KEYS or not re.match(r"^[a-zA-Z0-9_]+$", k):
+                    continue
+                if k in seen_custom_keys:
+                    continue
+                seen_custom_keys.add(k)
+                custom_vars.append({
+                    "key": k,
+                    "label": k.replace("_", " ").title(),
+                    "default": "",
+                    "required": False,
+                    "description": "",
+                    "type": "text",
+                })
 
     base_vars = [
         {"key": "callee_name", "label": "Full Name", "required": True, "type": "text", "default": ""},
@@ -1367,30 +1502,106 @@ async def get_role_variables(role: str, request: Request):
         {"key": "address", "label": "Address / Location", "required": False, "type": "text", "default": ""},
     ]
 
-    ignore_keys = {
-        "name", "phone", "first_name", "last_name", "salutation", "title",
-        "salutation_gj", "salutation_hi", "address", "callee_name", "to",
-        "phone_number", "contact_number", "caller_name", "role", "id"
-    }
-    custom_vars = []
-    for k in unique_keys:
-        k_lower = k.lower().strip()
-        if k_lower in ignore_keys:
-            continue
-        label = k.replace("_", " ").title()
-        custom_vars.append({
-            "key": k,
-            "label": label,
-            "required": False,
-            "type": "text",
-            "default": "",
-        })
+    # Merged deduplicated list of base + custom + detected variables
+    all_vars = list(base_vars)
+    merged_keys = {v["key"] for v in base_vars}
+
+    for cv in custom_vars:
+        if cv["key"] not in merged_keys:
+            merged_keys.add(cv["key"])
+            all_vars.append(dict(cv))
+
+    for dv in detected_variables:
+        if dv["key"] not in merged_keys:
+            merged_keys.add(dv["key"])
+            all_vars.append(dict(dv))
 
     return {
         "role": norm_role,
         "base_variables": base_vars,
+        "detected_variables": detected_variables,
         "custom_variables": custom_vars,
-        "all_variables": base_vars + custom_vars,
+        "all_variables": all_vars,
+    }
+
+
+class RoleVariableItem(BaseModel):
+    key: str
+    label: str = ""
+    default: str = ""
+    required: bool = False
+    description: str = ""
+    type: str = "text"
+
+
+class RoleVariablesPayload(BaseModel):
+    variables: list[Any] = Field(default_factory=list)
+
+
+@router.post("/api/roles/{role}/variables")
+async def save_role_variables(role: str, data: RoleVariablesPayload, request: Request):
+    norm_role = normalize_console_role(role)
+    if not is_console_role(norm_role):
+        raise HTTPException(400, f"Invalid role: {role}")
+
+    cleaned_vars = []
+    seen_keys = set()
+    for item in data.variables:
+        if isinstance(item, RoleVariableItem):
+            k = item.key.strip()
+            lbl = item.label.strip() or k.replace("_", " ").title()
+            dflt = item.default.strip()
+            req = bool(item.required)
+            desc = item.description.strip()
+            vtype = item.type.strip() or "text"
+        elif isinstance(item, dict):
+            k = str(item.get("key") or item.get("name") or "").strip()
+            lbl = str(item.get("label") or "").strip() or k.replace("_", " ").title()
+            dflt = str(item.get("default") or item.get("value") or "").strip()
+            req = bool(item.get("required", False))
+            desc = str(item.get("description") or "").strip()
+            vtype = str(item.get("type") or "text").strip() or "text"
+        elif isinstance(item, str):
+            k = item.strip()
+            lbl = k.replace("_", " ").title()
+            dflt = ""
+            req = False
+            desc = ""
+            vtype = "text"
+        else:
+            continue
+
+        if not k:
+            continue
+        if not re.match(r"^[a-zA-Z0-9_]+$", k):
+            raise HTTPException(400, f"Invalid variable key '{k}'. Keys must contain only alphanumeric characters and underscores.")
+        if k in seen_keys:
+            continue
+        seen_keys.add(k)
+        cleaned_vars.append({
+            "key": k,
+            "label": lbl,
+            "default": dflt,
+            "required": req,
+            "description": desc,
+            "type": vtype,
+        })
+
+    st = get_state(norm_role)
+    prompt_parts = dict(st.get("prompt_parts") or {})
+    prompt_parts["variables"] = "\n".join(f"- {v['key']}" for v in cleaned_vars)
+    prompt_parts["custom_variables"] = cleaned_vars
+
+    save_role_state(
+        norm_role,
+        custom_variables=cleaned_vars,
+        prompt_parts=prompt_parts,
+    )
+
+    return {
+        "status": "ok",
+        "role": norm_role,
+        "custom_variables": cleaned_vars,
     }
 
 

@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
-"""One-time setup: create Vobiz Application for incoming calls + attach all numbers.
+"""One-time setup: create/update Vobiz Application for incoming calls + attach all numbers.
 
 Usage:
     python scripts/setup_vobiz_incoming.py
 
 Run this once after deploying the incoming call handler code.
 It reads Vobiz credentials from the environment (same .env as the main app).
+Configures:
+- friendly_name="AICall Auto Link Incoming"
+- voice_url (answer_url) -> {PUBLIC_BASE}/vobiz/incoming
+- hangup_url -> {PUBLIC_BASE}/vobiz/hangup
+- callback_url -> {PUBLIC_BASE}/vobiz/incoming
+- callback_events=["Ring", "Hangup", "recording.completed"]
+- record=True
+- recording_callback_url -> {PUBLIC_BASE}/vobiz/recording-callback
+- attaches all numbers in E.164 format via dual-endpoint attachment
 """
 
 import os
@@ -22,6 +31,7 @@ from config import settings
 from core.outbound_numbers import build_phone_to_role_map
 from services.vobiz_bridge.vobiz_applications import (
     create_application,
+    update_application,
     list_applications,
     attach_number_to_application,
 )
@@ -30,6 +40,8 @@ from services.vobiz_bridge.vobiz_applications import (
 PUBLIC_BASE = (settings.vobiz_public_base_url or "").rstrip("/")
 INCOMING_URL = f"{PUBLIC_BASE}/vobiz/incoming"
 HANGUP_URL = f"{PUBLIC_BASE}/vobiz/hangup"
+RECORDING_CALLBACK_URL = f"{PUBLIC_BASE}/vobiz/recording-callback"
+CALLBACK_EVENTS = ["Ring", "Hangup", "recording.completed"]
 
 AUTH_ID = (settings.vobiz_auth_id or "").strip()
 AUTH_TOKEN = (settings.vobiz_auth_token or "").strip()
@@ -44,9 +56,12 @@ async def main():
         print("ERROR: VOBIZ_PUBLIC_BASE_URL must be set in .env (e.g. http://192.0.2.10:8000)")
         sys.exit(1)
 
-    print(f"Vobiz Account: {AUTH_ID}")
-    print(f"Incoming URL:  {INCOMING_URL}")
-    print(f"Hangup URL:    {HANGUP_URL}")
+    print(f"Vobiz Account:            {AUTH_ID}")
+    print(f"Incoming URL (Answer):   {INCOMING_URL}")
+    print(f"Hangup URL:               {HANGUP_URL}")
+    print(f"Recording Callback URL:   {RECORDING_CALLBACK_URL}")
+    print(f"Callback Events:          {CALLBACK_EVENTS}")
+    print(f"Cloud Recording:          Enabled (record=True)")
     print()
 
     # ── Step 1: Check for existing application ──
@@ -54,10 +69,10 @@ async def main():
     existing = await list_applications(AUTH_ID, AUTH_TOKEN)
     app = None
     for a in existing:
-        friendly = a.get("app_name", "") or a.get("friendly_name", "")
+        friendly = a.get("app_name", "") or a.get("friendly_name", "") or a.get("name", "")
         if "AICall" in friendly and "Incoming" in friendly:
             app = a
-            print(f"  Found existing application: {friendly} (id={a.get('app_id', '?')})")
+            print(f"  Found existing application: {friendly} (id={a.get('app_id', a.get('id', '?'))})")
             break
 
     if not app:
@@ -71,9 +86,39 @@ async def main():
             voice_method="POST",
             hangup_url=HANGUP_URL,
             hangup_method="POST",
+            callback_url=INCOMING_URL,
+            callback_method="POST",
+            callback_events=CALLBACK_EVENTS,
+            record=True,
+            recording_callback_url=RECORDING_CALLBACK_URL,
+            recording_callback_method="POST",
         )
         print(f"  Created: {result}")
         app = result
+    else:
+        # Update existing application with complete settings
+        app_id_val = str(app.get("app_id") or app.get("id") or "")
+        print(f"Updating application {app_id_val} with latest webhooks and recording configuration...")
+        try:
+            update_res = await update_application(
+                AUTH_ID,
+                AUTH_TOKEN,
+                app_id=app_id_val,
+                friendly_name="AICall Auto Link Incoming",
+                voice_url=INCOMING_URL,
+                voice_method="POST",
+                hangup_url=HANGUP_URL,
+                hangup_method="POST",
+                callback_url=INCOMING_URL,
+                callback_method="POST",
+                callback_events=CALLBACK_EVENTS,
+                record=True,
+                recording_callback_url=RECORDING_CALLBACK_URL,
+                recording_callback_method="POST",
+            )
+            print(f"  Updated: {update_res}")
+        except Exception as upd_err:
+            print(f"  Warning: Update application returned: {upd_err}")
 
     app_id = app.get("app_id") or app.get("id") or ""
     if not app_id:
@@ -95,12 +140,12 @@ async def main():
         full_number = f"+{digits}" if not digits.startswith("+") else digits
         try:
             result = await attach_number_to_application(AUTH_ID, AUTH_TOKEN, app_id, full_number)
-            print(f"  ✓ Attached {full_number} ({role}): {result.get('status', 'OK')}")
+            print(f"  ✓ Attached {full_number} ({role}): {result.get('status', result.get('message', 'OK'))}")
         except Exception as e:
             print(f"  ✗ Failed to attach {full_number} ({role}): {e}")
 
     print()
-    print("Done! Incoming calls to any attached number will now route to /vobiz/incoming.")
+    print("Done! Inbound calls to any attached number will route to /vobiz/incoming with cloud recording enabled.")
 
 
 if __name__ == "__main__":

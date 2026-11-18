@@ -138,7 +138,7 @@ def _invalidate_state_cache():
         conn = _get_conn()
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             ("last_cache_invalidation_time", str(time.time())),
         )
         conn.commit()
@@ -229,6 +229,12 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
             # Migration: prompt section store (Prompt Management page).
             try:
                 conn.execute("ALTER TABLE role_state ADD COLUMN IF NOT EXISTS prompt_parts TEXT DEFAULT '{}'")
+            except psycopg2.Error:
+                pass  # Already exists
+
+            # Migration: custom variables store (Role Variables Management)
+            try:
+                conn.execute("ALTER TABLE role_state ADD COLUMN IF NOT EXISTS custom_variables TEXT DEFAULT '[]'")
             except psycopg2.Error:
                 pass  # Already exists
 
@@ -498,7 +504,7 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                 "sales_2",
             ):
                 conn.execute(
-                    "INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (role) DO NOTHING",
+                    "INSERT INTO role_state (role) VALUES (%s) ON CONFLICT DO NOTHING",
                     (role,)
                 )
             conn.commit()
@@ -800,7 +806,7 @@ def _set_campaign_want_running_sync(role: str, wanted: bool) -> None:
     if wanted:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             (k, "1"),
         )
     else:
@@ -843,7 +849,7 @@ def _set_campaign_globally_paused_sync(paused: bool) -> None:
     if paused:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             (_CAMPAIGN_PAUSED_META, "1"),
         )
     else:
@@ -869,7 +875,7 @@ def _set_campaign_master_hold_sync(held: bool) -> None:
     if held:
         conn.execute(
             "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+            "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
             (_CAMPAIGN_HOLD_META, "1"),
         )
     else:
@@ -942,12 +948,21 @@ def _get_role_state_sync(role: str) -> dict:
             "delay_sec": fallback_delay,
             "vobiz": {},
             "prompt_parts": {},
+            "custom_variables": [],
         }
     ds = row["delay_sec"]
     try:
         prompt_parts = json.loads(row["prompt_parts"] or "{}")
     except Exception:
         prompt_parts = {}
+    custom_vars = []
+    try:
+        if "custom_variables" in row.keys() and row["custom_variables"]:
+            custom_vars = json.loads(row["custom_variables"])
+    except Exception:
+        custom_vars = []
+    if not custom_vars and isinstance(prompt_parts, dict) and prompt_parts.get("custom_variables"):
+        custom_vars = prompt_parts.get("custom_variables")
     return {
         "role": row["role"],
         "prompt": row["prompt"] or "",
@@ -956,17 +971,21 @@ def _get_role_state_sync(role: str) -> dict:
         "vobiz": _load_vobiz_config_decrypted(row["vobiz_config"]),
         "greeting_text": row["greeting_text"] or "",
         "prompt_parts": prompt_parts,
+        "custom_variables": custom_vars,
     }
 
 
-async def save_role_state(role: str, prompt: str = None, rag: str = None, vobiz_config: dict = None, delay_sec: float = None, greeting_text: str = None, prompt_parts: dict = None):
-    return await asyncio.to_thread(_save_role_state_sync, role, prompt, rag, vobiz_config, delay_sec, greeting_text, prompt_parts)
+async def save_role_state(role: str, prompt: str = None, rag: str = None, vobiz_config: dict = None, delay_sec: float = None, greeting_text: str = None, prompt_parts: dict = None, custom_variables: list = None):
+    return await asyncio.to_thread(_save_role_state_sync, role, prompt, rag, vobiz_config, delay_sec, greeting_text, prompt_parts, custom_variables)
 
-def _save_role_state_sync(role: str, prompt: str = None, rag: str = None, vobiz_config: dict = None, delay_sec: float = None, greeting_text: str = None, prompt_parts: dict = None):
+def _save_role_state_sync(role: str, prompt: str = None, rag: str = None, vobiz_config: dict = None, delay_sec: float = None, greeting_text: str = None, prompt_parts: dict = None, custom_variables: list = None):
     conn = _get_conn()
     role = (role or "sellers").strip().lower()
-    # Ensure a row exists ??? bare UPDATE silently affects 0 rows if the role was never inserted.
-    conn.execute("INSERT INTO role_state (role) VALUES (%s) ON CONFLICT (role) DO NOTHING", (role,))
+    # Ensure a row exists — bare UPDATE silently affects 0 rows if the role was never inserted.
+    try:
+        conn.execute("INSERT INTO role_state (role) VALUES (%s) ON CONFLICT DO NOTHING", (role,))
+    except Exception:
+        pass
     updates = []
     params = []
     if prompt is not None:
@@ -987,6 +1006,9 @@ def _save_role_state_sync(role: str, prompt: str = None, rag: str = None, vobiz_
     if prompt_parts is not None:
         updates.append("prompt_parts = %s")
         params.append(json.dumps(prompt_parts))
+    if custom_variables is not None:
+        updates.append("custom_variables = %s")
+        params.append(json.dumps(custom_variables))
 
     if not updates:
         return
@@ -3567,7 +3589,7 @@ def set_paused_sources_sync(role: str, sources: list[str]) -> None:
     val_str = json.dumps(sources)
     conn.execute(
         "INSERT INTO app_meta(key, value) VALUES (%s, %s) "
-        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
         (key, val_str)
     )
     conn.commit()
@@ -3638,8 +3660,8 @@ def set_live_voice(voice: str, role: str = "") -> None:
         try:
             conn = _get_conn()
             conn.execute(
-                "INSERT INTO app_meta (key, value, updated_at) VALUES (%s, %s, now()) "
-                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+                "INSERT INTO app_meta (key, value) VALUES (%s, %s) "
+                "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
                 (f"active_voice:{role}", v),
             )
             conn.commit()

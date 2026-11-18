@@ -52,6 +52,21 @@ def _vobiz_creds_global() -> tuple[str, str]:
     return auth_id, auth_token
 
 
+def _all_vobiz_credentials() -> list[tuple[str, str]]:
+    """Return list of distinct (auth_id, auth_token) tuples configured across roles."""
+    pairs: list[tuple[str, str]] = []
+    for aid, tok in (
+        (getattr(settings, "vobiz_sales_1_auth_id", ""), getattr(settings, "vobiz_sales_1_auth_token", "")),
+        (getattr(settings, "vobiz_auth_id", ""), getattr(settings, "vobiz_auth_token", "")),
+        (getattr(settings, "vobiz_sales_2_auth_id", ""), getattr(settings, "vobiz_sales_2_auth_token", "")),
+    ):
+        aid_s = (aid or "").strip()
+        tok_s = (tok or "").strip()
+        if aid_s and tok_s and (aid_s, tok_s) not in pairs:
+            pairs.append((aid_s, tok_s))
+    return pairs
+
+
 async def stream_vobiz_audio_url(
     recording_url: str,
     request: Request,
@@ -64,30 +79,55 @@ async def stream_vobiz_audio_url(
     Handles authentication headers and passes HTTP 206 Range headers so the
     HTML5 audio player can play and scrub without errors.
     """
-    if not auth_id or not auth_token:
-        auth_id, auth_token = _vobiz_creds_global()
+    cred_pairs = []
+    if auth_id and auth_token:
+        cred_pairs.append((auth_id, auth_token))
+    for p in _all_vobiz_credentials():
+        if p not in cred_pairs:
+            cred_pairs.append(p)
+    if not cred_pairs:
+        cred_pairs.append(_vobiz_creds_global())
 
-    headers = {
-        "X-Auth-ID": auth_id,
-        "X-Auth-Token": auth_token,
-    }
-    # Forward Range header if requested by client (e.g. Chrome/Safari <audio>)
     range_header = request.headers.get("range")
-    if range_header:
-        headers["Range"] = range_header
 
-    try:
-        client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
-        resp = await client.send(
-            client.build_request("GET", recording_url, headers=headers),
-            stream=True,
-        )
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, f"Could not reach Vobiz recording server: {exc}")
+    resp = None
+    client = None
+    last_status = 502
+    for aid, tok in cred_pairs:
+        if not aid or not tok:
+            continue
+        headers = {
+            "X-Auth-ID": aid,
+            "X-Auth-Token": tok,
+        }
+        if range_header:
+            headers["Range"] = range_header
+
+        try:
+            client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
+            candidate_resp = await client.send(
+                client.build_request("GET", recording_url, headers=headers),
+                stream=True,
+            )
+            if candidate_resp.status_code in (401, 403):
+                await candidate_resp.aclose()
+                await client.aclose()
+                last_status = candidate_resp.status_code
+                continue
+            resp = candidate_resp
+            break
+        except httpx.HTTPError as exc:
+            if client:
+                await client.aclose()
+            raise HTTPException(502, f"Could not reach Vobiz recording server: {exc}")
+
+    if resp is None:
+        raise HTTPException(last_status, f"Recording not found or unauthorized on Vobiz ({last_status})")
 
     if resp.status_code >= 400:
         await resp.aclose()
-        await client.aclose()
+        if client:
+            await client.aclose()
         raise HTTPException(resp.status_code, f"Recording not found on Vobiz ({resp.status_code})")
 
     content_length = resp.headers.get("content-length")
@@ -337,67 +377,74 @@ async def stream_vobiz_recording(recording_id: str, request: Request):
     Tries .wav first (Vobiz stores most recordings as WAV), then .mp3.
     Always streams from Vobiz Cloud — never local files.
     """
-    auth_id, auth_token = _vobiz_creds_global()
-    if not auth_id or not auth_token:
+    clean_id = re.sub(r"\.(mp3|wav)$", "", str(recording_id).strip(), flags=re.IGNORECASE)
+    cred_pairs = _all_vobiz_credentials()
+    if not cred_pairs:
+        g_aid, g_tok = _vobiz_creds_global()
+        if g_aid and g_tok:
+            cred_pairs.append((g_aid, g_tok))
+    if not cred_pairs:
         raise HTTPException(400, "Vobiz credentials not configured")
 
-    headers = {"X-Auth-ID": auth_id, "X-Auth-Token": auth_token}
     range_header = request.headers.get("range")
-    if range_header:
-        headers["Range"] = range_header
-
-    # Try WAV first (Vobiz stores recent recordings as WAV), then MP3
     last_status = 404
-    for ext in ("wav", "mp3"):
-        recording_url = f"{VOBIZ_MEDIA_BASE}/Account/{auth_id}/Recording/{recording_id}.{ext}"
-        try:
-            client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
-            resp = await client.send(
-                client.build_request("GET", recording_url, headers=headers),
-                stream=True,
-            )
-        except httpx.HTTPError:
-            continue
 
-        if resp.status_code >= 400:
-            await resp.aclose()
-            await client.aclose()
-            last_status = resp.status_code
-            continue
+    # Try all credential pairs across WAV and MP3 extensions
+    for auth_id, auth_token in cred_pairs:
+        headers = {"X-Auth-ID": auth_id, "X-Auth-Token": auth_token}
+        if range_header:
+            headers["Range"] = range_header
 
-        # Success — stream it
-        content_length = resp.headers.get("content-length")
-        content_type = resp.headers.get("content-type") or ("audio/wav" if ext == "wav" else "audio/mpeg")
-        content_range = resp.headers.get("content-range")
-        accept_ranges = resp.headers.get("accept-ranges", "bytes")
-
-        disposition = "attachment" if request.query_params.get("download") == "1" else "inline"
-        fn = request.query_params.get("filename") or f"{recording_id}.{ext}"
-
-        response_headers = {
-            "Content-Disposition": f'{disposition}; filename="{fn}"',
-            "Cache-Control": "public, max-age=3600",
-            "Accept-Ranges": accept_ranges,
-        }
-        if content_length:
-            response_headers["Content-Length"] = content_length
-        if content_range:
-            response_headers["Content-Range"] = content_range
-
-        async def stream_audio():
+        for ext in ("wav", "mp3"):
+            recording_url = f"{VOBIZ_MEDIA_BASE}/Account/{auth_id}/Recording/{clean_id}.{ext}"
             try:
-                async for chunk in resp.aiter_bytes(16384):
-                    yield chunk
-            finally:
+                client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
+                resp = await client.send(
+                    client.build_request("GET", recording_url, headers=headers),
+                    stream=True,
+                )
+            except httpx.HTTPError:
+                continue
+
+            if resp.status_code >= 400:
                 await resp.aclose()
                 await client.aclose()
+                last_status = resp.status_code
+                continue
 
-        return StreamingResponse(
-            stream_audio(),
-            status_code=resp.status_code,
-            media_type=content_type,
-            headers=response_headers,
-        )
+            # Success — stream it
+            content_length = resp.headers.get("content-length")
+            content_type = resp.headers.get("content-type") or ("audio/wav" if ext == "wav" else "audio/mpeg")
+            content_range = resp.headers.get("content-range")
+            accept_ranges = resp.headers.get("accept-ranges", "bytes")
+
+            disposition = "attachment" if request.query_params.get("download") == "1" else "inline"
+            fn = request.query_params.get("filename") or f"{clean_id}.{ext}"
+
+            response_headers = {
+                "Content-Disposition": f'{disposition}; filename="{fn}"',
+                "Cache-Control": "public, max-age=3600",
+                "Accept-Ranges": accept_ranges,
+            }
+            if content_length:
+                response_headers["Content-Length"] = content_length
+            if content_range:
+                response_headers["Content-Range"] = content_range
+
+            async def stream_audio():
+                try:
+                    async for chunk in resp.aiter_bytes(16384):
+                        yield chunk
+                finally:
+                    await resp.aclose()
+                    await client.aclose()
+
+            return StreamingResponse(
+                stream_audio(),
+                status_code=resp.status_code,
+                media_type=content_type,
+                headers=response_headers,
+            )
 
     raise HTTPException(last_status, f"Recording {recording_id} not found on Vobiz")
 
@@ -468,6 +515,39 @@ async def stream_vobiz_recording_by_uuid(call_uuid: str, request: Request):
     )
 
     if recording_url:
+        # Cache recording URL in DB so subsequent playback hits cache directly
+        try:
+            from core.storage import _get_conn
+            conn = _get_conn()
+            if actual_uuid:
+                conn.execute(
+                    "UPDATE manual_calls SET recording_url = %s WHERE vobiz_call_uuid = %s OR camp_id = %s",
+                    (recording_url, actual_uuid, actual_uuid),
+                )
+                conn.execute(
+                    "UPDATE incoming_calls SET recording_url = %s WHERE vobiz_call_uuid = %s OR camp_id = %s",
+                    (recording_url, actual_uuid, actual_uuid),
+                )
+                conn.execute(
+                    "UPDATE leads SET recording_url = %s WHERE _call_id = %s OR _log_id = %s",
+                    (recording_url, actual_uuid, actual_uuid),
+                )
+            if call_uuid and call_uuid != actual_uuid:
+                conn.execute(
+                    "UPDATE manual_calls SET recording_url = %s WHERE vobiz_call_uuid = %s OR camp_id = %s",
+                    (recording_url, call_uuid, call_uuid),
+                )
+                conn.execute(
+                    "UPDATE incoming_calls SET recording_url = %s WHERE vobiz_call_uuid = %s OR camp_id = %s",
+                    (recording_url, call_uuid, call_uuid),
+                )
+                conn.execute(
+                    "UPDATE leads SET recording_url = %s WHERE _call_id = %s OR _log_id = %s",
+                    (recording_url, call_uuid, call_uuid),
+                )
+        except Exception as _c_err:
+            logger.debug("Failed to cache recording_url to DB: {}", _c_err)
+
         return await stream_vobiz_audio_url(
             recording_url=recording_url,
             request=request,

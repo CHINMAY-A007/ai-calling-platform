@@ -36,6 +36,9 @@ from services.vobiz_bridge import (
 
 router = APIRouter(tags=["vobiz"])
 
+VOBIZ_API_BASE = "https://api.vobiz.ai/api/v1"
+VOBIZ_MEDIA_BASE = "https://media.vobiz.ai/v1"
+
 
 def _build_busy_xml() -> str:
     return (
@@ -530,12 +533,14 @@ async def vobiz_incoming(request: Request):
         _CAMPAIGN_DATA[camp_id]["_greeting_spoken_by_xml"] = False
 
     rec_callback_url = ""
+    status_callback_url = ""
     public_base = (
         (settings.vobiz_public_base_url or "").rstrip("/")
         or (f"{request.url.scheme}://{request.headers.get('host')}" if request and request.headers.get("host") else "")
     )
     if public_base:
         rec_callback_url = f"{public_base}/vobiz/recording-callback?camp_id={camp_id}"
+        status_callback_url = f"{public_base}/vobiz/stream-status"
 
     if caller_id:
         asyncio.create_task(_start_vobiz_call_recording(caller_id, camp_id or ""))
@@ -544,6 +549,7 @@ async def vobiz_incoming(request: Request):
         content=build_incoming_stream_xml(
             wss_url,
             greeting_text=greeting_text,
+            status_callback_url=status_callback_url,
             recording_callback_url=rec_callback_url,
         ),
         media_type="application/xml",
@@ -611,18 +617,69 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
         from api.routes.vobiz_recordings import _vobiz_creds_global
         auth_id, _ = _vobiz_creds_global()
         rec_url = f"{VOBIZ_MEDIA_BASE}/Account/{auth_id}/Recording/{rec_id}.mp3"
+    elif rec_url and not rec_url.startswith("http"):
+        rec_url = f"{VOBIZ_MEDIA_BASE}/{rec_url.lstrip('/')}"
+
     cid = (
         (camp_id or "").strip()
         or str(data.get("camp_id") or "").strip()
         or (qp.get("camp_id") or "").strip()
     )
-    call_uuid = str(data.get("CallUUID") or "").strip()
-    if not rec_url or not cid:
+    call_uuid = str(
+        data.get("CallUUID")
+        or data.get("call_uuid")
+        or data.get("CallUuid")
+        or qp.get("CallUUID")
+        or qp.get("call_uuid")
+        or ""
+    ).strip()
+
+    if not cid and call_uuid:
+        from services.vobiz_bridge import resolve_camp_from_uuid
+        cid, _ = resolve_camp_from_uuid(call_uuid)
+        if not cid:
+            try:
+                from api.routes.vobiz_recordings import _resolve_camp_id_from_call_uuid
+                cid = await _resolve_camp_id_from_call_uuid(call_uuid) or ""
+            except Exception:
+                cid = ""
+
+    if not rec_url or (not cid and not call_uuid):
         logger.warning(
-            "Vobiz recording callback missing fields: has_url={} camp_id={!r} keys={}",
-            bool(rec_url), cid, list(data)[:8],
+            "Vobiz recording callback missing fields: has_url={} camp_id={!r} call_uuid={!r} keys={}",
+            bool(rec_url), cid, call_uuid, list(data)[:8],
         )
         return {"ok": False}
+
+    # Save the canonical Vobiz recording URL directly into DB records immediately
+    try:
+        from core.storage import _get_conn
+        conn = _get_conn()
+        if cid:
+            conn.execute(
+                "UPDATE manual_calls SET recording_url = %s WHERE camp_id = %s OR log_id = %s OR (vobiz_call_uuid != '' AND vobiz_call_uuid = %s)",
+                (rec_url, cid, cid, call_uuid or cid),
+            )
+            conn.execute(
+                "UPDATE incoming_calls SET recording_url = %s WHERE camp_id = %s OR log_id = %s OR (vobiz_call_uuid != '' AND vobiz_call_uuid = %s)",
+                (rec_url, cid, cid, call_uuid or cid),
+            )
+            conn.execute(
+                "UPDATE leads SET recording_url = %s WHERE (_log_id != '' AND _log_id = %s) OR (_call_id != '' AND _call_id = %s)",
+                (rec_url, cid, call_uuid or cid),
+            )
+        elif call_uuid:
+            conn.execute("UPDATE manual_calls SET recording_url = %s WHERE vobiz_call_uuid = %s", (rec_url, call_uuid))
+            conn.execute("UPDATE incoming_calls SET recording_url = %s WHERE vobiz_call_uuid = %s", (rec_url, call_uuid))
+            conn.execute("UPDATE leads SET recording_url = %s WHERE _call_id = %s", (rec_url, call_uuid))
+    except Exception as _db_rec_err:
+        logger.warning("Failed to update database recording_url: {}", _db_rec_err)
+
+    if cid and cid in _CAMPAIGN_DATA:
+        _CAMPAIGN_DATA[cid]["recording_url"] = rec_url
+
+    if not cid:
+        return {"ok": True, "recording_url": rec_url}
 
     import httpx
     import pathlib
@@ -817,7 +874,29 @@ async def _finalize_from_hangup(camp_id: str, form: dict) -> None:
     # Store the Vobiz CallUUID so recording lookup works after restarts
     vobiz_uuid = str(form.get("CallUUID") or form.get("RequestUUID") or "").strip()
 
+    # Immediate capture of recording URL if attached to hangup payload
+    rec_url_hangup = (
+        form.get("RecordingUrl")
+        or form.get("RecordUrl")
+        or form.get("RecordFile")
+        or form.get("recording_url")
+        or ""
+    ).strip()
+    rec_id_hangup = str(form.get("RecordingID") or form.get("recording_id") or "").strip()
+    if not rec_url_hangup and rec_id_hangup:
+        from api.routes.vobiz_recordings import _vobiz_creds_global
+        aid, _ = _vobiz_creds_global()
+        rec_url_hangup = f"{VOBIZ_MEDIA_BASE}/Account/{aid}/Recording/{rec_id_hangup}.mp3"
+
     conn = _get_conn()
+    if rec_url_hangup:
+        try:
+            conn.execute("UPDATE manual_calls SET recording_url = %s WHERE camp_id = %s OR (vobiz_call_uuid != '' AND vobiz_call_uuid = %s)", (rec_url_hangup, camp_id, vobiz_uuid))
+            conn.execute("UPDATE incoming_calls SET recording_url = %s WHERE camp_id = %s OR (vobiz_call_uuid != '' AND vobiz_call_uuid = %s)", (rec_url_hangup, camp_id, vobiz_uuid))
+            conn.execute("UPDATE leads SET recording_url = %s WHERE (_log_id != '' AND _log_id = %s) OR (_call_id != '' AND _call_id = %s)", (rec_url_hangup, camp_id, vobiz_uuid))
+        except Exception as _hrec_err:
+            logger.debug("Failed to set hangup recording_url: {}", _hrec_err)
+
     row = await manual_call_row_by_camp_id(camp_id)
     if row and row.get("status") == "dialing":
         conn.execute(
@@ -835,6 +914,7 @@ async def _finalize_from_hangup(camp_id: str, form: dict) -> None:
                     table="manual_calls",
                     vobiz_uuid=vobiz_uuid,
                     to_phone=str(row.get("to_phone") or ""),
+                    from_phone=str(row.get("outbound_phone") or ""),
                     started_at=str(row.get("started_at") or ""),
                     role=str(row.get("role") or "sales_1"),
                 )
@@ -853,7 +933,8 @@ async def _finalize_from_hangup(camp_id: str, form: dict) -> None:
                     call_id=str(irow.get("id") or ""),
                     table="incoming_calls",
                     vobiz_uuid=vobiz_uuid,
-                    to_phone=str(irow.get("from_phone") or ""),
+                    to_phone=str(irow.get("to_phone") or ""),
+                    from_phone=str(irow.get("from_phone") or ""),
                     started_at=str(irow.get("started_at") or ""),
                     role=str(irow.get("role") or "sales_1"),
                 )
@@ -878,9 +959,10 @@ async def _run_post_call_analysis(
     call_id: str,
     table: str,
     vobiz_uuid: str,
-    to_phone: str,
-    started_at: str,
-    role: str,
+    to_phone: str = "",
+    from_phone: str = "",
+    started_at: str = "",
+    role: str = "",
 ) -> None:
     """Background task: fetch Vobiz recording → Gemini transcription + emotion → save to DB.
 
@@ -899,6 +981,7 @@ async def _run_post_call_analysis(
         rec_url = await find_vobiz_recording_url(
             call_uuid=vobiz_uuid,
             to_phone=to_phone,
+            from_phone=from_phone,
             auth_id=auth_id,
             auth_token=auth_token,
             started_at=started_at,

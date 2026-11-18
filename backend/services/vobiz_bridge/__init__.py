@@ -281,18 +281,37 @@ def _stream_xml(
 ) -> str:
     url = _xml_escape((wss_url or "").strip())
     parts = ['<?xml version="1.0" encoding="UTF-8"?>', "<Response>"]
-    record_attrs = 'recordSession="true" maxLength="14400" redirect="false" playBeep="false" fileFormat="mp3"'
+
+    # <Record> element: compliant telephony cloud recording
+    rec_attrs = []
     if recording_callback_url:
-        record_attrs += f' callbackUrl="{_xml_escape(recording_callback_url)}" callbackMethod="POST"'
-    parts.append(f'<Record {record_attrs}/>')
+        rec_cb = _xml_escape(recording_callback_url)
+        rec_attrs.append(f'action="{rec_cb}" method="POST"')
+    rec_attrs.extend([
+        'recordSession="true"',
+        'redirect="false"',
+        'playBeep="false"',
+        'fileFormat="mp3"',
+        'maxLength="14400"',
+    ])
+    if recording_callback_url:
+        rec_cb = _xml_escape(recording_callback_url)
+        rec_attrs.append(f'callbackUrl="{rec_cb}" callbackMethod="POST"')
+    parts.append(f"<Record {' '.join(rec_attrs)}/>")
+
     # <Stream> connects Vobiz audio to our WebSocket bridge
-    stream = (
-        'bidirectional="true" keepCallAlive="true" maxRetries="5" '
-        'contentType="audio/x-l16;rate=16000"'
-    )
+    stream_attrs = [
+        'bidirectional="true"',
+        'audioTrack="both"',
+        'keepCallAlive="true"',
+        'streamTimeout="7200"',
+        'contentType="audio/x-l16;rate=16000"',
+    ]
     if status_callback_url:
-        stream += f' statusCallbackUrl="{_xml_escape(status_callback_url)}" statusCallbackMethod="POST"'
-    parts.append(f"<Stream {stream}>{url}</Stream>")
+        stream_attrs.append(
+            f'statusCallbackUrl="{_xml_escape(status_callback_url)}" statusCallbackMethod="POST"'
+        )
+    parts.append(f"<Stream {' '.join(stream_attrs)}>{url}</Stream>")
     if play_url:
         # Play the pre-recorded greeting immediately on pickup
         parts.append(f"<Play>{_xml_escape(play_url)}</Play>")
@@ -387,11 +406,12 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     # knowledge files, already folded into ``_sandbox_prompt``) must win over
     # the role defaults. Without this a factory call silently ran the
     # sales_1 AICall persona.
-    sandbox_entry = _CAMPAIGN_DATA.get(camp_id) if camp_id else None
-    sandbox_entry = sandbox_entry or {}
-    sandbox_prompt = str(sandbox_entry.get("_sandbox_prompt") or "").strip()
-    sandbox_voice = str(sandbox_entry.get("_sandbox_voice") or "").strip()
-    is_factory = str(sandbox_entry.get("_role") or "").strip().lower() == "factory"
+    camp_entry = _CAMPAIGN_DATA.get(camp_id) if (camp_id and camp_id in _CAMPAIGN_DATA) else {}
+    custom_prompt = (camp_entry.get("prompt") or camp_entry.get("_custom_prompt") or "").strip()
+    custom_rag = (camp_entry.get("rag") or camp_entry.get("_custom_rag") or "").strip()
+    sandbox_prompt = str(camp_entry.get("_sandbox_prompt") or "").strip()
+    sandbox_voice = str(camp_entry.get("_sandbox_voice") or "").strip()
+    is_factory = str(camp_entry.get("_role") or "").strip().lower() == "factory"
 
     try:
         state = get_state(role)
@@ -404,6 +424,8 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     elif is_factory:
         # Never fall through to the AICall prompt for a factory agent.
         prompt = "You are a helpful AI voice agent."
+    elif custom_prompt:
+        prompt = custom_prompt
     else:
         prompt = (state.get("prompt") or "").strip() or (state.get("prompt_parts", {}).get("system") or "").strip() or get_role_prompt_text(role)
 
@@ -423,23 +445,15 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     # AICall KB).
     rag_text = ""
     if not sandbox_prompt and not is_factory:
-        rag_text = (state.get("rag") or "").strip()
-        if not rag_text:
-            try:
-                rag_text = (get_role_rag_source_text(role) or "").strip()
-            except Exception:
-                rag_text = ""
-
-    if rag_text:
-        rag_budget = max(0, system_cap - len(system_text) - 200)
-        if rag_budget > 0:
-            system_text = (
-                f"{system_text}\n\n"
-                "## KNOWLEDGE BASE (CRITICAL REFERENCE - USE THIS FOR ALL FACTUAL AND PRODUCT/SERVICE INFORMATION):\n"
-                "You MUST base your responses on the following uploaded knowledge base content. "
-                "Speak and answer customer queries accurately according to this information:\n"
-                f"{rag_text[:rag_budget].strip()}"
-            )
+        if custom_rag:
+            rag_text = custom_rag
+        else:
+            rag_text = (state.get("rag") or "").strip()
+            if not rag_text:
+                try:
+                    rag_text = (get_role_rag_source_text(role) or "").strip()
+                except Exception:
+                    rag_text = ""
 
     from core.state import resolved_greeting_text, resolved_inbound_greeting
     from core.opening_line import looks_like_real_name, _interpolate_first_name
@@ -450,8 +464,8 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
             g_text = resolved_inbound_greeting(role).strip()
         except Exception:
             g_text = ""
-    elif camp_id and camp_id in _CAMPAIGN_DATA:
-        g_text = (_CAMPAIGN_DATA[camp_id].get("greeting_text") or "").strip()
+    elif camp_entry.get("greeting_text"):
+        g_text = str(camp_entry.get("greeting_text")).strip()
 
     if not g_text and not is_factory:
         try:
@@ -471,24 +485,38 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     callee_name = ""
     if lead_name and looks_like_real_name(lead_name):
         callee_name = str(lead_name).strip()
-    elif camp_id and camp_id in _CAMPAIGN_DATA:
-        cn = (_CAMPAIGN_DATA[camp_id].get("name") or "").strip()
+    elif camp_entry:
+        cn = (camp_entry.get("name") or "").strip()
         if looks_like_real_name(cn):
             callee_name = cn
 
-    # ── Inject Lead Metadata & Interpolate Template Variables from Uploaded Campaign Data ──
+    # ── Inject Lead Metadata & Interpolate Template Variables ({var} and {{var}}) ──
     lead_fields: dict[str, str] = {}
-    if camp_id and camp_id in _CAMPAIGN_DATA:
-        cd = _CAMPAIGN_DATA[camp_id] or {}
-        if callee_name:
-            lead_fields["Customer Name"] = callee_name
-            lead_fields["Customer_Name"] = callee_name
-        phone_val = str(cd.get("phone") or "").strip()
+    if callee_name:
+        lead_fields["Customer Name"] = callee_name
+        lead_fields["Customer_Name"] = callee_name
+        lead_fields["customer_name"] = callee_name
+        lead_fields["Name"] = callee_name
+        lead_fields["name"] = callee_name
+        lead_fields["lead_name"] = callee_name
+        lead_fields["Lead Name"] = callee_name
+
+    if camp_entry:
+        phone_val = str(camp_entry.get("phone") or "").strip()
         if phone_val:
             lead_fields["Mobile Number"] = phone_val
             lead_fields["Mobile_Number"] = phone_val
+            lead_fields["phone"] = phone_val
+            lead_fields["Phone"] = phone_val
+            lead_fields["mobile"] = phone_val
 
-        raw_extra = cd.get("extra")
+        for direct_k in ("city", "email", "company", "state", "address"):
+            if direct_k in camp_entry and camp_entry[direct_k]:
+                val = str(camp_entry[direct_k]).strip()
+                lead_fields[direct_k] = val
+                lead_fields[direct_k.capitalize()] = val
+
+        raw_extra = camp_entry.get("extra")
         extra_dict = {}
         if isinstance(raw_extra, dict):
             extra_dict = raw_extra
@@ -503,24 +531,51 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
                 val_str = str(v).strip()
                 lead_fields[k] = val_str
                 lead_fields[k.replace(" ", "_")] = val_str
+                lead_fields[k.replace("_", " ")] = val_str
 
-        # Interpolate {{Variable}} patterns in system_text and g_text
-        for var_name, var_val in lead_fields.items():
-            pattern = f"{{{{{var_name}}}}}"
-            if pattern in system_text:
-                system_text = system_text.replace(pattern, var_val)
-            pattern_spaced = f"{{{{ {var_name} }}}}"
-            if pattern_spaced in system_text:
-                system_text = system_text.replace(pattern_spaced, var_val)
-            if g_text:
-                if pattern in g_text:
-                    g_text = g_text.replace(pattern, var_val)
-                if pattern_spaced in g_text:
-                    g_text = g_text.replace(pattern_spaced, var_val)
+    # Helper: interpolate both {var} and {{var}} (with optional spaces) across text
+    def _interpolate_template_vars(text: str, fields: dict[str, str]) -> str:
+        if not text or not fields:
+            return text
+        sorted_items = sorted(
+            ((k.strip(), str(v).strip()) for k, v in fields.items() if k and v is not None),
+            key=lambda item: len(item[0]),
+            reverse=True,
+        )
+        for var_name, var_val in sorted_items:
+            if not var_val:
+                continue
+            escaped_name = re.escape(var_name)
+            pattern = re.compile(r"\{{1,2}\s*" + escaped_name + r"\s*\}{1,2}", re.IGNORECASE)
+            text = pattern.sub(var_val, text)
+        return text
 
-        # Prepend lead details block so the model has the exact customer & policy info
-        lead_summary_lines = [f"- {k}: {v}" for k, v in lead_fields.items() if not k.endswith("_") and "_" not in k or k in ("Customer_Name", "Mobile_Number")]
-        # Deduplicate while preserving order
+    # Interpolate across prompt, RAG, and greeting
+    if lead_fields:
+        system_text = _interpolate_template_vars(system_text, lead_fields)
+        if rag_text:
+            rag_text = _interpolate_template_vars(rag_text, lead_fields)
+        if g_text:
+            g_text = _interpolate_template_vars(g_text, lead_fields)
+
+    # ── Cleanly Inject RAG Knowledge Base into system_text ──
+    if rag_text:
+        rag_budget = max(0, system_cap - len(system_text) - 200)
+        if rag_budget > 0:
+            system_text = (
+                f"{system_text}\n\n"
+                "## KNOWLEDGE BASE (CRITICAL REFERENCE - USE THIS FOR ALL FACTUAL AND PRODUCT/SERVICE INFORMATION):\n"
+                "You MUST base your responses on the following uploaded knowledge base content. "
+                "Speak and answer customer queries accurately according to this information:\n"
+                f"{rag_text[:rag_budget].strip()}"
+            )
+
+    # Prepend lead details block so the model has the exact customer & policy info
+    if lead_fields:
+        lead_summary_lines = [
+            f"- {k}: {v}" for k, v in lead_fields.items()
+            if not k.endswith("_") and "_" not in k or k in ("Customer_Name", "Mobile_Number")
+        ]
         seen_keys = set()
         deduped_lines = []
         for line in lead_summary_lines:
@@ -1427,11 +1482,12 @@ async def handle_vobiz_ws_live(
     # Background chatter is rejected by an absolute RMS floor plus a modest
     # dominance margin over the rolling background level.
     bargein_run = 0
-    bargein_run_frames = max(1, int(getattr(settings, "gemini_live_bargein_run_frames", 5)))
-    bargein_min_rms = float(getattr(settings, "gemini_live_bargein_min_rms", 900.0))
-    bargein_min_snr = float(getattr(settings, "gemini_live_bargein_min_snr", 2.5))
-    bargein_dominance_ratio = float(getattr(settings, "gemini_live_bargein_dominance_ratio", 1.25))
+    bargein_run_frames = max(1, int(getattr(settings, "gemini_live_bargein_run_frames", 3)))
+    bargein_min_rms = float(getattr(settings, "gemini_live_bargein_min_rms", 450.0))
+    bargein_min_snr = float(getattr(settings, "gemini_live_bargein_min_snr", 2.2))
+    bargein_dominance_ratio = float(getattr(settings, "gemini_live_bargein_dominance_ratio", 1.8))
     _bg_levels: deque = deque(maxlen=max(8, int(getattr(settings, "gemini_live_bargein_floor_window", 50))))
+    pre_bargein_buffer: deque = deque(maxlen=4)
     in_q: asyncio.Queue = asyncio.Queue(maxsize=400)
     out_q: asyncio.Queue = asyncio.Queue(maxsize=400)
     # Live audio-quality metrics for this call: packet gaps on the Vobiz leg,
@@ -1447,6 +1503,9 @@ async def handle_vobiz_ws_live(
     }
     caller_last_active_ts = {"value": 0.0}
     silence_attempts = 0
+    caller_gate_until = 0.0
+    first_turn_gate = {"active": bool(needs_kick and not opening_pcm)}
+    greeting_task: asyncio.Task | None = None
 
     def _handle_caller_activity():
         nonlocal silence_attempts
@@ -1461,6 +1520,7 @@ async def handle_vobiz_ws_live(
         if greeting_task and not greeting_task.done():
             greeting_task.cancel()
         caller_gate_until = 0.0
+        first_turn_gate["active"] = False
         ai_speaking_state["is_speaking"] = False
         ai_speaking_state["last_spoke_ts"] = 0.0
         _handle_caller_activity()
@@ -1473,6 +1533,15 @@ async def handle_vobiz_ws_live(
             except Exception as _cl_exc:
                 logger.debug("clearAudio send error: {}", _cl_exc)
         playing = False
+        while not out_q.empty():
+            try:
+                out_q.get_nowait()
+            except Exception:
+                break
+        try:
+            out_q.put_nowait(("interrupted", b"", 0))
+        except Exception:
+            pass
 
     async def _disconnect_call():
         nonlocal stream_id
@@ -1674,13 +1743,7 @@ async def handle_vobiz_ws_live(
     # playing and can trigger a premature overlapping reply. Caller audio is
     # still captured into caller_pcm for the recording.
     caller_gate_until = 0.0
-    # Gemini-first mode has no primed PCM opener, so ``caller_gate_until`` is
-    # never armed. Block caller audio from the instant the call connects until
-    # the model completes its opening turn — otherwise line noise / an early
-    # "hello" reaches Gemini before the greeting and can derail the first line.
-    # Cleared on the first ``turn_complete``, on a confirmed barge-in, or after
-    # the timeout below (so a silent model can never mute the caller forever).
-    first_turn_gate = {"active": bool(needs_kick and not opening_pcm)}
+    first_turn_gate["active"] = bool(needs_kick and not opening_pcm)
     if first_turn_gate["active"]:
 
         async def _release_first_turn_gate():
@@ -1700,7 +1763,6 @@ async def handle_vobiz_ws_live(
     MAX_REC_SEC = 20 * 60
     CALLER_CAP = 16000 * 2 * MAX_REC_SEC
     AGENT_CAP = 24000 * 2 * MAX_REC_SEC
-    greeting_task: asyncio.Task | None = None
     # First-response latency probes: when the first caller frame is forwarded
     # to Gemini (after the greeting gate) and when the first agent audio chunk
     # comes back. The delta is logged once per call as ms.
@@ -2071,7 +2133,8 @@ async def handle_vobiz_ws_live(
                     bg_floor = _sorted_levels[len(_sorted_levels) // 4]  # ~p25 background
                 else:
                     bg_floor = 0.0
-                dominant = voice_rms >= max(bargein_min_rms, bg_floor * bargein_dominance_ratio)
+                adaptive_floor = max(bargein_min_rms, bg_floor * bargein_dominance_ratio)
+                dominant = voice_rms >= adaptive_floor
                 if dominant and voice_snr >= bargein_min_snr:
                     bargein_run += 1
                 else:
@@ -2104,39 +2167,43 @@ async def handle_vobiz_ws_live(
                     else:
                         continue
 
-                # Case 1: Opening greeting is playing. The greeting MUST play
-                # through completely — block ALL caller audio (including a
-                # confirmed voice) until it finishes. Interruption is only
-                # allowed AFTER the greeting (Case 2).
-                if greeting_active:
+                ai_is_speaking = playing or ai_speaking_state["is_speaking"] or not out_q.empty()
+
+                # Case 1: Early greeting connection gate (only while AI is NOT speaking yet)
+                # Gates line clicks / connect transients before the agent starts speaking
+                if greeting_active and not ai_is_speaking:
                     gated_count += 1
                     continue
 
-                # Case 2: AI is speaking (normal conversation turn).
-                # DO NOT forward caller audio to Gemini while AI is speaking
-                # (prevents phone echo / noise from cutting off AI). Only a
-                # confirmed barge-in cuts the AI off.
-                if not barged_in and (
-                    playing or ai_speaking_state["is_speaking"] or not out_q.empty()
-                ):
+                # Case 2: AI is speaking (greeting playback or normal conversational turn).
+                # Buffer pre-bargein frames so opening syllables ("Wait", "No", "Listen", "Excuse me")
+                # are preserved and delivered to Gemini Live when barge-in triggers!
+                if not barged_in and ai_is_speaking:
+                    pre_bargein_buffer.append(clean_pcm)
                     if not confirmed_voice:
                         continue
                     logger.info(
-                        "Confirmed caller voice barge-in during AI speech (run={}, snr={:.1f}, rms={:.0f}, bg={:.0f}) -> cutting off AI audio",
+                        "Confirmed caller voice barge-in during AI speech (run={}, snr={:.1f}, rms={:.0f}, bg={:.0f}) -> cutting off AI audio within milliseconds",
                         bargein_run, voice_snr, voice_rms, bg_floor,
                     )
                     await _handle_barge_in()
-                    while not out_q.empty():
-                        try:
-                            out_q.get_nowait()
-                        except Exception:
-                            break
-                    await out_q.put(("interrupted", b"", 0))
                     caller_voice_run = 0
                     bargein_run = 0
                     playing = False
                     ai_speaking_state["is_speaking"] = False
                     ai_speaking_state["last_spoke_ts"] = 0.0
+                    first_turn_gate["active"] = False
+
+                    # Flush buffered pre-bargein frames into in_q so Gemini receives opening syllables without truncation
+                    while len(pre_bargein_buffer) > 1:
+                        buffered_pcm = pre_bargein_buffer.popleft()
+                        try:
+                            in_q.put_nowait(buffered_pcm)
+                        except Exception:
+                            break
+                    pre_bargein_buffer.clear()
+                else:
+                    pre_bargein_buffer.clear()
 
                 # Case 3: AI is listening to caller
                 if is_voice:

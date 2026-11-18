@@ -209,6 +209,7 @@ def save_role_state(
     delay_sec: float = None,
     greeting_text: str = None,
     prompt_parts: dict = None,
+    custom_variables: list = None,
     **kwargs,
 ):
     """Persist role state to the database."""
@@ -223,6 +224,7 @@ def save_role_state(
             delay_sec=delay_sec,
             greeting_text=greeting_text,
             prompt_parts=prompt_parts,
+            custom_variables=custom_variables,
         )
     except Exception as e:
         logger.error(f"Failed to save state for {role}: {e}")

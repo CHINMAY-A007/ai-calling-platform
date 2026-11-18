@@ -114,7 +114,7 @@ def _vobiz_stream_url(row: dict, phone: str = "") -> str:
     if rec_url and "media.vobiz.ai" in rec_url:
         import re as _re
         # Match both .mp3 and .wav recording IDs
-        m = _re.search(r"/Recording/([a-f0-9\-]{36})\.(mp3|wav)", rec_url)
+        m = _re.search(r"/Recording/([a-zA-Z0-9_\-]+)(?:\.(?:mp3|wav))?", rec_url)
         if m:
             return f"/api/vobiz/recordings/{m.group(1)}/stream"
         # Fallback: use vobiz_call_uuid lookup proxy if UUID is known

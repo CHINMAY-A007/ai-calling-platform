@@ -83,6 +83,8 @@ def _interpolate_first_name(text: str, first_name: str, title: str = "Mr.") -> s
 
     if "{name}" in text:
         return text.replace("{name}", f"{t} {clean_name}")
+    if clean_name.lower() in text.lower():
+        return text
     # Bengali salutation
     if text.startswith("নমস্কার,"):
         rest = text[len("নমস্কার,"):].lstrip()

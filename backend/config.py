@@ -166,6 +166,12 @@ class Settings:
     )
     # Appended system text nudging concise turns + yield-on-overlap (phone calls).
     gemini_live_append_turn_instructions: bool = _b("GEMINI_LIVE_APPEND_TURN_INSTRUCTIONS", True)
+    # Millisecond barge-in & interruption settings:
+    gemini_live_bargein_run_frames: int = int(os.getenv("GEMINI_LIVE_BARGEIN_RUN_FRAMES", "3"))
+    gemini_live_bargein_min_rms: float = float(os.getenv("GEMINI_LIVE_BARGEIN_MIN_RMS", "450.0"))
+    gemini_live_bargein_min_snr: float = float(os.getenv("GEMINI_LIVE_BARGEIN_MIN_SNR", "2.2"))
+    gemini_live_bargein_dominance_ratio: float = float(os.getenv("GEMINI_LIVE_BARGEIN_DOMINANCE_RATIO", "1.8"))
+    gemini_live_bargein_floor_window: int = int(os.getenv("GEMINI_LIVE_BARGEIN_FLOOR_WINDOW", "50"))
     # Max characters for the assembled system instruction (prompt + RAG knowledge).
     # Raised so long role prompts (e.g. AICall) still get their KB appendix.
     max_system_prompt_chars: int = int(os.getenv("MAX_SYSTEM_PROMPT_CHARS", "10000"))

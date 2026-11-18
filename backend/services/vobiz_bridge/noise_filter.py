@@ -127,40 +127,41 @@ class TelecomNoiseFilter:
         # Step 4: Signal-to-Noise Ratio (SNR) above background fan/car noise
         snr = rms / (self.noise_floor + 1e-4)
 
-        # Step 5: High-Precision Voice Activity Detection (VAD)
-        # Primary human caller addressing the phone:
-        # Requires energy in speech band (rms >= 600), SNR >= 2.4 above noise floor, and vocal dynamics (crest >= 2.0).
-        # OR a short/quiet utterance with real broadband energy (catches "ha"/"hu"/"hmm").
-        is_voice_instant = ((snr >= 2.4) and (rms >= 600.0) and (crest >= 2.0)) or (
-            (snr >= 1.5) and (rms_raw >= 350.0)
-        )
+        # Step 5: High-Precision Human Proximity Voice Activity Isolation
+        # Telecom phone audio proximity effect:
+        # The primary user's mouth is 1-3 cm from the microphone.
+        # Primary user speech exhibits:
+        #   - Substantial in-band acoustic energy: rms >= 400.0
+        #   - Distinct proximity SNR above ambient noise floor: snr >= 2.2
+        #   - Sharp vocal articulation dynamics / plosives: crest >= 1.8
+        # External background voices (colleagues in room, TV in background, street vendors, vehicle passengers)
+        # arrive with lower energy (rms < 400), higher diffusion, lower crest factor (< 1.8), and low SNR (< 2.2).
+        # Any signal failing these proximity thresholds is rejected as external background chatter or noise.
+        is_proximity_voice = (rms >= 400.0) and (snr >= 2.2) and (crest >= 1.8)
 
-        if is_voice_instant:
+        if is_proximity_voice:
             self.voice_run += 1
         else:
             self.voice_run = max(0, self.voice_run - 1)
 
-        # Confirmed voice when sustained for at least 2 frames (~80 ms) or very clear vocal burst
-        is_voice = (self.voice_run >= 2) or (snr >= 3.6 and rms >= 900.0)
+        # Confirmed primary user voice when sustained for at least 2 frames (~40-80 ms)
+        # or a very clear vocal burst (snr >= 3.2 and rms >= 600.0 and crest >= 1.8)
+        is_voice = is_proximity_voice and ((self.voice_run >= 2) or (snr >= 3.2 and rms >= 600.0))
 
-        # Step 6: Active Telecom Noise Gate with Syllable Hangover
-        # When caller is speaking: pass clean bandpass audio with 5-frame (~200ms) hangover
-        # When caller is silent (ambient car/fan noise only): replace with pure silence!
-        # This completely stops background noise from interrupting or reaching Gemini Live.
+        # Step 6: Active Noise Cancellation Gate with Syllable Hangover
+        # When primary user is speaking: pass clean bandpass-filtered audio with ~160ms hangover (4 frames)
+        # to protect trailing consonants and soft syllable tails.
+        # When primary user is silent (ambient noise, vehicle drone, AC/fans, external background chatter):
+        # gate to pure digital silence (b"\x00" * len(pcm_bytes)).
+        # This completely stops external chatter and environmental noise from reaching Gemini Live or triggering false barge-in.
         if is_voice:
-            self.speech_hangover = 5  # ~200 ms hangover to protect syllable tails
+            self.speech_hangover = 4  # ~160 ms hangover to protect syllable tails
             out_samples = np.clip(filtered, -32767.0, 32767.0).astype(np.int16)
             return out_samples.tobytes(), True, rms, snr
         elif self.speech_hangover > 0:
             self.speech_hangover -= 1
             out_samples = np.clip(filtered, -32767.0, 32767.0).astype(np.int16)
             return out_samples.tobytes(), True, rms, snr
-        elif rms_raw >= 130.0 and snr >= 1.15:
-            # Borderline / short-ack frame: forward lightly attenuated BROADBAND
-            # audio instead of hard zeros so quiet acknowledgements still reach
-            # Gemini and the client VAD, while steady ambient is knocked down.
-            soft = np.clip(samples * 0.25, -32767.0, 32767.0).astype(np.int16)
-            return soft.tobytes(), False, rms, snr
         else:
-            # Truly dead line (below noise floor): emit digital silence.
+            # External voices / steady ambient noise gated to pure digital silence
             return (b"\x00" * len(pcm_bytes)), False, rms, snr
