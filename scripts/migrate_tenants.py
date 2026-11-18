@@ -251,45 +251,53 @@ def main() -> int:
     )
 
     # --- 4. unprivileged application role ---------------------------------
-    cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (APP_ROLE,))
-    if not cur.fetchone():
-        cur.execute(
-            f"CREATE ROLE {APP_ROLE} LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE",
-            (APP_PASSWORD,),
-        )
-        log(f"created application role {APP_ROLE}")
+    # Managed Postgres platforms (e.g. Render) do not allow role management
+    # or ownership transfer. MIGRATE_MANAGED_PG=true skips this section; the
+    # app then connects as the database owner, which FORCE ROW LEVEL
+    # SECURITY still constrains through the app.tenant_id GUC.
+    _managed = os.getenv("MIGRATE_MANAGED_PG", "").strip().lower() in ("1", "true", "yes")
+    if _managed:
+        log("managed Postgres mode: skipping role/ownership management")
     else:
-        cur.execute(f"ALTER ROLE {APP_ROLE} LOGIN PASSWORD %s NOSUPERUSER", (APP_PASSWORD,))
-        log(f"refreshed application role {APP_ROLE}")
-
-    cur.execute("SELECT current_database()")
-    dbname = cur.fetchone()[0]
-    cur.execute(f"GRANT CONNECT ON DATABASE {dbname} TO {APP_ROLE}")
-    cur.execute(f"GRANT USAGE, CREATE ON SCHEMA public TO {APP_ROLE}")
-    for table in TABLES + ["tenants", "tenant_users"]:
-        cur.execute(
-            "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE n.nspname='public' AND c.relname=%s",
-            (table,),
-        )
+        cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (APP_ROLE,))
         if not cur.fetchone():
-            continue
-        cur.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {APP_ROLE}")
-        # Hand the table to the app role so its own DDL (create index, add
-        # column) keeps working. Row level security is forced, so owning the
-        # table does not let the app read other tenants.
-        cur.execute(f"ALTER TABLE public.{table} OWNER TO {APP_ROLE}")
+            cur.execute(
+                f"CREATE ROLE {APP_ROLE} LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE",
+                (APP_PASSWORD,),
+            )
+            log(f"created application role {APP_ROLE}")
+        else:
+            cur.execute(f"ALTER ROLE {APP_ROLE} LOGIN PASSWORD %s NOSUPERUSER", (APP_PASSWORD,))
+            log(f"refreshed application role {APP_ROLE}")
+
+        cur.execute("SELECT current_database()")
+        dbname = cur.fetchone()[0]
+        cur.execute(f"GRANT CONNECT ON DATABASE {dbname} TO {APP_ROLE}")
+        cur.execute(f"GRANT USAGE, CREATE ON SCHEMA public TO {APP_ROLE}")
+        for table in TABLES + ["tenants", "tenant_users"]:
+            cur.execute(
+                "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname='public' AND c.relname=%s",
+                (table,),
+            )
+            if not cur.fetchone():
+                continue
+            cur.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON public.{table} TO {APP_ROLE}")
+            # Hand the table to the app role so its own DDL (create index, add
+            # column) keeps working. Row level security is forced, so owning the
+            # table does not let the app read other tenants.
+            cur.execute(f"ALTER TABLE public.{table} OWNER TO {APP_ROLE}")
+            cur.execute(
+                "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname='public' AND c.relkind='S' AND c.relname=%s",
+                (f"{table}_id_seq",),
+            )
+            if cur.fetchone():
+                cur.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.{table}_id_seq TO {APP_ROLE}")
         cur.execute(
-            "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-            "WHERE n.nspname='public' AND c.relkind='S' AND c.relname=%s",
-            (f"{table}_id_seq",),
+            f"GRANT USAGE, SELECT ON SEQUENCE public.tenant_users_id_seq TO {APP_ROLE}"
         )
-        if cur.fetchone():
-            cur.execute(f"GRANT USAGE, SELECT ON SEQUENCE public.{table}_id_seq TO {APP_ROLE}")
-    cur.execute(
-        f"GRANT USAGE, SELECT ON SEQUENCE public.tenant_users_id_seq TO {APP_ROLE}"
-    )
-    log("grants applied")
+        log("grants applied")
 
     # --- 5. privileged helpers ---------------------------------------------
     cur.execute(
@@ -437,6 +445,8 @@ def main() -> int:
         $$;
         """
     )
+    if not _managed:
+        pass  # grants below require the separate app role
     for fn, args in {
         "aicall_first_tenant": "",
         "aicall_create_tenant": "(text,text,text,text,text,text,text)",
@@ -446,6 +456,8 @@ def main() -> int:
         "aicall_set_password": "(text,text)",
         "aicall_touch_login": "(integer)",
     }.items():
+        if _managed:
+            continue
         cur.execute(f"GRANT EXECUTE ON FUNCTION public.{fn}{args} TO {APP_ROLE}")
     log("privileged helpers created and granted")
 

@@ -2019,16 +2019,29 @@ async def reschedule_campaign_calls(
     return {"status": "ok", "rescheduled_count": count}
 
 
+
+def _safe_logs_path(date: str, name: str) -> Path:
+    """Join date/name under the logs dir, rejecting traversal."""
+    base = (Path(os.path.dirname(os.path.dirname(__file__))) / "data" / "logs").resolve()
+    for part in (date, name):
+        if not part or "/" in part or "\\" in part or ".." in part:
+            raise HTTPException(status_code=403, detail="Invalid path")
+    candidate = (base / date / name).resolve()
+    if candidate != base and base not in candidate.parents:
+        raise HTTPException(status_code=403, detail="Invalid path")
+    return candidate
+
+
 @router.get("/api/conversation-logs/{date}/{log_id}")
 async def get_conversation_log(date: str, log_id: str):
-    log_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "logs", date, f"{log_id}.txt")
+    log_path = str(_safe_logs_path(date, f"{log_id}.txt"))
     if os.path.exists(log_path):
         return FileResponse(log_path)
     raise HTTPException(404, "Log not found")
 
 @router.get("/api/recordings/{date}/{filename}")
 async def get_recording(date: str, filename: str, request: Request):
-    rec_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "logs", date, filename)
+    rec_path = str(_safe_logs_path(date, filename))
     if os.path.exists(rec_path):
         media_type = "audio/mpeg" if filename.endswith(".mp3") else "audio/wav"
         return range_file_response(Path(rec_path), request, media_type)

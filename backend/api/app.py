@@ -111,6 +111,54 @@ def create_app() -> FastAPI:
         )
         return response
 
+    # -- Auth wall (active only when AUTH_REQUIRED=true) ------------------
+    # Open-access mode (the default) is unchanged. When enabled, every
+    # request needs a valid JWT except the auth pages, static assets,
+    # /health, and the provider webhooks (which carry their own checks).
+    from core.auth import AUTH_REQUIRED as _AUTH_WALL_ON, _decode_jwt as _auth_wall_decode
+    from fastapi.responses import JSONResponse as _JSONResponse
+
+    _AUTH_WALL_PUBLIC_EXACT = {
+        "/health", "/api/login", "/api/auth/signin", "/api/auth/signup",
+        "/api/auth/forgot", "/api/auth/reset",
+        "/", "/app", "/bridge", "/login", "/signin", "/signup", "/forgot",
+        "/auth", "/auth.html", "/index.html", "/ui", "/console", "/console.html",
+        "/legacy", "/legacy.html", "/terms", "/terms.html", "/privacy",
+        "/privacy.html", "/favicon.ico",
+    }
+    _AUTH_WALL_PUBLIC_PREFIXES = [
+        "/static/", "/media/",
+        "/api/settings/voice-samples/",
+    ]
+    # AUDIT-FIX: provider callbacks are only public when vendors are actually
+    # wired. AUTH_WALL_OPEN_WEBHOOKS=false (used by the no-vendor test
+    # deployment) fails them closed behind the auth wall so unauthenticated
+    # callers cannot trigger state changes.
+    if os.getenv("AUTH_WALL_OPEN_WEBHOOKS", "true").strip().lower() == "true":
+        _AUTH_WALL_PUBLIC_PREFIXES += ["/vobiz/", "/api/whatsapp/webhook"]
+    _AUTH_WALL_PUBLIC_PREFIXES = tuple(_AUTH_WALL_PUBLIC_PREFIXES)
+
+    @app.middleware("http")
+    async def auth_wall(request: Request, call_next):
+        if not _AUTH_WALL_ON:
+            return await call_next(request)
+        path = request.url.path
+        if path in _AUTH_WALL_PUBLIC_EXACT or path.startswith(_AUTH_WALL_PUBLIC_PREFIXES):
+            return await call_next(request)
+        token = ""
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+        if not token:
+            token = (
+                request.query_params.get("access_token")
+                or request.query_params.get("token")
+                or ""
+            ).strip()
+        if token and _auth_wall_decode(token):
+            return await call_next(request)
+        return _JSONResponse({"detail": "Authentication required"}, status_code=401)
+
     @app.middleware("http")
     async def tenant_scope(request: Request, call_next):
         """Scope every request to one tenant before the handler runs."""
