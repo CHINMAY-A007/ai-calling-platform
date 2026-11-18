@@ -383,6 +383,7 @@ _CONVERSATION_CONTINUITY_DIRECTIVE = (
     "- NEVER REVEAL PRICING: Never state, estimate, guess, or hint at any price, premium, fee, discount amount, or money figure - no rupee amounts, no ranges, no 'approx', no 'around'. If the caller asks about price, say only that the team will share exact customized pricing on the call, and offer to book it. Quoting any number is a critical failure.\n"
     "- SPEAKING PACE (MANDATORY - SLOW DOWN TO A NORMAL HUMAN PACE): Speak at a calm, measured, natural human pace - about 2 to 2.5 words per second, never faster. Put a clear short pause (about half a second) between sentences and after every idea. Do NOT rush, do NOT speed up, and never run sentences together. A relaxed, clearly-understood rhythm is more important than finishing quickly.\n"
     "- BREVITY: Keep every reply to 1-2 short sentences. Never monologue and never stay silent once the caller has spoken.\n"
+    "- CALL CONCLUSION ON 'THANK YOU' / GOODBYE: When the caller says 'thank you', 'thanks', 'bye', 'ok thank you', 'dhanyavaad', 'shukriya', or indicates they are concluding the call, warmly acknowledge it in ONE short sentence (e.g. 'You are most welcome! Have a wonderful day ahead, goodbye.') and conclude the call immediately. Do NOT ask any new questions or introduce new topics.\n"
 )
 
 
@@ -1018,7 +1019,19 @@ async def _run_gemini_live(
                     # sides; complete lines are written per turn.
                     it = server.get("inputTranscription")
                     if isinstance(it, dict) and (it.get("text") or "").strip():
-                        pending_caller.append(it["text"])
+                        caller_txt = str(it["text"]).strip()
+                        pending_caller.append(caller_txt)
+                        full_caller = "".join(pending_caller).lower()
+                        # Auto-disconnect: check if caller said thank you / goodbye towards end of conversation
+                        if any(phrase in full_caller for phrase in (
+                            "thank you", "thankyou", "thanks", "ok thanks", "ok thank you",
+                            "dhanyawad", "dhanyavaad", "shukriya", "aabhar", "alvida",
+                            "bye", "goodbye", "bye bye", "tata", "phir baat karte",
+                            "chal theek hai", "theek hai ji", "theek hai thank you"
+                        )):
+                            if len(transcript) >= 2 or len(pending_agent) > 0:
+                                logger.info("Closing thank you / farewell detected from caller: '{}'", full_caller[-50:])
+                                disconnect_requested["value"] = True
                         if on_caller_speech:
                             try:
                                 if asyncio.iscoroutinefunction(on_caller_speech):
@@ -1037,7 +1050,9 @@ async def _run_gemini_live(
                         if any(phrase in full_curr for phrase in (
                             "શુભ રહે", "દિવસ શુભ", "તમારો આભાર", "ખૂબ આભાર",
                             "have a good day", "have a nice day", "have a great day",
-                            "goodbye", "good bye", "take care"
+                            "goodbye", "good bye", "take care", "bye bye",
+                            "dhanyavaad", "dhanyawad", "shukriya", "alvida",
+                            "you're welcome", "you are welcome", "most welcome"
                         )):
                             logger.info("Closing goodbye phrase detected in agent speech: '{}'", full_curr[-50:])
                             disconnect_requested["value"] = True
