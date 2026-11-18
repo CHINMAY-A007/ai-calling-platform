@@ -607,6 +607,54 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ca_lead ON call_attempts(lead_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_ca_role ON call_attempts(role)")
+
+            # MCP Connectors and Campaigns tables
+            conn.execute(f"""
+                CREATE TABLE IF NOT EXISTS campaigns (
+                    id text NOT NULL PRIMARY KEY,
+                    tenant_id text DEFAULT current_setting('app.tenant_id', true) NOT NULL,
+                    name text NOT NULL,
+                    role text DEFAULT 'sales_1' NOT NULL,
+                    status text DEFAULT 'draft' NOT NULL,
+                    language_mode text DEFAULT 'mirror' NOT NULL,
+                    default_language text DEFAULT 'en' NOT NULL,
+                    numbers text DEFAULT '[]' NOT NULL,
+                    call_window_start text DEFAULT '09:30' NOT NULL,
+                    call_window_end text DEFAULT '18:30' NOT NULL,
+                    column_schema text DEFAULT '[]' NOT NULL,
+                    settings text DEFAULT '{{}}' NOT NULL,
+                    created_at text DEFAULT {_NOW_SQL} NOT NULL,
+                    updated_at text DEFAULT {_NOW_SQL} NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_campaigns_tenant ON campaigns(tenant_id);
+
+                CREATE TABLE IF NOT EXISTS mcp_connectors (
+                    id text NOT NULL PRIMARY KEY,
+                    tenant_id text DEFAULT current_setting('app.tenant_id', true) NOT NULL,
+                    name text NOT NULL,
+                    provider text DEFAULT '' NOT NULL,
+                    url text NOT NULL,
+                    api_key text DEFAULT '' NOT NULL,
+                    secret text DEFAULT '' NOT NULL,
+                    lead_tool text DEFAULT '' NOT NULL,
+                    enabled integer DEFAULT 1 NOT NULL,
+                    last_sync_at text,
+                    last_sync_count integer DEFAULT 0 NOT NULL,
+                    last_error text DEFAULT '' NOT NULL,
+                    created_at text DEFAULT {_NOW_SQL} NOT NULL,
+                    updated_at text DEFAULT {_NOW_SQL} NOT NULL,
+                    campaign_id text
+                );
+                CREATE INDEX IF NOT EXISTS idx_mcp_connectors_tenant ON mcp_connectors(tenant_id);
+
+                CREATE TABLE IF NOT EXISTS dnc_list (
+                    phone text NOT NULL,
+                    created_at text DEFAULT {_NOW_SQL},
+                    tenant_id text DEFAULT current_setting('app.tenant_id', true) NOT NULL,
+                    PRIMARY KEY (tenant_id, phone)
+                );
+                CREATE INDEX IF NOT EXISTS idx_dnc_list_tenant ON dnc_list(tenant_id);
+            """)
             conn.commit()
 
             # Initialize Vobiz accounts (if configured in .env)
