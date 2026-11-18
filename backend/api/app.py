@@ -126,10 +126,17 @@ def create_app() -> FastAPI:
         "/legacy", "/legacy.html", "/terms", "/terms.html", "/privacy",
         "/privacy.html", "/favicon.ico",
     }
-    _AUTH_WALL_PUBLIC_PREFIXES = (
-        "/static/", "/media/", "/vobiz/", "/api/whatsapp/webhook",
+    _AUTH_WALL_PUBLIC_PREFIXES = [
+        "/static/", "/media/",
         "/api/settings/voice-samples/",
-    )
+    ]
+    # AUDIT-FIX: provider callbacks are only public when vendors are actually
+    # wired. AUTH_WALL_OPEN_WEBHOOKS=false (used by the no-vendor test
+    # deployment) fails them closed behind the auth wall so unauthenticated
+    # callers cannot trigger state changes.
+    if os.getenv("AUTH_WALL_OPEN_WEBHOOKS", "true").strip().lower() == "true":
+        _AUTH_WALL_PUBLIC_PREFIXES += ["/vobiz/", "/api/whatsapp/webhook"]
+    _AUTH_WALL_PUBLIC_PREFIXES = tuple(_AUTH_WALL_PUBLIC_PREFIXES)
 
     @app.middleware("http")
     async def auth_wall(request: Request, call_next):
