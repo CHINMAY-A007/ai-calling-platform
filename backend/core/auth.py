@@ -94,22 +94,10 @@ _CONSOLE_ADMIN_ROLES = frozenset({"sales_1"})
 _CONSOLE_SWITCHABLE_ROLES = frozenset({"sales_1"})
 _CONSOLE_LOCKED_ROLES = frozenset()  # no role is hard-locked; admins can switch
 
-# Simple user store
-_VALID_USERS = {
-    "operator@aicall.ai": {
-        "password_hash": b"$2b$12$RMCIHT.O24Avwb4VfXxn9u39Qask7XxrQXK4nfJyQkJz4VlEzzQVO",
-        "role": "sales_1",
-    },
-    "admin@aicall.ai": {
-        # AICall@2026
-        "password_hash": b"$2b$12$Y7WS94n7jx9Dl19YWc4k9udK//XY8Tdh0kN/4AteWuHpR2FjdA6Je",
-        "role": "sales_1",
-    },
-}
-
-
-# Deployment override: replace the built-in operator logins with env-provided
-# credentials so a protected deployment never accepts the committed passwords.
+# User store: no built-in logins. Protected deployments provide the operator
+# credential through OPERATOR_EMAIL / OPERATOR_PASSWORD_HASH / OPERATOR_ROLE so
+# no password hash ever ships in the image or the repository.
+_VALID_USERS = {}
 _operator_email = os.getenv("OPERATOR_EMAIL", "").strip().lower()
 _operator_hash = os.getenv("OPERATOR_PASSWORD_HASH", "").strip()
 if _operator_email and _operator_hash:
