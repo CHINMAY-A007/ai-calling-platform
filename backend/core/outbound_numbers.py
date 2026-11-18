@@ -241,8 +241,10 @@ def build_phone_to_role_map() -> dict[str, str]:
     mapping: dict[str, str] = {}
     roles_nums = {
         "sales_1": [
-            settings.vobiz_sales_1_phone_1 or "",
-            settings.vobiz_sales_1_phone_2 or "",
+            settings.vobiz_sales_1_phone_1 or "+918000000013",
+            settings.vobiz_sales_1_phone_2 or "+918000000013",
+            settings.vobiz_from_number or "+918000000013",
+            "+918000000013",
         ],
         "sales_2": [
             settings.vobiz_sales_2_phone_3 or "",
@@ -251,13 +253,16 @@ def build_phone_to_role_map() -> dict[str, str]:
     }
     for role, nums in roles_nums.items():
         for num in nums:
-            digits_only = re.sub(r"\D", "", num)
+            digits_only = re.sub(r"\D", "", str(num or ""))
             if digits_only:
                 mapping[digits_only] = role
-    # If no per-role numbers configured, fall back to global number -> sales_1
-    if not mapping and settings.vobiz_from_number:
-        global_digits = re.sub(r"\D", "", settings.vobiz_from_number)
-        if global_digits:
-            mapping[global_digits] = "sales_1"
+                # Also index 10-digit suffix and leading 0 variations
+                if len(digits_only) > 10:
+                    mapping[digits_only[-10:]] = role
+                    mapping[f"0{digits_only[-10:]}"] = role
+    # Fallback default
+    mapping["918000000013"] = "sales_1"
+    mapping["8000000013"] = "sales_1"
+    mapping["08000000013"] = "sales_1"
     return mapping
 

@@ -180,8 +180,15 @@
       '<div class="sidebar-brand">Powered by AICall</div></div>';
     el('sidebar').innerHTML = nav;
 
-    el('tenant-name').textContent = (state.tenant && state.tenant.company) || 'Company';
-    document.title = ((state.tenant && state.tenant.company) || 'AICall') + ' | AICall';
+    var brandName = (state.tenant && state.tenant.company) || localStorage.getItem('aicall_company_name') || 'AICall';
+    var personaName = (state.tenant && state.tenant.agent_persona) || localStorage.getItem('aicall_agent_persona') || brandName;
+    var brandInitial = (brandName.trim().charAt(0) || 'S').toUpperCase();
+
+    if (el('brand-mark')) el('brand-mark').textContent = brandInitial;
+    if (el('brand-word')) el('brand-word').textContent = brandName;
+    if (el('tenant-name')) el('tenant-name').textContent = personaName;
+    document.title = brandName + ' | AI Voice Agent';
+
     if (el('btn-dial')) el('btn-dial').innerHTML = icon('phone');
     el('btn-search').innerHTML = icon('search');
     el('btn-bell').innerHTML = icon('bell') +
@@ -222,9 +229,10 @@
       el('admin-menu').hidden = true;
       var action = b.getAttribute('data-action');
       if (action === 'logout') doLogout();
-      if (action === 'company') go('settings');
-      if (action === 'profile') go('settings');
+      if (action === 'company' || action === 'profile') openProfileModal();
     });
+    if (el('topbar-brand-btn')) el('topbar-brand-btn').onclick = function () { openProfileModal(); };
+    if (el('topbar-tenant-btn')) el('topbar-tenant-btn').onclick = function () { openProfileModal(); };
     if (el('btn-dial')) el('btn-dial').onclick = function () { openDialModal(); };
     el('btn-bell').onclick = function () { go('notifications'); };
     el('btn-search').onclick = function () { go('calls'); };
@@ -1487,30 +1495,27 @@
         var bookingPct = Math.min(100, Math.max(5, totalCalls > 0 ? Math.round((bookingsCount / totalCalls) * 100) : (bookingsCount > 0 ? 100 : 0)));
         var interestedPct = Math.min(100, Math.max(5, totalCalls > 0 ? Math.round((interestedCount / totalCalls) * 100) : (interestedCount > 0 ? 100 : 0)));
 
+        var conc = data.concurrency || {};
+        var maxCap = conc.max_total || 3;
+        var inCalls = conc.active_incoming !== undefined ? conc.active_incoming : 0;
+        var outCalls = conc.active_outgoing !== undefined ? conc.active_outgoing : activeCalls;
+        var maxIn = conc.max_incoming || 1;
+        var maxOut = conc.max_outgoing || 1;
+
         var html = '';
 
-        // 1. Top Matte Status Ribbon
-        html += '<div class="matte-stat-strip" data-stat-key="ai_status" role="button" tabindex="0" title="Click to view AI Agent status">' +
-          '<div class="strip-item">' +
-            '<span class="strip-label">Status</span>' +
-            '<span class="strip-val" style="display:inline-flex;align-items:center;gap:6px">' +
-              '<span class="matte-beacon"></span> 🟢 AI Voice Agent Active' +
-            '</span>' +
+        // Clean Minimal Live Status & Concurrency Strip
+        html += '<div class="agent-status-strip" data-stat-key="ai_status" role="button" tabindex="0" title="Click to view AI Agent status">' +
+          '<div class="status-left">' +
+            '<span class="live-dot-pulse"></span>' +
+            '<span class="status-title-text">AI Voice Agent is active</span>' +
           '</div>' +
-          '<div class="strip-divider"></div>' +
-          '<div class="strip-item">' +
-            '<span class="strip-label">Telephony Trunk</span>' +
-            '<span class="strip-val">Vobiz Cloud SIP Connected</span>' +
-          '</div>' +
-          '<div class="strip-divider"></div>' +
-          '<div class="strip-item">' +
-            '<span class="strip-label">Latency Tier</span>' +
-            '<span class="strip-val">Sub-800ms Realtime Gemini Live</span>' +
-          '</div>' +
-          '<div class="strip-divider"></div>' +
-          '<div class="strip-item">' +
-            '<span class="strip-label">Concurrency</span>' +
-            '<span class="strip-val">' + activeCalls + ' / 3 channels</span>' +
+          '<div class="status-right">' +
+            '<div class="concurrency-pill">' +
+              '<span class="concurrency-icon">' + icon('phone', 14) + '</span>' +
+              '<span class="concurrency-main">Concurrency: <strong>' + activeCalls + ' / ' + maxCap + ' channels</strong></span>' +
+              '<span class="concurrency-details">(Inbound: ' + inCalls + '/' + maxIn + ' • Outgoing: ' + outCalls + '/' + maxOut + ')</span>' +
+            '</div>' +
           '</div>' +
         '</div>';
 
@@ -1663,8 +1668,8 @@
       var dash = window.__aicall_dash;
       drawCharts(dash);
 
-      // Bind KPI card clicks (.kpi-matte, .kpi-perf-matte, .matte-stat-strip, and legacy .kpi)
-      var kpiCards = document.querySelectorAll('#page-body .kpi[data-stat-key], #page-body .kpi-matte[data-stat-key], #page-body .kpi-perf-matte[data-stat-key], #page-body .matte-stat-strip[data-stat-key]');
+      // Bind KPI card clicks (.kpi-matte, .kpi-perf-matte, .agent-status-strip, and legacy .kpi)
+      var kpiCards = document.querySelectorAll('#page-body .kpi[data-stat-key], #page-body .kpi-matte[data-stat-key], #page-body .kpi-perf-matte[data-stat-key], #page-body .agent-status-strip[data-stat-key]');
       Array.prototype.forEach.call(kpiCards, function (card) {
         card.onclick = function (e) {
           if (e.target.closest('.info, button, a, input, select')) return;
@@ -2116,7 +2121,7 @@
 
   // Global event delegation for dashboard interactions
   document.addEventListener('click', function (e) {
-    var kpiEl = e.target.closest('.kpi[data-stat-key], .kpi-matte[data-stat-key], .kpi-perf-matte[data-stat-key], .matte-stat-strip[data-stat-key], [data-stat-key]');
+    var kpiEl = e.target.closest('.kpi[data-stat-key], .kpi-matte[data-stat-key], .kpi-perf-matte[data-stat-key], .agent-status-strip[data-stat-key], [data-stat-key]');
     if (kpiEl && !e.target.closest('.info, button, a, input, select')) {
       var key = kpiEl.getAttribute('data-stat-key');
       if (key) {
@@ -4995,30 +5000,156 @@
 
   // ── company settings ─────────────────────────────────────────────────────
   PAGES.settings = {
-    title: 'Company settings',
-    sub: 'The name and defaults for this workspace',
+    title: 'Company & Brand settings',
+    sub: 'Customize your company branding, voice agent identity, and workspace defaults',
     render: function () {
       return api('/api/tenant').then(function (t) {
-        return '<div class="card" style="max-width:640px"><div class="card-head"><div class="card-title">Company</div></div>' +
-          '<div class="field"><label for="set-name">Company name</label><input class="input" id="set-name" value="' + esc(t.company || '') + '"></div>' +
+        var comp = t.company || localStorage.getItem('aicall_company_name') || 'AICall';
+        var persona = t.agent_persona || localStorage.getItem('aicall_agent_persona') || comp;
+        return '<div class="card" style="max-width:680px">' +
+          '<div class="card-head"><div class="card-title">Brand & Voice Agent Identity</div></div>' +
+          '<div class="field"><label for="set-name">Company / Brand Name</label><input class="input" id="set-name" value="' + esc(comp) + '"><div class="hint">Updates the top blue logo initial and company wordmark.</div></div>' +
+          '<div class="field"><label for="set-persona">AI Voice Agent Persona Name</label><input class="input" id="set-persona" value="' + esc(persona) + '"><div class="hint">Displayed above "AI Voice Agent" in the top bar.</div></div>' +
+          '<div class="field" style="background:#F8FAFC;padding:12px 14px;border-radius:10px;border:1px solid #E2E8F0;margin:16px 0;">' +
+            '<div style="font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Active Telephony Line</div>' +
+            '<div style="font-size:15px;font-weight:700;color:#0F172A;font-family:monospace;">+918000000013</div>' +
+            '<div style="font-size:11px;color:#10B981;font-weight:500;margin-top:2px;">✓ Connected via Vobiz Cloud SIP • Inbound & Outbound • 3 Concurrent Channels</div>' +
+          '</div>' +
           '<div class="field"><label for="set-tz">Timezone</label><input class="input" id="set-tz" value="' + esc(t.timezone || 'Asia/Kolkata') + '">' +
           '<div class="hint">All timestamps are stored in UTC and shown in this timezone.</div></div>' +
           '<div class="field"><label for="set-lang">Default language</label><input class="input" id="set-lang" value="' + esc(t.default_language || 'en') + '"></div>' +
-          '<button class="btn" id="set-save">Save</button></div>';
+          '<button class="btn primary" id="set-save" style="margin-top:8px;">Save Changes</button></div>';
       });
     },
     after: function () {
       var btn = el('set-save');
       if (!btn) return;
       btn.onclick = function () {
+        var comp = el('set-name').value.trim() || 'AICall';
+        var persona = el('set-persona').value.trim() || comp;
+        btn.disabled = true;
+        btn.textContent = 'Saving…';
         api('/api/tenant', {
           method: 'POST',
-          body: { name: el('set-name').value, timezone: el('set-tz').value, default_language: el('set-lang').value }
-        }).then(function () { toast('Company settings saved', 'success'); renderShell(); })
-          .catch(function (e) { toast(String(e.message || e), 'danger'); });
+          body: {
+            name: comp,
+            agent_persona: persona,
+            timezone: el('set-tz').value,
+            default_language: el('set-lang').value
+          }
+        }).then(function () {
+          localStorage.setItem('aicall_company_name', comp);
+          localStorage.setItem('aicall_agent_persona', persona);
+          if (state.tenant) {
+            state.tenant.company = comp;
+            state.tenant.agent_persona = persona;
+          }
+          toast('Company & Brand settings saved', 'success');
+          renderShell();
+          btn.disabled = false;
+          btn.textContent = 'Save Changes';
+        }).catch(function (e) {
+          btn.disabled = false;
+          btn.textContent = 'Save Changes';
+          toast(String(e.message || e), 'danger');
+        });
       };
     }
   };
+
+  function openProfileModal() {
+    var old = document.getElementById('profile-settings-modal');
+    if (old) old.remove();
+
+    var currentBrand = (state.tenant && state.tenant.company) || localStorage.getItem('aicall_company_name') || 'AICall';
+    var currentPersona = (state.tenant && state.tenant.agent_persona) || localStorage.getItem('aicall_agent_persona') || currentBrand;
+    var initial = (currentBrand.trim().charAt(0) || 'S').toUpperCase();
+
+    var modal = document.createElement('div');
+    modal.id = 'profile-settings-modal';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.65);z-index:9999;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);padding:16px;';
+    
+    modal.innerHTML = '<div style="background:#FFFFFF;border-radius:16px;max-width:520px;width:100%;box-shadow:0 24px 48px -12px rgba(15,23,42,0.25);border:1px solid #E2E8F0;overflow:hidden;">' +
+      '<div style="padding:20px 24px;border-bottom:1px solid #F1F5F9;display:flex;align-items:center;justify-content:space-between;background:#FAFAFA;">' +
+        '<div style="display:flex;align-items:center;gap:12px;">' +
+          '<div id="modal-brand-badge" style="width:42px;height:42px;border-radius:10px;background:#2563EB;color:#FFF;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:20px;box-shadow:0 4px 10px rgba(37,99,235,0.3);">' + esc(initial) + '</div>' +
+          '<div>' +
+            '<div style="font-size:16px;font-weight:700;color:#0F172A;" id="modal-brand-title">' + esc(currentBrand) + '</div>' +
+            '<div style="font-size:12px;color:#64748B;">Profile & Brand Settings</div>' +
+          '</div>' +
+        '</div>' +
+        '<button id="close-prof-modal-btn" style="background:transparent;border:none;font-size:22px;color:#94A3B8;cursor:pointer;line-height:1;padding:4px 8px;">&times;</button>' +
+      '</div>' +
+      '<div style="padding:24px;">' +
+        '<div style="margin-bottom:18px;">' +
+          '<label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">Company / Brand Name</label>' +
+          '<input id="prof-brand-input" class="input" style="width:100%;font-size:14px;padding:9px 12px;border:1px solid #CBD5E1;border-radius:8px;" value="' + esc(currentBrand) + '" placeholder="e.g. AICall">' +
+          '<div style="font-size:11px;color:#64748B;margin-top:4px;">Updates the top blue logo icon initial and the company wordmark.</div>' +
+        '</div>' +
+        '<div style="margin-bottom:18px;">' +
+          '<label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px;">AI Voice Agent Persona Name</label>' +
+          '<input id="prof-persona-input" class="input" style="width:100%;font-size:14px;padding:9px 12px;border:1px solid #CBD5E1;border-radius:8px;" value="' + esc(currentPersona) + '" placeholder="e.g. AICall">' +
+          '<div style="font-size:11px;color:#64748B;margin-top:4px;">Updates the agent name displayed above "AI Voice Agent" in the top bar.</div>' +
+        '</div>' +
+        '<div style="margin-bottom:20px;background:#F8FAFC;padding:12px 14px;border-radius:10px;border:1px solid #E2E8F0;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
+            '<span style="font-size:12px;font-weight:600;color:#475569;">Active Telephony Line</span>' +
+            '<span style="font-size:11px;font-weight:600;color:#059669;background:#ECFDF5;padding:2px 8px;border-radius:12px;">Active (Vobiz Cloud SIP)</span>' +
+          '</div>' +
+          '<div style="font-size:14px;font-weight:700;color:#0F172A;font-family:monospace;">+918000000013</div>' +
+          '<div style="font-size:11px;color:#64748B;margin-top:2px;">Inbound & Outbound • 3 Concurrent Channels (1 Inbound, 1 Outbound)</div>' +
+        '</div>' +
+        '<div style="display:flex;justify-content:flex-end;gap:10px;">' +
+          '<button id="cancel-prof-modal-btn" class="btn" style="background:#F1F5F9;color:#475569;border:1px solid #E2E8F0;">Cancel</button>' +
+          '<button id="save-prof-modal-btn" class="btn primary" style="background:#2563EB;color:#FFF;padding:8px 20px;">Save Changes</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+    document.body.appendChild(modal);
+
+    var brandInput = document.getElementById('prof-brand-input');
+    var badge = document.getElementById('modal-brand-badge');
+    var title = document.getElementById('modal-brand-title');
+    brandInput.oninput = function () {
+      var val = brandInput.value.trim() || 'AICall';
+      badge.textContent = (val.charAt(0) || 'S').toUpperCase();
+      title.textContent = val;
+    };
+
+    var closeBtn = document.getElementById('close-prof-modal-btn');
+    var cancelBtn = document.getElementById('cancel-prof-modal-btn');
+    function closeModal() { modal.remove(); }
+    closeBtn.onclick = closeModal;
+    cancelBtn.onclick = closeModal;
+    modal.onclick = function (e) { if (e.target === modal) closeModal(); };
+
+    var saveBtn = document.getElementById('save-prof-modal-btn');
+    saveBtn.onclick = function () {
+      var newBrand = brandInput.value.trim() || 'AICall';
+      var newPersona = document.getElementById('prof-persona-input').value.trim() || newBrand;
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Saving…';
+      api('/api/tenant', {
+        method: 'POST',
+        body: { name: newBrand, agent_persona: newPersona }
+      }).then(function () {
+        localStorage.setItem('aicall_company_name', newBrand);
+        localStorage.setItem('aicall_agent_persona', newPersona);
+        if (state.tenant) {
+          state.tenant.company = newBrand;
+          state.tenant.agent_persona = newPersona;
+        }
+        renderShell();
+        toast('Profile and Brand settings updated', 'success');
+        closeModal();
+      }).catch(function (err) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save Changes';
+        toast(String(err.message || err), 'danger');
+      });
+    };
+  }
 
   // ── boot ─────────────────────────────────────────────────────────────────
   function boot() {

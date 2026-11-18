@@ -422,11 +422,22 @@ def build_dashboard_stats(role: str) -> dict:
     except Exception:
         pass
 
+    from config import settings
+    from core.state import active_incoming_calls, active_outgoing_calls, is_system_at_call_capacity
     return {
         "total_calls": total,
         "today_calls": today_calls,
         "active_calls": active,
         "live_calls": live_calls,
+        "concurrency": {
+            "active_calls": active,
+            "max_total": int(getattr(settings, "max_concurrent_calls", 3) or 3),
+            "active_incoming": active_incoming_calls(),
+            "max_incoming": int(getattr(settings, "max_concurrent_incoming", 1) or 1),
+            "active_outgoing": active_outgoing_calls(),
+            "max_outgoing": int(getattr(settings, "max_concurrent_outgoing", 1) or 1),
+            "at_capacity": is_system_at_call_capacity(),
+        },
         "today_bookings": interested,
         "waiting_queue": sum(get_inbound_queue_length(r) for r in ("sales_1", "sales_2")),
         "callback_queue": int(cb["c"] or 0),

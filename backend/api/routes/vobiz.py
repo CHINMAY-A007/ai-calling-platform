@@ -350,10 +350,10 @@ async def vobiz_incoming(request: Request):
                 status_code=401,
             )
 
-    # Check global combined concurrency limit (3 calls across inbound & outbound combined)
-    from core.state import is_system_at_call_capacity
-    if is_system_at_call_capacity():
-        logger.info("System at full concurrency limit (3 calls). Playing polite busy message and hanging up.")
+    # Check global combined concurrency limit (3 calls) & inbound limit (1 call)
+    from core.state import can_accept_incoming_call, is_system_at_call_capacity
+    if not can_accept_incoming_call():
+        logger.info("System at full incoming or combined capacity. Playing polite busy message and hanging up.")
         return Response(
             content=(
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -482,8 +482,8 @@ async def vobiz_incoming(request: Request):
             wss_base.split("//")[-1][:48],
         )
 
-    # Acquire a Vobiz call slot so the role is marked busy during this incoming call
-    acquire_vobiz_call_slot(role)
+    # Acquire a dedicated incoming Vobiz call slot
+    acquire_incoming_call_slot(role)
 
     # Create a persistent record in the incoming_calls table
     try:
@@ -817,7 +817,10 @@ async def vobiz_hangup(request: Request):
         # Release the call slot (once only — the WS teardown may have done it).
         if not _CAMPAIGN_DATA[camp_id].get("_slot_released"):
             _CAMPAIGN_DATA[camp_id]["_slot_released"] = True
-            release_vobiz_call_slot(role)
+            if _CAMPAIGN_DATA[camp_id].get("_inbound"):
+                release_incoming_call_slot(role)
+            else:
+                release_outgoing_call_slot(role)
             outbound_phone = _CAMPAIGN_DATA[camp_id].get("_outbound_phone", "")
             if outbound_phone:
                 release_phone_slot(outbound_phone)

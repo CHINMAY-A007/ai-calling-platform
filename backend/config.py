@@ -34,7 +34,7 @@ class Settings:
 
     host: str = os.getenv("HOST", "0.0.0.0")
     port: int = int(os.getenv("PORT", "8000"))
-    server_url: str = os.getenv("SERVER_URL", "http://localhost:8000")
+    server_url: str = os.getenv("SERVER_URL", "https://your-tunnel.example.com").strip()
 
     # When false: no RAG append and no live keyword RAG on Vobiz.
     rag_enabled: bool = _b("RAG_ENABLED", True)
@@ -202,14 +202,19 @@ class Settings:
     telephony_encryption_key: str = os.getenv("TELEPHONY_ENCRYPTION_KEY", "").strip()
     telephony_encryption_keys: str = os.getenv("TELEPHONY_ENCRYPTION_KEYS", "").strip()
 
+    # Telephony Concurrency — 3 concurrent channels total (1 inbound, 1 outbound)
+    max_concurrent_calls: int = int(os.getenv("MAX_CONCURRENT_CALLS", "3"))
+    max_concurrent_incoming: int = int(os.getenv("MAX_CONCURRENT_INCOMING", "1"))
+    max_concurrent_outgoing: int = int(os.getenv("MAX_CONCURRENT_OUTGOING", "1"))
+
     # Vobiz Telephony — Global Fallback
     vobiz_auth_id: str = os.getenv("VOBIZ_AUTH_ID", "").strip()
     vobiz_auth_token: str = os.getenv("VOBIZ_AUTH_TOKEN", "").strip()
-    vobiz_from_number: str = os.getenv("VOBIZ_FROM_NUMBER", "").strip()
-    vobiz_public_base_url: str = os.getenv("VOBIZ_PUBLIC_BASE_URL", "").strip()
+    vobiz_from_number: str = os.getenv("VOBIZ_FROM_NUMBER", "+918000000013").strip()
+    vobiz_public_base_url: str = os.getenv("VOBIZ_PUBLIC_BASE_URL", "https://your-tunnel.example.com").strip()
     # Origin for Vobiz <Stream> WebSocket only (may differ from callback URL).
     # Quick tunnels often accept POST /vobiz/answer but fail WebSocket upgrades from carrier POPs.
-    vobiz_stream_public_base_url: str = os.getenv("VOBIZ_STREAM_PUBLIC_BASE_URL", "").strip().rstrip("/")
+    vobiz_stream_public_base_url: str = os.getenv("VOBIZ_STREAM_PUBLIC_BASE_URL", "https://your-tunnel.example.com").strip().rstrip("/")
 
     # Vobiz Telephony — Primary calling role
     vobiz_primary_auth_id: str = (
@@ -228,8 +233,8 @@ class Settings:
     # Vobiz Telephony — Sales 1 role (2 phone numbers)
     vobiz_sales_1_auth_id: str = os.getenv("VOBIZ_SALES_1_AUTH_ID", "").strip()
     vobiz_sales_1_auth_token: str = os.getenv("VOBIZ_SALES_1_AUTH_TOKEN", "").strip()
-    vobiz_sales_1_phone_1: str = os.getenv("VOBIZ_SALES_1_PHONE_1", "+918000000014").strip()
-    vobiz_sales_1_phone_2: str = os.getenv("VOBIZ_SALES_1_PHONE_2", "+918000000011").strip()
+    vobiz_sales_1_phone_1: str = os.getenv("VOBIZ_SALES_1_PHONE_1", "+918000000013").strip()
+    vobiz_sales_1_phone_2: str = os.getenv("VOBIZ_SALES_1_PHONE_2", "+918000000013").strip()
 
     # Vobiz Telephony — Sales 2 role (2 phone numbers)
     vobiz_sales_2_auth_id: str = os.getenv("VOBIZ_SALES_2_AUTH_ID", "").strip()

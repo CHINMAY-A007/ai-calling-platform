@@ -1442,7 +1442,13 @@ async def _finalize_vobiz_call_leg(role: str, camp_id, lead_name, transcript_tex
             logger.warning("Failed to push Vobiz ended notification: {}", exc)
 
     try:
-        from core.state import _CAMPAIGN_DATA, release_phone_slot, release_vobiz_call_slot
+        from core.state import (
+            _CAMPAIGN_DATA,
+            release_incoming_call_slot,
+            release_outgoing_call_slot,
+            release_phone_slot,
+            release_vobiz_call_slot,
+        )
         if camp_id and camp_id in _CAMPAIGN_DATA:
             # Guard against a double release when both the WS teardown and the
             # Vobiz hangup webhook finalize the same leg (would wrongly free a
@@ -1452,7 +1458,10 @@ async def _finalize_vobiz_call_leg(role: str, camp_id, lead_name, transcript_tex
                 outbound_phone = _CAMPAIGN_DATA[camp_id].get("_outbound_phone", "")
                 if outbound_phone:
                     release_phone_slot(outbound_phone)
-                release_vobiz_call_slot(role)
+                if _CAMPAIGN_DATA[camp_id].get("_inbound"):
+                    release_incoming_call_slot(role)
+                else:
+                    release_outgoing_call_slot(role)
     except Exception:
         pass
 

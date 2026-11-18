@@ -63,6 +63,7 @@ class ResetRequest(BaseModel):
 
 class CompanyRequest(BaseModel):
     name: Optional[str] = None
+    agent_persona: Optional[str] = None
     timezone: Optional[str] = None
     default_language: Optional[str] = None
     language_mode: Optional[str] = None
@@ -186,6 +187,7 @@ async def tenant_info(user: dict = Depends(get_current_user)):
     tenant_id = (user or {}).get("tenant_id") or current_tenant_id()
     tenant = get_tenant(tenant_id) or {}
     demo_data = ""
+    agent_persona = ""
     try:
         conn = _get_conn()
         row = conn.execute(
@@ -193,11 +195,18 @@ async def tenant_info(user: dict = Depends(get_current_user)):
         ).fetchone()
         if row:
             demo_data = (row["value"] if isinstance(row, dict) else row[0]) or ""
+        row_p = conn.execute(
+            "SELECT value FROM app_meta WHERE key = 'agent_persona' AND tenant_id = %s",
+            (tenant_id,),
+        ).fetchone()
+        if row_p:
+            agent_persona = (row_p["value"] if isinstance(row_p, dict) else row_p[0]) or ""
     except Exception:
-        demo_data = ""
+        pass
     return {
         "tenant_id": tenant_id,
-        "company": tenant.get("name", ""),
+        "company": tenant.get("name", "") or "AICall",
+        "agent_persona": agent_persona or tenant.get("name", "") or "AICall",
         "slug": tenant.get("slug", ""),
         "timezone": tenant.get("timezone", DEFAULT_TIMEZONE),
         "default_language": tenant.get("default_language", DEFAULT_LANGUAGE),
@@ -212,13 +221,25 @@ async def tenant_info(user: dict = Depends(get_current_user)):
 
 @router.post("/api/tenant")
 async def update_tenant(data: CompanyRequest, user: dict = Depends(get_current_user)):
-    """Update the company name and the language defaults."""
+    """Update the company name, persona, and the language defaults."""
     from core.storage import _get_conn
     from core.tenancy import current_tenant_id
 
     tenant_id = (user or {}).get("tenant_id") or current_tenant_id()
     if not tenant_id:
         raise HTTPException(status_code=400, detail="No tenant for this session")
+    conn = _get_conn()
+
+    if data.agent_persona is not None:
+        try:
+            conn.execute(
+                "INSERT INTO app_meta (tenant_id, key, value) VALUES (%s, 'agent_persona', %s) "
+                "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
+                (tenant_id, data.agent_persona.strip()),
+            )
+        except Exception:
+            pass
+
     fields = []
     values: list = []
     for column, value in (
@@ -232,11 +253,9 @@ async def update_tenant(data: CompanyRequest, user: dict = Depends(get_current_u
             continue
         fields.append(f"{column} = %s")
         values.append(value)
-    if not fields:
-        return {"status": "unchanged"}
-    values.append(tenant_id)
-    conn = _get_conn()
-    conn.execute(
-        f"UPDATE public.tenants SET {', '.join(fields)} WHERE id = %s", tuple(values)
-    )
+    if fields:
+        values.append(tenant_id)
+        conn.execute(
+            f"UPDATE public.tenants SET {', '.join(fields)} WHERE id = %s", tuple(values)
+        )
     return {"status": "saved", "tenant": get_tenant(tenant_id)}

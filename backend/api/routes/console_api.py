@@ -1835,6 +1835,14 @@ async def manual_call(
             else:
                 release_phone_slot(from_number)
 
+    from core.state import can_start_outgoing_call, acquire_outgoing_call_slot, release_outgoing_call_slot
+
+    if not can_start_outgoing_call():
+        raise HTTPException(
+            status_code=429,
+            detail="Outgoing call concurrency limit reached (1 active call limit). Please wait for the active call to complete."
+        )
+
     global_slot_acquired = False
     slot_acquired = False
     phone_slot_acquired = False
@@ -1850,7 +1858,7 @@ async def manual_call(
         acquire_phone_slot(from_number)
         phone_slot_acquired = True
         
-        acquire_vobiz_call_slot(role)
+        acquire_outgoing_call_slot(role)
         slot_acquired = True
         
         manual_row["_outbound_phone"] = from_number
@@ -1879,7 +1887,7 @@ async def manual_call(
         if phone_slot_acquired:
             release_phone_slot(from_number)
         if slot_acquired:
-            release_vobiz_call_slot(role)
+            release_outgoing_call_slot(role)
         await mark_manual_call_failed(camp_id, str(e))
         _CAMPAIGN_DATA.pop(camp_id, None)
         raise HTTPException(500, str(e))

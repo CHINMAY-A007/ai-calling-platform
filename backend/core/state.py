@@ -69,19 +69,83 @@ def role_has_active_vobiz_call(role: str) -> bool:
     return active_vobiz_calls_for_role(role) >= get_max_concurrency_for_role(role)
 
 
+_ACTIVE_INCOMING_CALLS: int = 0
+_ACTIVE_OUTGOING_CALLS: int = 0
+
+
 def total_active_vobiz_calls() -> int:
-    """Total live outbound legs across all roles (for dashboards)."""
+    """Total live legs across all roles (for dashboards)."""
     return int(sum(_ACTIVE_VOBIZ_CALLS_BY_ROLE.values()))
 
 
+def active_incoming_calls() -> int:
+    """Current live incoming calls count."""
+    return int(_ACTIVE_INCOMING_CALLS)
+
+
+def active_outgoing_calls() -> int:
+    """Current live outgoing calls count."""
+    return int(_ACTIVE_OUTGOING_CALLS)
+
+
 def is_system_at_call_capacity() -> bool:
-    """Return True if total active Vobiz calls reaches max system capacity."""
+    """Return True if total active Vobiz calls reaches max system capacity (default 3 channels)."""
     try:
         from config import settings
-        max_cap = int(getattr(settings, "max_concurrent_calls", 20) or 20)
+        max_cap = int(getattr(settings, "max_concurrent_calls", 3) or 3)
         return total_active_vobiz_calls() >= max_cap
     except Exception:
         return False
+
+
+def can_accept_incoming_call() -> bool:
+    """Check if system can accept another inbound call (1 concurrent inbound channel limit)."""
+    try:
+        from config import settings
+        max_in = int(getattr(settings, "max_concurrent_incoming", 1) or 1)
+        return (_ACTIVE_INCOMING_CALLS < max_in) and (not is_system_at_call_capacity())
+    except Exception:
+        return True
+
+
+def can_start_outgoing_call() -> bool:
+    """Check if system can initiate another outbound call (1 concurrent outbound channel limit)."""
+    try:
+        from config import settings
+        max_out = int(getattr(settings, "max_concurrent_outgoing", 1) or 1)
+        return (_ACTIVE_OUTGOING_CALLS < max_out) and (not is_system_at_call_capacity())
+    except Exception:
+        return True
+
+
+def acquire_incoming_call_slot(role: str) -> None:
+    """Acquire a dedicated inbound call slot."""
+    global _ACTIVE_INCOMING_CALLS
+    _ACTIVE_INCOMING_CALLS = max(0, _ACTIVE_INCOMING_CALLS) + 1
+    acquire_vobiz_call_slot(role)
+
+
+def release_incoming_call_slot(role: str) -> None:
+    """Release an inbound call slot."""
+    global _ACTIVE_INCOMING_CALLS
+    if _ACTIVE_INCOMING_CALLS > 0:
+        _ACTIVE_INCOMING_CALLS -= 1
+    release_vobiz_call_slot(role)
+
+
+def acquire_outgoing_call_slot(role: str) -> None:
+    """Acquire a dedicated outbound call slot."""
+    global _ACTIVE_OUTGOING_CALLS
+    _ACTIVE_OUTGOING_CALLS = max(0, _ACTIVE_OUTGOING_CALLS) + 1
+    acquire_vobiz_call_slot(role)
+
+
+def release_outgoing_call_slot(role: str) -> None:
+    """Release an outbound call slot."""
+    global _ACTIVE_OUTGOING_CALLS
+    if _ACTIVE_OUTGOING_CALLS > 0:
+        _ACTIVE_OUTGOING_CALLS -= 1
+    release_vobiz_call_slot(role)
 
 
 def acquire_vobiz_call_slot(role: str) -> None:

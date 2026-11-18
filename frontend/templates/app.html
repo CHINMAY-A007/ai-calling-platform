@@ -6,20 +6,20 @@
 <meta name="theme-color" content="#1D4ED8">
 <title>AICall | AI Voice Agent</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/css/aicall.css?v=20261118_executive_dark">
-<link rel="stylesheet" href="/static/css/call_outcome.css?v=20261118_executive_dark">
+<link rel="stylesheet" href="/static/css/aicall.css?v=20261118_v3">
+<link rel="stylesheet" href="/static/css/call_outcome.css?v=20261118_v3">
 </head>
 <body>
 <div class="app">
   <header class="topbar">
     <button class="icon-btn hamburger" id="btn-drawer" aria-label="Open navigation"></button>
-    <div class="topbar-brand">
-      <div class="brand-mark">S</div>
-      <div class="brand-word">AICall</div>
+    <div class="topbar-brand" role="button" tabindex="0" id="topbar-brand-btn" title="Click to edit Brand Settings">
+      <div class="brand-mark" id="brand-mark">S</div>
+      <div class="brand-word" id="brand-word">AICall</div>
     </div>
     <div class="topbar-divider"></div>
-    <div class="topbar-tenant">
-      <div class="tenant-name" id="tenant-name">Company</div>
+    <div class="topbar-tenant" role="button" tabindex="0" id="topbar-tenant-btn" title="Click to edit Agent Persona">
+      <div class="tenant-name" id="tenant-name">AICall</div>
       <div class="tenant-strap">AI Voice Agent</div>
     </div>
     <div class="topbar-right">
@@ -58,6 +58,6 @@
 <div id="overlay-host"></div>
 
 <script src="/static/apexcharts.min.js"></script>
-<script src="/static/js/aicall.js?v=20261118_executive_dark"></script>
+<script src="/static/js/aicall.js?v=20261118_v3"></script>
 </body>
 </html>
