@@ -5,6 +5,9 @@ off the console is open to anyone with the link. With it on, these endpoints
 are the way in, and every issued token carries the tenant id.
 """
 
+import csv
+import hmac
+import io
 import os
 from typing import Optional
 
@@ -14,6 +17,10 @@ from pydantic import BaseModel, Field
 
 from core.auth import (
     AUTH_REQUIRED,
+    SECRET_KEY,
+    _CONSOLE_ADMIN_ROLES,
+    _decode_jwt,
+    authenticate_backend_user,
     console_session_meta,
     create_token,
     get_current_user,
@@ -22,12 +29,17 @@ from core.auth import (
 from core.tenant_store import (
     consume_reset_token,
     create_tenant_with_owner,
+    delete_tenant_user,
     find_user,
     first_tenant_id,
     get_tenant,
     issue_reset_token,
+    list_tenant_users,
+    remove_from_credentials_file,
+    save_credentials_file,
     set_password_with_token,
     touch_login,
+    upsert_tenant_user,
     verify_password_hash,
 )
 
@@ -73,9 +85,12 @@ class CompanyRequest(BaseModel):
 @router.post("/api/auth/signup")
 @limiter.limit("10/minute")
 async def signup(request: Request, data: SignUpRequest):
-    """Create a tenant and its first owner."""
-    if os.getenv("SIGNUP_DISABLED", "").strip().lower() in ("1", "true", "yes", "on"):
-        raise HTTPException(status_code=403, detail="Sign-up is disabled on this deployment")
+    """Create a tenant and its first owner (disabled when SIGNUP_DISABLED is true)."""
+    if os.getenv("SIGNUP_DISABLED", "true").strip().lower() in ("1", "true", "yes", "on"):
+        raise HTTPException(
+            status_code=403,
+            detail="Sign-up is disabled. Credentials are provisioned from the backend.",
+        )
     email = (data.email or "").strip().lower()
     company = (data.company or "").strip()
     if not email or "@" not in email:
@@ -122,22 +137,23 @@ async def signup(request: Request, data: SignUpRequest):
 @router.post("/api/auth/signin")
 @limiter.limit("10/minute")
 async def signin(request: Request, data: SignInRequest):
-    """Exchange credentials for a token that carries the tenant."""
+    """Exchange backend-provisioned credentials for a tenant-scoped JWT."""
     email = (data.email or "").strip().lower()
-    user = find_user(email)
-    if not user or not verify_password_hash(data.password, user.get("password_hash")):
+    auth_user = authenticate_backend_user(email, data.password)
+    if not auth_user:
+        logger.warning("Failed sign-in attempt for {}", email or "<empty>")
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    tenant_id = str(user.get("tenant_id") or "")
+    tenant_id = str(auth_user.get("tenant_id") or "")
+    role = auth_user.get("role") or "sales_1"
     from core.tenancy import set_context
     set_context(tenant_id, {"tenant_id": tenant_id})
-    touch_login(user.get("id"))
-    token = create_token(email, user.get("role") or "sales_1", tenant_id=tenant_id, user_id=user.get("id"))
-    meta = console_session_meta(email, user.get("role") or "sales_1")
+    token = create_token(email, role, tenant_id=tenant_id, user_id=auth_user.get("user_id"))
+    meta = console_session_meta(email, role)
     tenant = get_tenant(tenant_id) or {}
     return {
         "token": token["token"],
-        "role": user.get("role") or "sales_1",
+        "role": role,
         "dashboard_role": meta["dashboard_role"],
         "email": email,
         "tenant_id": tenant_id,
@@ -259,3 +275,127 @@ async def update_tenant(data: CompanyRequest, user: dict = Depends(get_current_u
             f"UPDATE public.tenants SET {', '.join(fields)} WHERE id = %s", tuple(values)
         )
     return {"status": "saved", "tenant": get_tenant(tenant_id)}
+
+
+class CredentialEntry(BaseModel):
+    email: str
+    password: str
+    name: str = "Operator"
+    role: str = "sales_1"
+
+
+class CredentialsUploadRequest(BaseModel):
+    users: Optional[list[CredentialEntry]] = None
+    csv: Optional[str] = None
+
+
+def _require_admin_access(request: Request) -> dict:
+    """Validate backend admin access via X-Admin-Key header or admin Bearer JWT."""
+    admin_key = (request.headers.get("X-Admin-Key") or "").strip()
+    if admin_key:
+        expected_keys = [
+            k for k in ((os.getenv("ADMIN_API_KEY") or "").strip(), SECRET_KEY) if k
+        ]
+        for expected in expected_keys:
+            if hmac.compare_digest(admin_key, expected):
+                return {"auth": "admin_key", "role": "sales_1"}
+        raise HTTPException(status_code=401, detail="Invalid admin key")
+
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+        payload = _decode_jwt(token)
+        if not payload:
+            raise HTTPException(status_code=401, detail="Invalid or expired token")
+        role = (payload.get("role") or "").strip().lower()
+        if role not in _CONSOLE_ADMIN_ROLES:
+            raise HTTPException(status_code=403, detail="Admin access required")
+        return payload
+
+    raise HTTPException(status_code=401, detail="Admin authentication required")
+
+
+def _parse_csv_credentials(raw_csv: str) -> list[dict]:
+    """Parse ``email,password[,name,role]`` CSV text into credential dicts."""
+    text = (raw_csv or "").strip()
+    if not text:
+        return []
+    reader = csv.DictReader(io.StringIO(text))
+    if not reader.fieldnames:
+        return []
+    # Normalize fieldnames to lowercase
+    normalized_rows: list[dict] = []
+    for row in reader:
+        lower_row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items() if k}
+        email = lower_row.get("email", "")
+        password = lower_row.get("password", "") or lower_row.get("password_hash", "")
+        if not email or not password:
+            continue
+        normalized_rows.append(
+            {
+                "email": email,
+                "password": password,
+                "name": lower_row.get("name") or "Operator",
+                "role": lower_row.get("role") or "sales_1",
+            }
+        )
+    return normalized_rows
+
+
+@router.post("/api/auth/admin/credentials")
+async def upload_credentials(request: Request, data: CredentialsUploadRequest):
+    """Upload or update operator credentials from the backend (JSON list or CSV text)."""
+    _require_admin_access(request)
+
+    entries: list[dict] = []
+    if data.users:
+        for entry in data.users:
+            entries.append(
+                {
+                    "email": (entry.email or "").strip().lower(),
+                    "password": entry.password,
+                    "name": (entry.name or "Operator").strip() or "Operator",
+                    "role": (entry.role or "sales_1").strip() or "sales_1",
+                }
+            )
+    if data.csv:
+        entries.extend(_parse_csv_credentials(data.csv))
+
+    if not entries:
+        raise HTTPException(status_code=400, detail="Provide at least one credential in users or csv")
+
+    upserted: list[dict] = []
+    file_entries: list[dict] = []
+    for item in entries:
+        try:
+            saved = upsert_tenant_user(
+                email=item["email"],
+                password=item["password"],
+                name=item["name"],
+                role=item["role"],
+            )
+            upserted.append(saved)
+            file_entries.append(item)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    save_credentials_file(file_entries)
+    logger.info("Provisioned {} operator credential(s) via backend admin API", len(upserted))
+    return {"status": "uploaded", "count": len(upserted), "users": upserted}
+
+
+@router.get("/api/auth/admin/credentials")
+async def list_credentials(request: Request):
+    """List provisioned operator accounts (without password hashes)."""
+    _require_admin_access(request)
+    return {"users": list_tenant_users()}
+
+
+@router.delete("/api/auth/admin/credentials/{email}")
+async def delete_credential(request: Request, email: str):
+    """Remove an operator credential from DB and backend credentials file."""
+    _require_admin_access(request)
+    clean_email = (email or "").strip().lower()
+    ok = delete_tenant_user(clean_email)
+    remove_from_credentials_file(clean_email)
+    return {"status": "deleted", "email": clean_email, "deleted": ok}

@@ -63,7 +63,7 @@ def resolve_vobiz_credentials(
     vc = dict(vobiz_cfg or {})
 
     public_url = (
-        str(vc.get("public_url") or settings.vobiz_public_base_url or "")
+        str(settings.vobiz_public_base_url or vc.get("public_url") or "")
         .strip()
         .rstrip("/")
     )

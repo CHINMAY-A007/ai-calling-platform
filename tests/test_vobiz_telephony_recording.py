@@ -45,8 +45,19 @@ from services.vobiz_bridge import (
 class TestVobizTelephonyRecording(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from core.auth import create_token
+        from core.storage import init_db
+        from core.tenant_store import first_tenant_id
+
+        init_db("/app/backend/data")
         cls.app = create_app()
         cls.client = TestClient(cls.app)
+        try:
+            tid = first_tenant_id()
+        except Exception:
+            tid = ""
+        tok = create_token("admin@aicall.ai", "sales_1", tenant_id=tid)
+        cls.client.headers.update({"Authorization": f"Bearer {tok['token']}"})
 
     # ── 1. Vobiz Applications Setup Tests ────────────────────────────────────
 
@@ -171,7 +182,7 @@ class TestVobizTelephonyRecording(unittest.TestCase):
     # ── 2. Vobiz XML Generation Tests ────────────────────────────────────────
 
     def test_vobiz_xml_record_and_stream_attributes(self):
-        """Generated XML contains all compliant <Record> and <Stream> attributes."""
+        """Generated XML omits <Record> before <Stream> and uses audioTrack=inbound."""
         wss = "wss://test.aicall.com/ws/vobiz?camp_id=test_1"
         rec_cb = "https://test.aicall.com/vobiz/recording-callback?camp_id=test_1"
         status_cb = "https://test.aicall.com/vobiz/stream-status"
@@ -185,24 +196,14 @@ class TestVobizTelephonyRecording(unittest.TestCase):
         root = ET.fromstring(xml_str)
         self.assertEqual(root.tag, "Response")
 
-        # Verify <Record> tag and attributes
-        rec_el = root.find("Record")
-        self.assertIsNotNone(rec_el, "<Record> element missing in XML")
-        self.assertEqual(rec_el.attrib.get("action"), rec_cb)
-        self.assertEqual(rec_el.attrib.get("method"), "POST")
-        self.assertEqual(rec_el.attrib.get("callbackUrl"), rec_cb)
-        self.assertEqual(rec_el.attrib.get("callbackMethod"), "POST")
-        self.assertEqual(rec_el.attrib.get("recordSession"), "true")
-        self.assertEqual(rec_el.attrib.get("redirect"), "false")
-        self.assertEqual(rec_el.attrib.get("playBeep"), "false")
-        self.assertEqual(rec_el.attrib.get("fileFormat"), "mp3")
-        self.assertEqual(rec_el.attrib.get("maxLength"), "14400")
+        # <Record> must NOT appear in XML (recording uses REST API; in-XML <Record> aborts <Stream>)
+        self.assertIsNone(root.find("Record"), "<Record> element should not precede <Stream>")
 
         # Verify <Stream> tag and attributes
         stream_el = root.find("Stream")
         self.assertIsNotNone(stream_el, "<Stream> element missing in XML")
         self.assertEqual(stream_el.attrib.get("bidirectional"), "true")
-        self.assertEqual(stream_el.attrib.get("audioTrack"), "both")
+        self.assertEqual(stream_el.attrib.get("audioTrack"), "inbound")
         self.assertEqual(stream_el.attrib.get("keepCallAlive"), "true")
         self.assertEqual(stream_el.attrib.get("streamTimeout"), "7200")
         self.assertEqual(stream_el.attrib.get("contentType"), "audio/x-l16;rate=16000")
@@ -223,12 +224,21 @@ class TestVobizTelephonyRecording(unittest.TestCase):
         )
 
         root = ET.fromstring(xml_str)
-        rec_el = root.find("Record")
+        self.assertIsNone(root.find("Record"), "<Record> element should not precede <Stream>")
         stream_el = root.find("Stream")
-        self.assertEqual(rec_el.attrib.get("recordSession"), "true")
-        self.assertEqual(rec_el.attrib.get("fileFormat"), "mp3")
-        self.assertEqual(stream_el.attrib.get("audioTrack"), "both")
+        self.assertIsNotNone(stream_el, "<Stream> element missing in XML")
+        self.assertEqual(stream_el.attrib.get("bidirectional"), "true")
+        self.assertEqual(stream_el.attrib.get("audioTrack"), "inbound")
+        self.assertEqual(stream_el.attrib.get("keepCallAlive"), "true")
         self.assertEqual(stream_el.attrib.get("streamTimeout"), "7200")
+
+    def test_build_vobiz_ws_base_upgrades_public_http_to_wss(self):
+        """Public http:// stream base upgrades to wss://; loopback stays ws://."""
+        from api.routes.vobiz import _build_vobiz_ws_base
+
+        self.assertEqual(_build_vobiz_ws_base("http://192.0.2.11:8010"), "wss://192.0.2.11:8010")
+        self.assertEqual(_build_vobiz_ws_base("http://127.0.0.1:8010"), "ws://127.0.0.1:8010")
+        self.assertEqual(_build_vobiz_ws_base("https://your-tunnel.example.com"), "wss://your-tunnel.example.com")
 
     # ── 3. Recording Webhook & State Storage Tests ────────────────────
 

@@ -257,6 +257,7 @@ def classify_models(models: list[dict]) -> dict:
         {"code": "te-IN", "label": "Telugu (te-IN)"},
         {"code": "ta-IN", "label": "Tamil (ta-IN)"},
         {"code": "kn-IN", "label": "Kannada (kn-IN)"},
+        {"code": "ml-IN", "label": "Malayalam (ml-IN)"},
         {"code": "bn-IN", "label": "Bengali (bn-IN)"},
         {"code": "mr-IN", "label": "Marathi (mr-IN)"},
         {"code": "gu-IN", "label": "Gujarati (gu-IN)"},

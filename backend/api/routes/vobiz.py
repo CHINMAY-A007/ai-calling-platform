@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 import asyncio
+import ipaddress
+from collections import deque
 from typing import Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Request, Response, WebSocket
 from fastapi.responses import StreamingResponse
@@ -45,6 +47,69 @@ router = APIRouter(tags=["vobiz"])
 
 VOBIZ_API_BASE = "https://api.vobiz.ai/api/v1"
 VOBIZ_MEDIA_BASE = "https://media.vobiz.ai/v1"
+
+_SEEN_WS_CAMP_IDS: set[str] = set()
+_SEEN_WS_ORDER: deque[str] = deque()
+_SEEN_WS_MAX = 500
+
+
+def _mark_ws_seen(camp_id: str) -> None:
+    if not camp_id:
+        return
+    if camp_id not in _SEEN_WS_CAMP_IDS:
+        _SEEN_WS_CAMP_IDS.add(camp_id)
+        _SEEN_WS_ORDER.append(camp_id)
+        while len(_SEEN_WS_CAMP_IDS) > _SEEN_WS_MAX and _SEEN_WS_ORDER:
+            old = _SEEN_WS_ORDER.popleft()
+            _SEEN_WS_CAMP_IDS.discard(old)
+
+
+async def _watch_ws_connect(camp_id: str, xml_content: str, delay_sec: float = 5.0) -> None:
+    await asyncio.sleep(delay_sec)
+    if camp_id and camp_id not in _SEEN_WS_CAMP_IDS:
+        logger.warning(
+            "Vobiz WS watchdog: no /ws/vobiz connection received within {:.0f}s for camp_id={} xml={}",
+            delay_sec,
+            camp_id,
+            xml_content,
+        )
+
+
+def _is_local_or_private_host(host: str) -> bool:
+    h = (host or "").strip().lower().strip("[]")
+    if not h or h in ("localhost", "localhost.localdomain"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        return ip.is_loopback or ip.is_private or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def _build_vobiz_ws_base(wss_base: str, use_ws: bool = False) -> str:
+    raw = (wss_base or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    netloc = parsed.netloc
+    path = parsed.path.rstrip("/")
+    if not netloc:
+        return raw.replace("https://", "wss://").replace("http://", "ws://")
+
+    if use_ws:
+        return f"ws://{netloc}{path}"
+    if scheme in ("https", "wss"):
+        return f"wss://{netloc}{path}"
+    if scheme in ("http", "ws"):
+        if _is_local_or_private_host(parsed.hostname or ""):
+            return f"ws://{netloc}{path}"
+        logger.warning(
+            "Upgraded public stream base {} from http/ws to wss (Vobiz requires wss:// in production)",
+            raw,
+        )
+        return f"wss://{netloc}{path}"
+    return f"wss://{netloc}{path}"
 
 
 def _build_busy_xml() -> str:
@@ -111,10 +176,7 @@ async def _vobiz_answer_impl(
         except Exception:
             pass
 
-    if use_ws:
-        wss_url = wss_base.replace("https://", "http://").replace("wss://", "ws://").replace("http://", "ws://") + "/ws/vobiz"
-    else:
-        wss_url = wss_base.replace("https://", "wss://").replace("http://", "ws://") + "/ws/vobiz"
+    wss_url = _build_vobiz_ws_base(wss_base, use_ws=use_ws) + "/ws/vobiz"
 
     params = []
     agent_id = None
@@ -156,10 +218,8 @@ async def _vobiz_answer_impl(
         or "trycloudflare.dev" in wss_base
         or "cfargotunnel.com" in wss_base
     ):
-        logger.warning(
-            "Vobiz <Stream> URL uses a Cloudflare quick-tunnel host ({}…). "
-            "For stable calls set VOBIZ_STREAM_PUBLIC_BASE_URL to your VPS "
-            "http://IP:PORT (same FastAPI server).",
+        logger.info(
+            "Vobiz <Stream> URL uses a Cloudflare quick tunnel ({}…) — note that quick-tunnel URLs change on container restart.",
             wss_base.split("//")[-1][:48],
         )
 
@@ -260,6 +320,8 @@ async def _vobiz_answer_impl(
 
     if call_uuid:
         asyncio.create_task(_start_vobiz_call_recording(call_uuid, camp_id or ""))
+    if camp_id:
+        asyncio.create_task(_watch_ws_connect(camp_id, xml_content))
 
     return Response(
         content=xml_content,
@@ -323,6 +385,10 @@ async def vobiz_ws_endpoint(
         "Vobiz WS connect: camp_id={} agent_id={} manual_role={} lead_name={}",
         camp_id, agent_id, manual_role, lead_name,
     )
+    if camp_id:
+        _mark_ws_seen(camp_id)
+        if camp_id in _CAMPAIGN_DATA:
+            _CAMPAIGN_DATA[camp_id]["_ws_connected"] = True
     await handle_vobiz_ws_live(
         websocket,
         camp_id=camp_id,
@@ -456,7 +522,7 @@ async def vobiz_incoming(request: Request):
         wss_base = settings.server_url.rstrip("/")
     if not wss_base:
         wss_base = (settings.vobiz_public_base_url or "").rstrip("/")
-    wss_url = wss_base.replace("https://", "wss://").replace("http://", "ws://") + "/ws/vobiz"
+    wss_url = _build_vobiz_ws_base(wss_base) + "/ws/vobiz"
     camp_id = f"incoming_{role}_from_{from_digits}"
     # Register the inbound leg so the media bridge resolves the correct role
     # (prompt/greeting/voice) instead of defaulting to sales_1, and so the
@@ -483,9 +549,8 @@ async def vobiz_incoming(request: Request):
         or "trycloudflare.dev" in wss_base
         or "cfargotunnel.com" in wss_base
     ):
-        logger.warning(
-            "Incoming call WSS uses a Cloudflare quick-tunnel host ({}…). "
-            "For stable calls set VOBIZ_STREAM_PUBLIC_BASE_URL to the VPS http://IP:PORT.",
+        logger.info(
+            "Incoming call WSS uses a Cloudflare quick tunnel ({}…) — note that quick-tunnel URLs change on container restart.",
             wss_base.split("//")[-1][:48],
         )
 
@@ -652,6 +717,12 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
                 cid = ""
 
     if not rec_url or (not cid and not call_uuid):
+        if "response" in data and not rec_url:
+            logger.debug(
+                "Vobiz recording callback async ack ignored: camp_id={!r} keys={}",
+                cid, list(data)[:8],
+            )
+            return {"ok": True, "ignored": "async_ack"}
         logger.warning(
             "Vobiz recording callback missing fields: has_url={} camp_id={!r} call_uuid={!r} keys={}",
             bool(rec_url), cid, call_uuid, list(data)[:8],
@@ -718,25 +789,6 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
 
     target_dir.mkdir(parents=True, exist_ok=True)
     dest = target_dir / f"{cid}.mp3"
-
-    # Save the canonical Vobiz recording URL directly into DB records
-    try:
-        from core.storage import _get_conn
-        conn = _get_conn()
-        conn.execute(
-            "UPDATE manual_calls SET recording_url = %s WHERE camp_id = %s OR (vobiz_call_uuid != '' AND vobiz_call_uuid = %s)",
-            (rec_url, cid, call_uuid),
-        )
-        conn.execute(
-            "UPDATE incoming_calls SET recording_url = %s WHERE camp_id = %s OR (vobiz_call_uuid != '' AND vobiz_call_uuid = %s)",
-            (rec_url, cid, call_uuid),
-        )
-        conn.execute(
-            "UPDATE leads SET recording_url = %s WHERE (_call_id != '' AND _call_id = %s) OR (_log_id != '' AND _log_id = %s)",
-            (rec_url, call_uuid, cid),
-        )
-    except Exception as _db_rec_err:
-        logger.warning("Failed to update database recording_url: {}", _db_rec_err)
 
     # Vobiz recording URLs require X-Auth-ID and X-Auth-Token headers
     pairs: list[tuple] = []

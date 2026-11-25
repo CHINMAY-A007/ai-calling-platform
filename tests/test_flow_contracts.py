@@ -46,6 +46,7 @@ for p in _candidate_paths:
         sys.path.insert(0, p)
 
 BASE_URL = os.getenv("AICALL_BASE_URL", "http://127.0.0.1:8000")
+AUTH_TOKEN: str = ""
 PASSED: list[str] = []
 FAILED: list[str] = []
 
@@ -65,9 +66,12 @@ def api_request(
     body: Optional[dict[str, Any]] = None,
     headers: Optional[dict[str, str]] = None,
     timeout: float = 10.0,
+    skip_auth: bool = False,
 ) -> tuple[int, Any]:
     url = f"{BASE_URL}{path}"
     req_headers = {"User-Agent": "AICall-Contract-Tester/1.0"}
+    if AUTH_TOKEN and not skip_auth:
+        req_headers["Authorization"] = f"Bearer {AUTH_TOKEN}"
     if headers:
         req_headers.update(headers)
     data_bytes = None
@@ -92,6 +96,87 @@ def api_request(
             return e.code, err_body
     except Exception as exc:
         return 0, str(exc)
+
+
+# ── Suite 0: Authentication & Backend Credential Provisioning ──────────────
+def test_auth_contracts() -> None:
+    global AUTH_TOKEN
+    print("\n--- Suite 0: Authentication & Backend Credential Provisioning ---")
+
+    s_unauth, _ = api_request("/api/tuning?role=sales_1", skip_auth=True)
+    record(
+        "Unauthenticated GET /api/tuning returns 401",
+        s_unauth == 401,
+        f"got status {s_unauth}",
+    )
+
+    s_signup, r_signup = api_request(
+        "/api/auth/signup",
+        method="POST",
+        body={
+            "name": "Blocked User",
+            "email": "blocked@example.com",
+            "password": "Password123!",
+            "company": "Test Co",
+            "accept_terms": True,
+        },
+        skip_auth=True,
+    )
+    record(
+        "POST /api/auth/signup is disabled (403)",
+        s_signup == 403,
+        f"got status {s_signup}: {r_signup}",
+    )
+
+    try:
+        with urllib.request.urlopen(f"{BASE_URL}/signup", timeout=10.0) as resp:
+            final_url = resp.geturl()
+        record(
+            "GET /signup redirects to /login",
+            final_url.rstrip("/").endswith("/login"),
+            f"final URL: {final_url}",
+        )
+    except Exception as exc:
+        record("GET /signup redirects to /login", False, str(exc))
+
+    email = os.getenv("OPERATOR_EMAIL", "admin@aicall.ai").strip().lower()
+    password = os.getenv("OPERATOR_PASSWORD", "AICall@2026")
+
+    s_bad, _ = api_request(
+        "/api/auth/signin",
+        method="POST",
+        body={"email": email, "password": "WrongPassword!999"},
+        skip_auth=True,
+    )
+    record(
+        "POST /api/auth/signin rejects invalid password (401)",
+        s_bad == 401,
+        f"got status {s_bad}",
+    )
+
+    s_ok, r_ok = api_request(
+        "/api/auth/signin",
+        method="POST",
+        body={"email": email, "password": password},
+        skip_auth=True,
+    )
+    token = (r_ok or {}).get("token", "") if isinstance(r_ok, dict) else ""
+    record(
+        "POST /api/auth/signin with backend credentials returns 200 and JWT",
+        s_ok == 200 and bool(token),
+        f"got status {s_ok}: {r_ok}",
+    )
+    if token:
+        AUTH_TOKEN = token
+
+    s_creds, r_creds = api_request("/api/auth/admin/credentials")
+    users = (r_creds or {}).get("users", []) if isinstance(r_creds, dict) else []
+    emails = [u.get("email") for u in users if isinstance(u, dict)]
+    record(
+        "GET /api/auth/admin/credentials returns provisioned users",
+        s_creds == 200 and email in emails,
+        f"got status {s_creds}, emails={emails}",
+    )
 
 
 # ── Suite 1: Dynamic Agent Variables ───────────────────────────────────────
@@ -429,6 +514,7 @@ def main() -> int:
     print("AICall AI Calling Platform: Flow Contracts & Integration Test Suite")
     print("======================================================================")
 
+    test_auth_contracts()
     test_dynamic_agent_variables()
     test_manual_call_contracts()
     test_dashboard_drilldown()

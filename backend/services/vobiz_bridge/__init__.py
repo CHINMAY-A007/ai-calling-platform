@@ -189,7 +189,9 @@ async def make_vobiz_call(
             message = body.get("message") or body.get("error") or body.get("detail") or resp.text
         except Exception:
             message = resp.text
-        err = VobizCallError(resp.status_code, (message or "").strip()[:300])
+        if isinstance(message, (dict, list)):
+            message = json.dumps(message)
+        err = VobizCallError(resp.status_code, str(message or "").strip()[:300])
         if resp.status_code == 403:
             try:
                 from core.outbound_numbers import mark_number_blocked
@@ -282,27 +284,16 @@ def _stream_xml(
     url = _xml_escape((wss_url or "").strip())
     parts = ['<?xml version="1.0" encoding="UTF-8"?>', "<Response>"]
 
-    # <Record> element: compliant telephony cloud recording
-    rec_attrs = []
-    if recording_callback_url:
-        rec_cb = _xml_escape(recording_callback_url)
-        rec_attrs.append(f'action="{rec_cb}" method="POST"')
-    rec_attrs.extend([
-        'recordSession="true"',
-        'redirect="false"',
-        'playBeep="false"',
-        'fileFormat="mp3"',
-        'maxLength="14400"',
-    ])
-    if recording_callback_url:
-        rec_cb = _xml_escape(recording_callback_url)
-        rec_attrs.append(f'callbackUrl="{rec_cb}" callbackMethod="POST"')
-    parts.append(f"<Record {' '.join(rec_attrs)}/>")
+    # NOTE: Do NOT emit <Record action="..."/> before <Stream>.
+    # Vobiz executes <Record>, POSTs to action (which returns JSON, not XML),
+    # and terminates the call with 4010 ("End Of XML Instructions") before
+    # <Stream> is ever reached. Cloud recording is already started via
+    # make_vobiz_call(record=True) and _start_vobiz_call_recording().
 
     # <Stream> connects Vobiz audio to our WebSocket bridge
     stream_attrs = [
         'bidirectional="true"',
-        'audioTrack="both"',
+        'audioTrack="inbound"',
         'keepCallAlive="true"',
         'streamTimeout="7200"',
         'contentType="audio/x-l16;rate=16000"',
@@ -381,7 +372,7 @@ _CONVERSATION_CONTINUITY_DIRECTIVE = (
     "- FOLLOW THE SCRIPT IN ORDER: Advance through the role prompt's numbered steps strictly in sequence - ask the next required question or deliver the next required point, then stop and listen. Never skip ahead and never jump back.\n"
     "- USE KNOWN LEAD DETAILS, NEVER REPEAT: Use the customer/lead details already provided (name, salutation, number, policy/vehicle details, campaign data). Never ask for information you already have and never repeat a question or point already covered.\n"
     "- NEVER REVEAL PRICING: Never state, estimate, guess, or hint at any price, premium, fee, discount amount, or money figure - no rupee amounts, no ranges, no 'approx', no 'around'. If the caller asks about price, say only that the team will share exact customized pricing on the call, and offer to book it. Quoting any number is a critical failure.\n"
-    "- SPEAKING PACE (MANDATORY - SLOW DOWN TO A NORMAL HUMAN PACE): Speak at a calm, measured, natural human pace - about 2 to 2.5 words per second, never faster. Put a clear short pause (about half a second) between sentences and after every idea. Do NOT rush, do NOT speed up, and never run sentences together. A relaxed, clearly-understood rhythm is more important than finishing quickly.\n"
+    "- SPEAKING PACE & HUMAN DELIVERY (MANDATORY): Speak in an entirely natural, lively, human conversational rhythm — about 3.2 to 3.8 words per second, like a real professional woman on a phone call. Use natural vocal pitch variations, warm micro-inflections, and effortless flow. Never sound mechanical, monotone, or like a robot reciting a script. Do NOT insert artificial mechanical pauses or drag out words. Keep your tone engaging, warm, confident, and conversational.\n"
     "- BREVITY: Keep every reply to 1-2 short sentences. Never monologue and never stay silent once the caller has spoken.\n"
     "- CALL CONCLUSION ON 'THANK YOU' / GOODBYE: When the caller says 'thank you', 'thanks', 'bye', 'ok thank you', 'dhanyavaad', 'shukriya', or indicates they are concluding the call, warmly acknowledge it in ONE short sentence (e.g. 'You are most welcome! Have a wonderful day ahead, goodbye.') and conclude the call immediately. Do NOT ask any new questions or introduce new topics.\n"
 )
@@ -753,7 +744,6 @@ async def _run_gemini_live(
                         "responseModalities": ["AUDIO"],
                         "speechConfig": {
                             "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}},
-                            "languageCode": "en-IN",
                         },
                     },
                     "tools": [
@@ -764,7 +754,7 @@ async def _run_gemini_live(
                                     "description": (
                                         "Hang up and disconnect the phone call immediately. "
                                         "Call this function whenever the conversation concludes, "
-                                        "when saying goodbye or wishing the caller a good day (e.g. 'જી ચોક્કસ, તમારો આભાર. આપનો દિવસ શુભ રહે' / 'તમારો દિવસ શુભ રહે' / 'Have a good day'), "
+                                        "when saying goodbye or wishing the caller a good day, "
                                         "when the caller says thank you and you reply with your final thank you / goodbye, "
                                         "or after booking the executive call or scheduling a callback."
                                     ),
@@ -785,10 +775,10 @@ async def _run_gemini_live(
                         "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
                         "automaticActivityDetection": {
                             "disabled": False,
-                            "prefixPaddingMs": int(getattr(settings, "gemini_live_vad_prefix_padding_ms", 30) or 30),
-                            "silenceDurationMs": min(int(getattr(settings, "gemini_live_vad_silence_duration_ms", 400) or 400), 250),
-                            "startOfSpeechSensitivity": (getattr(settings, "gemini_live_start_sensitivity", "") or "START_SENSITIVITY_LOW").strip(),
-                            "endOfSpeechSensitivity": (getattr(settings, "gemini_live_end_sensitivity", "") or "END_SENSITIVITY_LOW").strip(),
+                            "prefixPaddingMs": int(getattr(settings, "gemini_live_vad_prefix_padding_ms", 20) or 20),
+                            "silenceDurationMs": min(int(getattr(settings, "gemini_live_vad_silence_duration_ms", 200) or 200), 250),
+                            "startOfSpeechSensitivity": (getattr(settings, "gemini_live_start_sensitivity", "") or "START_SENSITIVITY_HIGH").strip(),
+                            "endOfSpeechSensitivity": (getattr(settings, "gemini_live_end_sensitivity", "") or "END_SENSITIVITY_HIGH").strip(),
                         },
                     },
                     # Both transcription configs MUST be present in the setup,
@@ -803,23 +793,29 @@ async def _run_gemini_live(
                                 "text": (
                                     "[CRITICAL MANDATORY TOOL CALLING DIRECTIVE — END_CALL TOOL]:\n"
                                     "- You are equipped with an active function tool: `end_call`.\n"
-                                    "- WHEN TO CALL `end_call`: Whenever you deliver your final goodbye / closing phrase (e.g., 'હું તમને હવે અમારા Insurance Executive સાથે વાત કરવા માટે call book કરું છું... તમારો દિવસ શુભ રહે' or 'જી ચોક્કસ, તમારો આભાર. આપનો દિવસ શુભ રહે' or 'Have a good day' / 'Thank you'), or when the caller says 'Thank you' / 'Bye' and you give your polite final response, YOU MUST IMMEDIATELY CALL THE `end_call` TOOL to terminate the call.\n"
+                                    "- WHEN TO CALL `end_call`: Whenever you deliver your final goodbye / closing phrase (e.g., 'Have a wonderful day ahead, goodbye' / 'ಧನ್ಯವಾದಗಳು ಸರ್, ನಿಮ್ಮ ದಿನ ಶುಭವಾಗಿರಲಿ' / 'നന്ദി സാർ, നല്ലൊരു ദിവസം ആശംസിക്കുന്നു' / 'જી ચોક્કસ, તમારો આભાર. આપનો દિવસ શુભ રહે'), or when the caller says 'Thank you' / 'Bye' and you give your polite final response, YOU MUST IMMEDIATELY CALL THE `end_call` TOOL to terminate the call.\n"
                                     "- Never leave the call hanging or keep the line open after saying goodbye. Always execute `end_call`.\n"
                                     "- ANTI-REPETITION (MANDATORY): NEVER repeat a sentence, phrase, or idea you have already spoken in this call. Once you have delivered your closing/goodbye line, immediately call `end_call` and then STOP speaking. Do NOT say the closing again, and do NOT add any further sentence even if the caller replies 'Thank you', 'Yeah', or 'Bye'. Repeating a closing sentence is a critical failure.\n\n"
                                     "[CRITICAL OUTBOUND CALL DIRECTIVE — NEVER ASK 'WHO IS THIS?']:\n"
                                     "- YOU INITIATED THIS OUTBOUND CALL: You called the customer. You already know who they are. NEVER say 'Hello, who is this?' or ask who is calling.\n"
-                                    "- IF CALLER SAYS THEY ARE BUSY / CAN YOU CALL LATER: Immediately follow the Callback handling in the prompt in Gujarati ('ચોક્કસ સર/મેડમ, હું તમારા માટે Callback schedule કરી દઉં છું...'). Never act confused.\n\n"
+                                    "- IF CALLER SAYS THEY ARE BUSY / CAN YOU CALL LATER: Immediately offer to schedule a callback politely in the caller's language ('Sure sir, I will schedule a callback for you...', 'ಖಂಡಿತ ಸರ್, ನಾನು ಕಾಲ್ ಬ್ಯಾಕ್ ಶೆಡ್ಯೂಲ್ ಮಾಡುತ್ತೇನೆ', 'തീർച്ചയായും സാർ, ഞാൻ കോൾ ബാക്ക് ഷെഡ്യൂൾ ചെയ്യാം'). Never act confused.\n\n"
+                                    "[CRITICAL MULTILINGUAL FLUENCY — KANNADA, MALAYALAM & INDIAN LANGUAGES]:\n"
+                                    "- COMPLETE FLUENCY: You are completely fluent in Kannada (ಕನ್ನಡ), Malayalam (മലയാളം), Hindi, English, and other Indian languages.\n"
+                                    "- INSTANT LANGUAGE ADAPTATION: The moment the caller speaks to you in Kannada, reply immediately in polite, natural spoken Kannada. When the caller speaks in Malayalam, reply immediately in polite, natural spoken Malayalam. Never speak English or Hindi back if the caller is speaking Kannada or Malayalam.\n"
+                                    "- NEVER REFUSE REGIONAL LANGUAGES: Absolutely NEVER say 'I cannot speak Kannada/Malayalam' or 'I only understand Hindi/English'. Switching to the caller's language is mandatory.\n\n"
                                     "[CRITICAL ACOUSTIC & VOCAL DIRECTIVE — MANDATORY AUTHENTIC INDIAN ACCENT]:\n"
-                                    "- ABSOLUTE ACCENT MANDATE: You MUST speak with a distinct, unmistakable, 100% AUTHENTIC INDIAN ACCENT at all times. Whatever language you speak (English, Bengali, Hindi, Hinglish, etc.), your accent MUST be authentically INDIAN. Zero American, British, or Western accent.\n"
+                                    "- ABSOLUTE ACCENT MANDATE: You MUST speak with a distinct, unmistakable, 100% AUTHENTIC INDIAN ACCENT at all times. Whatever language you speak (English, Kannada, Malayalam, Hindi, Bengali, etc.), your accent MUST be authentically INDIAN. Zero American, British, or Western accent.\n"
                                     "- NEVER USE WESTERN / AMERICAN ACCENT: Under NO circumstance should you EVER sound American, Western, or foreign. You are an Indian female sales professional living and working in India. Never sound like an American or Western speaker.\n"
                                     "- ACCENT SPECIFICS BY LANGUAGE:\n"
                                     "  * IN ENGLISH: You MUST speak with an authentic, natural INDIAN ENGLISH ACCENT (natural Indian cadence, syllable-timed rhythm, crisp Indian pronunciation of consonants, melodic pitch contour, and natural Indian warmth). Never use American drawls, American rhoticity, or Western intonation.\n"
+                                    "  * IN KANNADA: You MUST speak with authentic, natural spoken Kannada (Bengaluru/Karnataka natural conversational intonation and clear Kannada pronunciation).\n"
+                                    "  * IN MALAYALAM: You MUST speak with authentic, natural spoken Malayalam (Kerala conversational intonation and clear Malayalam pronunciation).\n"
                                     "  * IN BENGALI: You MUST speak with an authentic INDIAN BENGALI ACCENT (Kolkata / West Bengal dialect, rhythm, and sweetness).\n"
                                     "  * IN HINDI: You MUST speak with an authentic INDIAN HINDI ACCENT.\n"
                                     "- STRICT PROHIBITION OF AMERICAN SLANG & IDIOMS:\n"
                                     "  * NEVER use American slang, colloquialisms, or filler like 'No worries', 'Hi friend', 'Cool', 'Awesome', 'Kinda', 'Wanna', 'Gotta', 'You know?', 'Gonna'.\n"
                                     "  * ALWAYS use polite, natural Indian professional phrasing ('Yes sir', 'Right sir', 'Sure definitely', 'Certainly', 'Understood', 'Please tell me').\n"
-                                    "- ZERO ROBOTIC READING: Absolutely DO NOT recite, read from a script, or sound mechanical. Infuse every single phrase with natural human vocal inflections, subtle breathing rhythm, and realistic pauses.\n"
+                                    "- ZERO ROBOTIC READING: Absolutely DO NOT recite, read from a script, or sound mechanical. Infuse every single phrase with natural human vocal inflections, subtle breathing rhythm, and realistic conversational flow.\n"
                                     "- CONVERSATIONAL PACING: Keep your responses natural, punchy, and conversational (1 to 2 short sentences per turn). Leave room for the customer to respond. Do not recite long monologues.\n"
                                     "- PRONUNCIATION: Pronounce Indian names, companies, places, and currency ('Lakhs', 'Crores', 'Rupees') with natural Indian phonetics.\n\n"
                                     + system_text
@@ -1138,18 +1134,18 @@ async def _run_gemini_live(
 
                 hybrid_enabled = bool(getattr(settings, "gemini_live_hybrid_vad_enabled", True))
                 # Fast endpointing: finalize the caller's turn as soon as they
-                # stop. Capped low so the reply starts with minimal delay.
+                # stop. 200 ms silence gives rapid turn turnaround without cutting mid-word.
                 hybrid_end_ms = min(
-                    max(int(getattr(settings, "gemini_live_hybrid_end_silence_ms", 300) or 300), 50), 120
+                    max(int(getattr(settings, "gemini_live_hybrid_end_silence_ms", 200) or 200), 50), 300
                 )
                 ENERGY_RMS = max(
-                    float(getattr(settings, "gemini_live_hybrid_energy_threshold", 600) or 600), 50.0
+                    float(getattr(settings, "gemini_live_hybrid_energy_threshold", 200) or 200), 50.0
                 )  # int16 RMS threshold: room noise << this < speech
-                # Short/quiet acknowledgements ("ha"/"hu"/"हां"/"bolo") arrive
+                # Short/quiet acknowledgements ("ha"/"hu"/"ಹೌದು"/"ശരി") arrive
                 # attenuated by the soft noise gate; a lower secondary threshold
                 # still lets them arm so the turn finalizes and the model replies.
-                SOFT_ENERGY_RMS = max(ENERGY_RMS * 0.10, 60.0)
-                ARM_CHUNKS = 2              # ~80 ms sustained energy required to arm speech
+                SOFT_ENERGY_RMS = max(ENERGY_RMS * 0.40, 75.0)
+                ARM_CHUNKS = 1              # ~40 ms sustained energy required to arm speech
                 AGENT_ECHO_GUARD_S = 0.12   # gate stays blind this long after agent audio stops
                 speaking = False
                 silence_ms = 0.0
@@ -1238,6 +1234,7 @@ async def _run_gemini_live(
                                 )
                                 speaking = False
                                 silence_ms = 0.0
+                                arm_run = 0
                     except Exception as _vad_exc:
                         logger.debug("Hybrid VAD gate error (non-fatal): {}", _vad_exc)
 
@@ -1506,12 +1503,12 @@ async def handle_vobiz_ws_live(
     # Background chatter is rejected by an absolute RMS floor plus a modest
     # dominance margin over the rolling background level.
     bargein_run = 0
-    bargein_run_frames = max(1, int(getattr(settings, "gemini_live_bargein_run_frames", 3)))
-    bargein_min_rms = float(getattr(settings, "gemini_live_bargein_min_rms", 450.0))
+    bargein_run_frames = max(1, int(getattr(settings, "gemini_live_bargein_run_frames", 5)))
+    bargein_min_rms = float(getattr(settings, "gemini_live_bargein_min_rms", 550.0))
     bargein_min_snr = float(getattr(settings, "gemini_live_bargein_min_snr", 2.2))
     bargein_dominance_ratio = float(getattr(settings, "gemini_live_bargein_dominance_ratio", 1.8))
     _bg_levels: deque = deque(maxlen=max(8, int(getattr(settings, "gemini_live_bargein_floor_window", 50))))
-    pre_bargein_buffer: deque = deque(maxlen=4)
+    pre_bargein_buffer: deque = deque(maxlen=30)  # ~600 ms buffer preserves overlapping opening words ("Yes", "Haan", "Haudu")
     in_q: asyncio.Queue = asyncio.Queue(maxsize=400)
     out_q: asyncio.Queue = asyncio.Queue(maxsize=400)
     # Live audio-quality metrics for this call: packet gaps on the Vobiz leg,
@@ -1724,10 +1721,18 @@ async def handle_vobiz_ws_live(
 
     silence_task = asyncio.create_task(silence_monitor())
 
+    _playout_deadline = {"ts": 0.0, "burst_count": 0}
+
     async def play_audio(pcm: bytes, rate: int):
         if not stream_id or not pcm:
             return
         chunk_bytes = int(rate * 2 * 0.04)  # 40 ms frames
+        now = time.monotonic()
+        # Start of a turn or after silence gap > 150ms: reset deadline & burst 2 frames (80ms)
+        # to pre-seed Vobiz jitter buffer, preventing voice breaking/dropouts
+        if now - _playout_deadline["ts"] > 0.150:
+            _playout_deadline["ts"] = now
+            _playout_deadline["burst_count"] = 2
         for i in range(0, len(pcm), chunk_bytes):
             if stop_evt.is_set() or interrupted_evt.is_set():
                 break
@@ -1747,7 +1752,15 @@ async def handle_vobiz_ws_live(
                     }
                 )
             )
-            await asyncio.sleep(0.038)
+            if _playout_deadline["burst_count"] > 0:
+                _playout_deadline["burst_count"] -= 1
+                continue
+            _playout_deadline["ts"] += 0.040
+            sleep_dur = _playout_deadline["ts"] - time.monotonic()
+            if sleep_dur > 0.001:
+                await asyncio.sleep(sleep_dur)
+            elif sleep_dur < -0.120:
+                _playout_deadline["ts"] = time.monotonic()
     # Wall-clock origin of the recording timeline. caller_pcm grows in real
     # time (Vobiz streams silence frames too), but agent audio arrives in
     # bursts. Before appending agent PCM we zero-pad agent_pcm up to the
@@ -1800,7 +1813,7 @@ async def handle_vobiz_ws_live(
     _pb_state = {"raw": b"", "tail": b""}
 
     async def play_opening_pcm_stream(pcm_raw: bytes, raw_sr: int):
-        nonlocal playing
+        nonlocal playing, caller_gate_until
         if not stream_id or not pcm_raw:
             return
         pcm16k, _ = pcm_resample(pcm_raw, int(raw_sr or 24000), 16000)
@@ -1810,6 +1823,8 @@ async def handle_vobiz_ws_live(
         interrupted_evt.clear()
         logger.info("Starting paced opening greeting streaming ({} bytes, sr=16000)", len(pcm16k))
         try:
+            next_deadline = time.monotonic()
+            burst_count = 2
             for i in range(0, len(pcm16k), chunk_bytes):
                 if stop_evt.is_set() or interrupted_evt.is_set():
                     logger.info("Opening greeting play stopped (call ended/interrupted)")
@@ -1832,7 +1847,15 @@ async def handle_vobiz_ws_live(
                         }
                     )
                 )
-                await asyncio.sleep(0.038)  # realtime pacing — faster sends get dropped by Vobiz
+                if burst_count > 0:
+                    burst_count -= 1
+                    continue
+                next_deadline += 0.040
+                sleep_dur = next_deadline - time.monotonic()
+                if sleep_dur > 0.001:
+                    await asyncio.sleep(sleep_dur)
+                elif sleep_dur < -0.120:
+                    next_deadline = time.monotonic()
         except asyncio.CancelledError:
             logger.info("Opening greeting task cancelled")
         except Exception as exc:
@@ -1841,7 +1864,11 @@ async def handle_vobiz_ws_live(
             playing = False
             ai_speaking_state["is_speaking"] = False
             ai_speaking_state["last_spoke_ts"] = time.monotonic()
-            logger.info("Finished paced opening greeting streaming")
+            # Immediately ungate caller mic so their reply enters Gemini Live without dead air
+            caller_gate_until = 0.0
+            first_turn_gate["active"] = False
+            _lat["fwd_first"] = 0.0
+            logger.info("Finished paced opening greeting streaming, released caller gate")
 
     async def playback_loop():
         nonlocal playing
@@ -2163,17 +2190,30 @@ async def handle_vobiz_ws_live(
                     bargein_run += 1
                 else:
                     bargein_run = max(0, bargein_run - 1)
-                confirmed_voice = (
-                    is_voice and bargein_run >= bargein_run_frames
-                    and voice_snr >= bargein_min_snr
-                    and voice_rms >= bargein_min_rms
-                    and dominant
-                )
+
                 greeting_active = (
                     (greeting_task and not greeting_task.done())
                     or time.monotonic() < caller_gate_until
                     or first_turn_gate["active"]
                 )
+
+                if greeting_active:
+                    # Protect pre-recorded introductory greeting (4.8s):
+                    # Never allow line static, breathing, or phone-to-ear rustle to abort Priya's greeting.
+                    # Only loud, sustained intentional speech (>=400 ms, RMS >= 1200) can interrupt the greeting.
+                    confirmed_voice = (
+                        is_voice and bargein_run >= 20
+                        and voice_snr >= 3.0
+                        and voice_rms >= 1200.0
+                        and dominant
+                    )
+                else:
+                    confirmed_voice = (
+                        is_voice and bargein_run >= bargein_run_frames
+                        and voice_snr >= bargein_min_snr
+                        and voice_rms >= bargein_min_rms
+                        and dominant
+                    )
                 barged_in = False
 
                 # Goodbye/end_call already delivered: a new, clear caller
@@ -2219,7 +2259,7 @@ async def handle_vobiz_ws_live(
                     first_turn_gate["active"] = False
 
                     # Flush buffered pre-bargein frames into in_q so Gemini receives opening syllables without truncation
-                    while len(pre_bargein_buffer) > 1:
+                    while pre_bargein_buffer:
                         buffered_pcm = pre_bargein_buffer.popleft()
                         try:
                             in_q.put_nowait(buffered_pcm)
@@ -2227,7 +2267,15 @@ async def handle_vobiz_ws_live(
                             break
                     pre_bargein_buffer.clear()
                 else:
-                    pre_bargein_buffer.clear()
+                    # AI is not speaking (listening turn or greeting just finished)
+                    # Flush any buffered caller frames from the tail of AI speech so immediate replies are never lost!
+                    if pre_bargein_buffer:
+                        while pre_bargein_buffer:
+                            buffered_pcm = pre_bargein_buffer.popleft()
+                            try:
+                                in_q.put_nowait(buffered_pcm)
+                            except Exception:
+                                break
 
                 # Case 3: AI is listening to caller
                 if is_voice:

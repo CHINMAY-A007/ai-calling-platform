@@ -34,6 +34,16 @@ async def lifespan(app: FastAPI):
     init_db(data_dir)
     init_state()
 
+    # Sync backend-provisioned operator credentials (.env & credentials.json) into Postgres.
+    try:
+        from core.tenant_store import sync_backend_credentials_on_startup
+
+        synced_users = sync_backend_credentials_on_startup()
+        if synced_users:
+            logger.info("Synced {} backend operator credential(s) into tenant_users", synced_users)
+    except Exception as exc:
+        logger.warning("Backend credential startup sync skipped: {}", exc)
+
     # Per-role sandbox: refresh packaged prompt/RAG and coerce cross-role greetings.
     try:
         from core.role_sandbox import sync_all_role_sandboxes_on_startup
@@ -46,6 +56,15 @@ async def lifespan(app: FastAPI):
         logger.warning("GEMINI_API_KEY not set — AI will fail")
     if not settings.vobiz_public_base_url:
         logger.warning("VOBIZ_PUBLIC_BASE_URL not set — Vobiz cannot reach this host")
+
+    # Pre-warm audio/DSP modules so the very first Vobiz WebSocket connection
+    # never blocks the event loop on cold imports during handshake.
+    try:
+        import numpy  # noqa: F401
+        from services.vobiz_bridge.audio import pcm_resample  # noqa: F401
+        from services.vobiz_bridge.noise_filter import TelecomNoiseFilter  # noqa: F401
+    except Exception as exc:
+        logger.debug("Audio module pre-warm skipped: {}", exc)
 
     # Proactive health probe: verify the Gemini Live key/credits at startup and
     # surface billing/auth problems as console notifications (deduped).

@@ -7,7 +7,7 @@ import re
 
 _ROLE_FALLBACK_GREETINGS = {
     "sales_1": (
-        "Hi, this is Priya from AICall. Is it the right time to speak?"
+        "Namaste, this is Priya calling from the Civic Citizen Outreach. Is it a good time to speak?"
     ),
     "sales_2": (
         "Hi, this is Priya from AICall. Is it the right time to speak?"

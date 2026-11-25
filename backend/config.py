@@ -15,10 +15,11 @@ REPO_ROOT = _REPO_ROOT
 FRONTEND_DIR = REPO_ROOT / "frontend"
 
 # Local dev often keeps secrets in repo-root `.env` while running `uvicorn` from `backend/`.
-# Repo fills defaults; `backend/.env` overrides when both define the same key.
+# Explicit process environment variables (e.g. Docker env_file `.env.production` or shell overrides)
+# always take precedence; `backend/.env` then repo-root `.env` fill only unset keys.
+load_dotenv(_BACKEND_DIR / ".env", override=False)
 load_dotenv(_REPO_ROOT / ".env", override=False)
-load_dotenv(_BACKEND_DIR / ".env", override=True)
-load_dotenv(override=True)
+load_dotenv(override=False)
 
 
 def _b(name: str, default: bool = False) -> bool:

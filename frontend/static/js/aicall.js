@@ -114,7 +114,9 @@
         : (options.body ? JSON.stringify(options.body) : undefined)
     }).then(function (r) {
       if (r.status === 401 && !state.authDisabled) {
-        window.location.href = '/signin';
+        localStorage.removeItem('aicall_token');
+        state.token = '';
+        window.location.href = '/login';
         throw new Error('signed out');
       }
       return r.json().catch(function () { return {}; }).then(function (data) {
@@ -277,7 +279,7 @@
     if (state.authDisabled) { toast('Open access mode, there is no session to end', 'info'); return; }
     localStorage.removeItem('aicall_token');
     state.token = '';
-    window.location.href = '/signin';
+    window.location.href = '/login';
   }
 
   // ── router ───────────────────────────────────────────────────────────────
@@ -5186,9 +5188,12 @@
 
   // ── boot ─────────────────────────────────────────────────────────────────
   function boot() {
+    var appRoot = document.querySelector('.app');
+    if (appRoot) appRoot.style.visibility = 'hidden';
     bindShell();
     var start = (window.location.hash || '#dashboard').slice(1);
     api('/api/tenant').then(function (t) {
+      if (appRoot) appRoot.style.visibility = '';
       state.tenant = t;
       state.authDisabled = !t.auth_required;
       renderShell();
@@ -5197,6 +5202,7 @@
       go(start);
     }).catch(function (err) {
       if (String(err.message).indexOf('signed out') >= 0) return;
+      if (appRoot) appRoot.style.visibility = '';
       el('page-body').innerHTML = '<div class="card">' + emptyState('Could not load the console', String(err.message || err), null, null, 'warn') + '</div>';
     });
   }

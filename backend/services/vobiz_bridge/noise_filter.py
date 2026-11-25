@@ -55,32 +55,63 @@ class TelecomNoiseFilter:
     def __init__(self, sample_rate: int = 16000):
         self.fs = sample_rate
 
-        # 4th-order Butterworth Bandpass filter (280 Hz to 3400 Hz)
-        # Strips car engine drone, driving hum, fan turbulence, and high hiss.
+        # Bandpass filter (120 Hz to 3600 Hz): preserves warm fundamental vocal
+        # energy (120-280 Hz) while stripping sub-120 Hz rumble and >3600 Hz hiss.
         if _HAVE_SCIPY:
-            self.sos = signal.butter(4, [280.0, 3400.0], btype="bandpass", fs=self.fs, output="sos")
+            self.sos = signal.butter(4, [120.0, 3600.0], btype="bandpass", fs=self.fs, output="sos")
             self.zi = signal.sosfilt_zi(self.sos)
             self._use_scipy = True
         else:
             self._use_scipy = False
-            # Cascade two 2nd-order highpass + two 2nd-order lowpass biquads
-            self.biquads = []
-            for fc, q, is_hp in [(280.0, 0.707, True), (280.0, 0.707, True), (3400.0, 0.707, False), (3400.0, 0.707, False)]:
-                w0 = 2.0 * math.pi * fc / self.fs
-                alpha = math.sin(w0) / (2.0 * q)
-                cos_w0 = math.cos(w0)
-                if is_hp:
-                    b = [(1.0 + cos_w0) / 2.0, -(1.0 + cos_w0), (1.0 + cos_w0) / 2.0]
-                else:
-                    b = [(1.0 - cos_w0) / 2.0, (1.0 - cos_w0), (1.0 - cos_w0) / 2.0]
-                a = [1.0 + alpha, -2.0 * cos_w0, 1.0 - alpha]
-                self.biquads.append(PureNumPyBiquad(b, a))
+            self._fft_masks: dict[int, np.ndarray] = {}
+            self._fft_tail = np.zeros(128, dtype=np.float32)
 
         # Dynamic noise floor tracker (estimates stationary fan/car noise)
-        self.noise_floor = 300.0
+        self.noise_floor = 120.0
         self.speech_hangover = 0
-        self.gate_gain = 0.05
+        self.gate_gain = 0.06
         self.voice_run = 0
+
+    def _get_fft_bandpass_mask(self, n_fft: int) -> np.ndarray:
+        """Return cached raised-cosine 120-3600 Hz bandpass mask for ``n_fft``."""
+        mask = self._fft_masks.get(n_fft)
+        if mask is not None:
+            return mask
+        freqs = np.fft.rfftfreq(n_fft, d=1.0 / float(self.fs))
+        mask = np.ones_like(freqs, dtype=np.float32)
+
+        # High-pass raised-cosine taper: 0 at <=80 Hz -> 1 at >=160 Hz (centered at 120 Hz)
+        hp_lo, hp_hi = 80.0, 160.0
+        mask[freqs <= hp_lo] = 0.0
+        hp_trans = (freqs > hp_lo) & (freqs < hp_hi)
+        if np.any(hp_trans):
+            t = (freqs[hp_trans] - hp_lo) / (hp_hi - hp_lo)
+            mask[hp_trans] = 0.5 * (1.0 - np.cos(math.pi * t))
+
+        # Low-pass raised-cosine taper: 1 at <=3400 Hz -> 0 at >=3800 Hz (centered at 3600 Hz)
+        lp_lo, lp_hi = 3400.0, 3800.0
+        mask[freqs >= lp_hi] = 0.0
+        lp_trans = (freqs > lp_lo) & (freqs < lp_hi)
+        if np.any(lp_trans):
+            t = (freqs[lp_trans] - lp_lo) / (lp_hi - lp_lo)
+            mask[lp_trans] = 0.5 * (1.0 + np.cos(math.pi * t))
+
+        self._fft_masks[n_fft] = mask
+        return mask
+
+    def _fft_bandpass(self, samples: np.ndarray) -> np.ndarray:
+        """Vectorized overlap-save FFT bandpass filtering (<0.1 ms per frame)."""
+        n = len(samples)
+        tail = self._fft_tail
+        x_hist = np.concatenate((tail, samples))
+        pad_r = min(n, 64)
+        right = samples[::-1][:pad_r] if pad_r > 0 else np.empty(0, dtype=np.float32)
+        x_pad = np.concatenate((x_hist, right))
+        n_fft = len(x_pad)
+        mask = self._get_fft_bandpass_mask(n_fft)
+        y_pad = np.fft.irfft(np.fft.rfft(x_pad, n=n_fft) * mask, n=n_fft)
+        self._fft_tail = x_hist[-len(tail):].copy()
+        return y_pad[len(tail) : len(tail) + n].astype(np.float32, copy=False)
 
     def process_frame(self, pcm_bytes: bytes) -> Tuple[bytes, bool, float, float]:
         """Process incoming 16 kHz PCM16 frame.
@@ -96,64 +127,43 @@ class TelecomNoiseFilter:
         if n == 0:
             return pcm_bytes, False, 0.0, 0.0
 
-        # Step 1: Bandpass filter (eliminates fan rumble < 280 Hz & hiss > 3400 Hz)
+        # Step 1: Bandpass filter (120-3600 Hz, vectorized — never blocks event loop)
         if self._use_scipy:
             filtered, self.zi = signal.sosfilt(self.sos, samples, zi=self.zi)
         else:
-            filtered = samples
-            for bq in self.biquads:
-                filtered = bq.process(filtered)
+            filtered = self._fft_bandpass(samples)
 
         # Step 2: Energy calculation on voice-band filtered signal
         rms = float(np.sqrt(np.mean(filtered ** 2)))
         peak = float(np.max(np.abs(filtered)))
         crest = (peak / (rms + 1e-4)) if rms > 0 else 0.0
-        # Broadband (pre-bandpass) energy: short, low-frequency acknowledgements
-        # ("ha"/"hu"/"hmm") lose most energy to the 280 Hz high-pass, so keep the
-        # raw level to decide whether a short utterance must still be heard.
         rms_raw = float(np.sqrt(np.mean(samples ** 2)))
 
         # Step 3: Adaptive noise floor tracker
-        # Stationary noise (fans, engine drone) changes slowly; human speech has dynamic bursts.
         if rms < self.noise_floor * 1.5:
-            # Steady ambient noise -> track noise floor
             self.noise_floor = 0.96 * self.noise_floor + 0.04 * max(rms, 40.0)
         elif rms < self.noise_floor:
             self.noise_floor = 0.90 * self.noise_floor + 0.10 * max(rms, 40.0)
         else:
-            # Energy is high -> could be speech. Slowly creep noise floor up if sustained over seconds
             self.noise_floor = 0.998 * self.noise_floor + 0.002 * max(rms, 40.0)
 
-        # Step 4: Signal-to-Noise Ratio (SNR) above background fan/car noise
+        # Step 4: Signal-to-Noise Ratio (SNR) above ambient noise floor
         snr = rms / (self.noise_floor + 1e-4)
 
-        # Step 5: High-Precision Human Proximity Voice Activity Isolation
-        # Telecom phone audio proximity effect:
-        # The primary user's mouth is 1-3 cm from the microphone.
-        # Primary user speech exhibits:
-        #   - Substantial in-band acoustic energy: rms >= 400.0
-        #   - Distinct proximity SNR above ambient noise floor: snr >= 2.2
-        #   - Sharp vocal articulation dynamics / plosives: crest >= 1.8
-        # External background voices (colleagues in room, TV in background, street vendors, vehicle passengers)
-        # arrive with lower energy (rms < 400), higher diffusion, lower crest factor (< 1.8), and low SNR (< 2.2).
-        # Any signal failing these proximity thresholds is rejected as external background chatter or noise.
-        is_proximity_voice = (rms >= 400.0) and (snr >= 2.2) and (crest >= 1.8)
+        # Step 5: Responsive Human Voice Activity Isolation
+        # Responsive to soft immediate post-greeting replies ("Yes", "Hello", "Haan", "Haudu")
+        is_proximity_voice = ((rms >= 160.0 or rms_raw >= 200.0) and (snr >= 1.5) and (crest >= 1.25))
 
         if is_proximity_voice:
             self.voice_run += 1
         else:
             self.voice_run = max(0, self.voice_run - 1)
 
-        # Confirmed primary user voice when sustained for at least 2 frames (~40-80 ms)
-        # or a very clear vocal burst (snr >= 3.2 and rms >= 600.0 and crest >= 1.8)
-        is_voice = is_proximity_voice and ((self.voice_run >= 2) or (snr >= 3.2 and rms >= 600.0))
+        is_voice = is_proximity_voice and ((self.voice_run >= 1) or (snr >= 2.2 and rms >= 260.0))
 
-        # Step 6: Active Noise Cancellation Gate with Syllable Hangover
-        # When primary user is speaking: pass clean bandpass-filtered audio with ~160ms hangover (4 frames)
-        # to protect trailing consonants and soft syllable tails.
-        # When primary user is silent (ambient noise, vehicle drone, AC/fans, external background chatter):
-        # gate to pure digital silence (b"\x00" * len(pcm_bytes)).
-        # This completely stops external chatter and environmental noise from reaching Gemini Live or triggering false barge-in.
+        # Step 6: Soft -24 dB Noise Attenuation with Syllable Hangover
+        # Never output hard digital zeroes during silence so Gemini Live's native
+        # VAD receives a continuous acoustic floor with zero dropouts.
         if is_voice:
             self.speech_hangover = 4  # ~160 ms hangover to protect syllable tails
             out_samples = np.clip(filtered, -32767.0, 32767.0).astype(np.int16)
@@ -163,5 +173,5 @@ class TelecomNoiseFilter:
             out_samples = np.clip(filtered, -32767.0, 32767.0).astype(np.int16)
             return out_samples.tobytes(), True, rms, snr
         else:
-            # External voices / steady ambient noise gated to pure digital silence
-            return (b"\x00" * len(pcm_bytes)), False, rms, snr
+            attenuated = np.clip(filtered * 0.06, -32767.0, 32767.0).astype(np.int16)
+            return attenuated.tobytes(), False, rms, snr

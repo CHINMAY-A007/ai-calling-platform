@@ -445,6 +445,72 @@ def main() -> int:
         $$;
         """
     )
+    cur.execute(
+        """
+        CREATE OR REPLACE FUNCTION public.aicall_upsert_user(
+            p_tenant_id text, p_name text, p_email text, p_password_hash text, p_role text
+        )
+        RETURNS TABLE (user_id integer, tenant_id text, email text, role text)
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = public
+        AS $$
+        #variable_conflict use_column
+        DECLARE
+            v_tid text;
+        BEGIN
+            v_tid := coalesce(nullif(p_tenant_id, ''), public.aicall_first_tenant());
+            IF v_tid IS NULL OR v_tid = '' THEN
+                RAISE EXCEPTION 'No tenant exists';
+            END IF;
+            RETURN QUERY
+            INSERT INTO public.tenant_users (tenant_id, name, email, password_hash, role)
+            VALUES (
+                v_tid,
+                coalesce(nullif(p_name, ''), 'Operator'),
+                lower(p_email),
+                p_password_hash,
+                coalesce(nullif(p_role, ''), 'sales_1')
+            )
+            ON CONFLICT (email) DO UPDATE
+               SET password_hash = EXCLUDED.password_hash,
+                   name = coalesce(nullif(EXCLUDED.name, ''), public.tenant_users.name),
+                   role = coalesce(nullif(EXCLUDED.role, ''), public.tenant_users.role),
+                   tenant_id = EXCLUDED.tenant_id
+            RETURNING id, public.tenant_users.tenant_id, public.tenant_users.email, public.tenant_users.role;
+        END;
+        $$;
+        """
+    )
+    cur.execute(
+        """
+        CREATE OR REPLACE FUNCTION public.aicall_list_users()
+        RETURNS TABLE (user_id integer, tenant_id text, name text, email text, role text, created_at text, last_login_at text)
+        LANGUAGE sql
+        SECURITY DEFINER
+        SET search_path = public
+        AS $$
+            SELECT id, tenant_id, name, email, role, created_at, last_login_at
+            FROM public.tenant_users
+            ORDER BY id ASC
+        $$;
+        """
+    )
+    cur.execute(
+        """
+        CREATE OR REPLACE FUNCTION public.aicall_delete_user(p_email text)
+        RETURNS boolean
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = public
+        AS $$
+        BEGIN
+            DELETE FROM public.tenant_users WHERE email = lower(p_email);
+            RETURN FOUND;
+        END;
+        $$;
+        """
+    )
     if not _managed:
         pass  # grants below require the separate app role
     for fn, args in {
@@ -455,6 +521,9 @@ def main() -> int:
         "aicall_consume_reset": "(text)",
         "aicall_set_password": "(text,text)",
         "aicall_touch_login": "(integer)",
+        "aicall_upsert_user": "(text,text,text,text,text)",
+        "aicall_list_users": "",
+        "aicall_delete_user": "(text)",
     }.items():
         if _managed:
             continue

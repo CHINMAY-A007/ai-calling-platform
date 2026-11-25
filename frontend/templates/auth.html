@@ -4,9 +4,48 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1D4ED8">
-<title>AICall | AI Voice Agent</title>
+<title>Sign in | AICall AI Voice Agent</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/css/aicall.css">
+<link rel="stylesheet" href="/static/css/aicall.css?v=20261123_v1">
+<style>
+  .password-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .password-wrap .input {
+    width: 100%;
+    padding-right: 44px;
+  }
+  .password-toggle {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: transparent;
+    border: none;
+    color: var(--muted, #526074);
+    cursor: pointer;
+    padding: 6px;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .password-toggle:hover {
+    color: var(--text, #0E1626);
+    background: rgba(14, 22, 38, 0.05);
+  }
+  .auth-note {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border, #DAE0EA);
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--muted, #526074);
+    text-align: center;
+  }
+</style>
 </head>
 <body>
 <main class="auth-page">
@@ -25,120 +64,99 @@
     <div id="auth-error" class="login-error" style="display:none;padding:12px;background:#FDECEA;border:1px solid #F7D6D2;border-radius:6px;color:#B42318;font-size:13px;margin-bottom:16px"></div>
 
     <form id="auth-form">
-      <div id="field-name" class="field" hidden>
-        <label for="auth-name">Your name</label>
-        <input class="input" id="auth-name" autocomplete="name">
-      </div>
       <div class="field">
-        <label for="auth-email">Work email</label>
-        <input class="input" id="auth-email" type="email" autocomplete="email" required>
+        <label for="auth-email">Email address</label>
+        <input class="input" id="auth-email" type="email" autocomplete="email" placeholder="operator@domain.com" required autofocus>
       </div>
       <div class="field">
         <label for="auth-password">Password</label>
-        <input class="input" id="auth-password" type="password" autocomplete="current-password">
-      </div>
-      <div id="field-company" class="field" hidden>
-        <label for="auth-company">Company name</label>
-        <input class="input" id="auth-company" autocomplete="organization">
-        <div class="hint">Shown in the top bar and on the dashboard.</div>
-      </div>
-      <div id="field-terms" class="field" hidden>
-        <label class="check">
-          <input type="checkbox" id="auth-terms">
-          <span>I agree to the <a href="/terms">Terms and Conditions</a> and the <a href="/privacy">Privacy Policy</a>.</span>
-        </label>
+        <div class="password-wrap">
+          <input class="input" id="auth-password" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+          <button type="button" class="password-toggle" id="toggle-password" aria-label="Show password" title="Show password">
+            <svg id="eye-icon-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+            <svg id="eye-icon-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none">
+              <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>
+              <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/>
+              <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/>
+              <line x1="2" y1="2" x2="22" y2="22"/>
+            </svg>
+          </button>
+        </div>
       </div>
       <button class="btn" type="submit" id="auth-submit" style="width:100%">Sign in</button>
     </form>
 
-    <div class="auth-alt" id="auth-alt"></div>
+    <div class="auth-note">
+      Authorized personnel only. Credentials are provisioned from the backend by your administrator.
+    </div>
   </div>
 </main>
 
 <script>
 (function () {
-  var mode = (window.location.pathname.indexOf('signup') >= 0) ? 'signup'
-    : ((window.location.pathname.indexOf('forgot') >= 0) ? 'forgot' : 'signin');
-  var title = el('auth-title'), sub = el('auth-sub'), alt = el('auth-alt');
-  var err = el('auth-error'), form = el('auth-form'), submit = el('auth-submit');
-  var nameF = el('field-name'), companyF = el('field-company'), termsF = el('field-terms');
-  var passInput = el('auth-password');
-
   function el(id) { return document.getElementById(id); }
 
-  if (mode === 'signup') {
-    title.textContent = 'Create your workspace';
-    sub.textContent = 'Start running AI voice campaigns in a few minutes.';
-    nameF.hidden = false; companyF.hidden = false; termsF.hidden = false;
-    submit.textContent = 'Create account';
-    passInput.setAttribute('autocomplete', 'new-password');
-    alt.innerHTML = 'Already have an account? <a href="/signin">Sign in</a>';
-  } else if (mode === 'forgot') {
-    title.textContent = 'Reset your password';
-    sub.textContent = 'Enter the email on your account and we will send a reset link.';
-    passInput.closest('.field').hidden = true;
-    submit.textContent = 'Send reset link';
-    alt.innerHTML = 'Remembered it? <a href="/signin">Sign in</a>';
-  } else {
-    alt.innerHTML = 'New to AICall? <a href="/signup">Create an account</a> · ' +
-      '<a href="/forgot-password">Forgot password</a>';
+  var err = el('auth-error');
+  var form = el('auth-form');
+  var submit = el('auth-submit');
+  var emailInput = el('auth-email');
+  var passInput = el('auth-password');
+  var toggleBtn = el('toggle-password');
+  var eyeOpen = el('eye-icon-open');
+  var eyeClosed = el('eye-icon-closed');
+
+  var existingToken = localStorage.getItem('aicall_token') || '';
+  if (existingToken) {
+    fetch('/api/me', {
+      headers: { 'Authorization': 'Bearer ' + existingToken }
+    }).then(function (r) {
+      if (r.ok) {
+        window.location.href = '/console';
+      } else if (r.status === 401) {
+        localStorage.removeItem('aicall_token');
+      }
+    }).catch(function () {});
   }
+
+  toggleBtn.addEventListener('click', function () {
+    var showing = passInput.type === 'text';
+    passInput.type = showing ? 'password' : 'text';
+    eyeOpen.style.display = showing ? '' : 'none';
+    eyeClosed.style.display = showing ? 'none' : '';
+    toggleBtn.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+    toggleBtn.setAttribute('title', showing ? 'Show password' : 'Hide password');
+  });
 
   form.onsubmit = function (e) {
     e.preventDefault();
     err.style.display = 'none';
-    var email = el('auth-email').value.trim();
+    var email = emailInput.value.trim();
     var password = passInput.value;
     submit.disabled = true;
     var original = submit.textContent;
-    submit.textContent = mode === 'forgot' ? 'Sending…' : 'Please wait…';
+    submit.textContent = 'Signing in…';
 
-    var request;
-    if (mode === 'signup') {
-      request = fetch('/api/auth/signup', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: el('auth-name').value.trim(),
-          email: email,
-          password: password,
-          company: el('auth-company').value.trim(),
-          accept_terms: el('auth-terms').checked
-        })
-      });
-    } else if (mode === 'forgot') {
-      request = fetch('/api/auth/forgot', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email })
-      });
-    } else {
-      request = fetch('/api/auth/signin', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email, password: password })
-      });
-    }
-
-    request.then(function (r) {
+    fetch('/api/auth/signin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, password: password })
+    }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) throw new Error(data.detail || 'Request failed: ' + r.status);
+        if (!r.ok) throw new Error(data.detail || ('Sign in failed: ' + r.status));
         return data;
       });
     }).then(function (data) {
-      if (mode === 'forgot') {
-        err.style.display = 'block';
-        err.style.background = 'var(--primary-subtle)';
-        err.style.borderColor = '#D3E0FB';
-        err.style.color = 'var(--primary)';
-        err.textContent = data.message || 'If that address is registered, a reset link is on its way.';
-        return;
-      }
       localStorage.setItem('aicall_token', data.token);
       localStorage.setItem('aicall_role', data.dashboard_role || data.role || 'sales_1');
       localStorage.setItem('aicall_email', data.email || email);
+      if (data.company) localStorage.setItem('aicall_company_name', data.company);
       window.location.href = '/console';
     }).catch(function (e) {
       err.style.display = 'block';
-      err.textContent = e.message || 'Something went wrong';
-    }).finally(function () {
+      err.textContent = e.message || 'Invalid email or password';
       submit.disabled = false;
       submit.textContent = original;
     });

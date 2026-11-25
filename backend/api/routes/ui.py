@@ -97,7 +97,7 @@ async def serve_bridge_alias():
 
 @router.get("/login")
 async def serve_login_alias():
-    """Sign-in / sign-up page."""
+    """Sign-in page."""
     login_path = FRONTEND_DIR / "templates" / "auth.html"
     if login_path.is_file():
         return await html_whitelisted_file("auth.html")
@@ -105,11 +105,16 @@ async def serve_login_alias():
 
 
 @router.get("/signin")
-@router.get("/signup")
 @router.get("/forgot")
 async def serve_signin_alias():
-    """Auth page aliases (the console redirects 401s to /signin)."""
+    """Auth page aliases (the console redirects 401s to /login or /signin)."""
     return await html_whitelisted_file("auth.html")
+
+
+@router.get("/signup")
+async def serve_signup_redirect():
+    """Sign-up is disabled; redirect to login."""
+    return RedirectResponse(url="/login", status_code=307)
 
 
 @router.get("/auth")

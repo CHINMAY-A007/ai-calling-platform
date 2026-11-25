@@ -326,28 +326,6 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
             """)
             conn.commit()
 
-            # Migration: add vobiz_call_uuid and recording_url to call tables
-            for _mig_table in ("manual_calls", "incoming_calls"):
-                try:
-                    conn.execute(
-                        f"ALTER TABLE {_mig_table} ADD COLUMN IF NOT EXISTS vobiz_call_uuid TEXT DEFAULT ''"
-                    )
-                    conn.execute(
-                        f"ALTER TABLE {_mig_table} ADD COLUMN IF NOT EXISTS recording_url TEXT DEFAULT ''"
-                    )
-                except psycopg2.Error:
-                    pass
-            try:
-                conn.execute("ALTER TABLE leads ADD COLUMN IF NOT EXISTS recording_url TEXT DEFAULT ''")
-                conn.execute("ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS address TEXT DEFAULT ''")
-                conn.execute("ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS direction TEXT DEFAULT 'outbound'")
-                conn.execute("ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS direction TEXT DEFAULT 'inbound'")
-                conn.execute("ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS matched_lead_id TEXT DEFAULT ''")
-                conn.execute("ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS matched_source TEXT DEFAULT ''")
-            except psycopg2.Error:
-                pass
-            conn.commit()
-
             _executescript(conn, f"""
                 CREATE TABLE IF NOT EXISTS incoming_calls (
                     id SERIAL PRIMARY KEY,
@@ -426,6 +404,27 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                 CREATE INDEX IF NOT EXISTS idx_leads_role_start_time ON leads(role, start_time DESC);
             """)
             conn.commit()
+
+            # Migration: add vobiz_call_uuid, recording_url, and call metadata columns
+            # Run AFTER manual_calls, incoming_calls, and leads are all created so a
+            # missing-table error never aborts the PostgreSQL transaction.
+            for _mig_sql in (
+                "ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS vobiz_call_uuid TEXT DEFAULT ''",
+                "ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS recording_url TEXT DEFAULT ''",
+                "ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS address TEXT DEFAULT ''",
+                "ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS direction TEXT DEFAULT 'outbound'",
+                "ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS vobiz_call_uuid TEXT DEFAULT ''",
+                "ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS recording_url TEXT DEFAULT ''",
+                "ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS direction TEXT DEFAULT 'inbound'",
+                "ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS matched_lead_id TEXT DEFAULT ''",
+                "ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS matched_source TEXT DEFAULT ''",
+                "ALTER TABLE leads ADD COLUMN IF NOT EXISTS recording_url TEXT DEFAULT ''",
+            ):
+                try:
+                    conn.execute(_mig_sql)
+                    conn.commit()
+                except psycopg2.Error:
+                    conn.rollback()
 
             _executescript(conn, """
                 CREATE INDEX IF NOT EXISTS idx_leads_role_status_created ON leads(role, status, created_at DESC);

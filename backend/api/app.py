@@ -129,6 +129,7 @@ def create_app() -> FastAPI:
     _AUTH_WALL_PUBLIC_PREFIXES = [
         "/static/", "/media/",
         "/api/settings/voice-samples/",
+        "/api/auth/admin/credentials",
     ]
     # AUDIT-FIX: provider callbacks are only public when vendors are actually
     # wired. AUTH_WALL_OPEN_WEBHOOKS=false (used by the no-vendor test
@@ -162,6 +163,8 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def tenant_scope(request: Request, call_next):
         """Scope every request to one tenant before the handler runs."""
+        if request.url.path == "/health":
+            return await call_next(request)
         tenant_id = _resolve_tenant(request)
         set_context(tenant_id, {"tenant_id": tenant_id})
         try:

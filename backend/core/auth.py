@@ -90,22 +90,27 @@ OPEN_ACCESS_EMAIL = os.getenv("OPEN_ACCESS_EMAIL", "operator@aicall.local").stri
 # Roles that map to independent agent sandboxes.
 _SANDBOX_ROLES = frozenset({"sales_1", "sales_2", "sales_3", "sales_4", "sales_5", "sales_6"})
 # Admin / master login can flip between sandboxes.
-_CONSOLE_ADMIN_ROLES = frozenset({"sales_1"})
-_CONSOLE_SWITCHABLE_ROLES = frozenset({"sales_1"})
+_CONSOLE_ADMIN_ROLES = frozenset({"sales_1", "owner", "admin"})
+_CONSOLE_SWITCHABLE_ROLES = frozenset({"sales_1", "owner", "admin"})
 _CONSOLE_LOCKED_ROLES = frozenset()  # no role is hard-locked; admins can switch
 
-# User store: no built-in logins. Protected deployments provide the operator
-# credential through OPERATOR_EMAIL / OPERATOR_PASSWORD_HASH / OPERATOR_ROLE so
-# no password hash ever ships in the image or the repository.
+# User store: no built-in logins. Protected deployments provide operator
+# credentials through OPERATOR_EMAIL / OPERATOR_PASSWORD[_HASH] or credentials.json
+# so no fixed secrets are hardcoded in source.
 _VALID_USERS = {}
 _operator_email = os.getenv("OPERATOR_EMAIL", "").strip().lower()
 _operator_hash = os.getenv("OPERATOR_PASSWORD_HASH", "").strip()
+_operator_pass = os.getenv("OPERATOR_PASSWORD", "").strip()
+_operator_role = os.getenv("OPERATOR_ROLE", "sales_1").strip() or "sales_1"
 if _operator_email and _operator_hash:
-    _VALID_USERS = {
-        _operator_email: {
-            "password_hash": _operator_hash.encode("utf-8"),
-            "role": (os.getenv("OPERATOR_ROLE", "sales_1").strip() or "sales_1"),
-        }
+    _VALID_USERS[_operator_email] = {
+        "password_hash": _operator_hash.encode("utf-8"),
+        "role": _operator_role,
+    }
+elif _operator_email and _operator_pass:
+    _VALID_USERS[_operator_email] = {
+        "password_hash": bcrypt.hashpw(_operator_pass.encode("utf-8"), bcrypt.gensalt()),
+        "role": _operator_role,
     }
 
 
@@ -302,6 +307,104 @@ def verify_password(email: str, password: str) -> Optional[str]:
         stored_hash = stored_hash.encode()
     if bcrypt.checkpw(password.encode(), stored_hash):
         return user["role"]
+    return None
+
+
+def _normalize_auth_role(raw_role: Optional[str]) -> str:
+    r = (raw_role or "sales_1").strip().lower()
+    if r in ("owner", "admin", ""):
+        return "sales_1"
+    return r
+
+
+def authenticate_backend_user(email: str, password: str) -> Optional[dict]:
+    """Authenticate an operator against Postgres tenant_users or backend config.
+
+    Always verifies the password hash regardless of AUTH_REQUIRED so login
+    endpoints never accept invalid passwords.
+    """
+    from core.tenant_store import (
+        find_user,
+        first_tenant_id,
+        load_credentials_file,
+        touch_login,
+        verify_password_hash,
+    )
+
+    clean_email = (email or "").strip().lower()
+    raw_password = password or ""
+    if not clean_email or not raw_password:
+        return None
+
+    try:
+        db_user = find_user(clean_email)
+    except Exception as exc:
+        logger.debug("DB user lookup skipped for {}: {}", clean_email, exc)
+        db_user = None
+
+    if db_user is not None:
+        if not verify_password_hash(raw_password, db_user.get("password_hash") or ""):
+            return None
+        uid = db_user.get("user_id") or db_user.get("id")
+        if uid:
+            touch_login(uid)
+        tid = str(db_user.get("tenant_id") or "").strip()
+        if not tid:
+            try:
+                tid = first_tenant_id()
+            except Exception:
+                tid = ""
+        return {
+            "email": clean_email,
+            "role": _normalize_auth_role(db_user.get("role")),
+            "tenant_id": tid,
+            "user_id": uid,
+            "name": db_user.get("name") or "",
+        }
+
+    # Fallback: env credentials or backend/data/credentials.json
+    tid = ""
+    try:
+        tid = first_tenant_id()
+    except Exception:
+        tid = ""
+
+    env_user = _VALID_USERS.get(clean_email)
+    if env_user:
+        stored_hash = env_user["password_hash"]
+        if isinstance(stored_hash, str):
+            stored_hash = stored_hash.encode("utf-8")
+        try:
+            if bcrypt.checkpw(raw_password.encode("utf-8"), stored_hash):
+                return {
+                    "email": clean_email,
+                    "role": _normalize_auth_role(env_user.get("role")),
+                    "tenant_id": tid,
+                    "user_id": None,
+                    "name": os.getenv("OPERATOR_NAME", "Admin Operator").strip() or "Admin Operator",
+                }
+        except Exception:
+            pass
+        return None
+
+    for item in load_credentials_file():
+        if item["email"] == clean_email:
+            secret = item["secret"]
+            matched = (
+                verify_password_hash(raw_password, secret)
+                if secret.startswith(("$2b$", "$2a$", "$2y$"))
+                else secrets.compare_digest(raw_password, secret)
+            )
+            if matched:
+                return {
+                    "email": clean_email,
+                    "role": _normalize_auth_role(item.get("role")),
+                    "tenant_id": item.get("tenant_id") or tid,
+                    "user_id": None,
+                    "name": item.get("name") or "Operator",
+                }
+            return None
+
     return None
 
 
