@@ -3093,172 +3093,74 @@
         var active = campaigns.filter(function (c) { return c.id === current; })[0] || campaigns[0];
         state._activeCampaign = active;
         var routingMode = active.routing_mode || 'single';
-        var activeTab = state.campaignTab || 'leads';
+        var activeTab = (state.campaignTab === 'calls') ? 'calls' : 'leads';
 
-        return Promise.all([
-          api('/api/settings/voices').catch(function () { return { voices: [] }; }),
-          api('/api/phone-numbers' + roleParam()).catch(function () { return { all_numbers: [] }; })
-        ]).then(function (metaRes) {
-          var vList = ((metaRes[0] && metaRes[0].voices) || []).filter(function (v) { return v.supported !== false; });
-          var pNums = (metaRes[1] && (metaRes[1].all_numbers || metaRes[1].numbers || metaRes[1].phone_numbers || [])) || [];
-          state._cmpVoices = vList;
-          state._cmpNumbers = pNums;
-
-          var activeVoiceDisp = active.voice_name ? voiceDisplayInfo(active.voice_name).name : 'Default (Global/Role)';
-          var tabPanelHtml = '';
-
-          if (activeTab === 'leads') {
-            tabPanelHtml =
-              '<div class="card"><div class="card-head"><div class="card-title">Leads Management</div>' +
-              '<div class="card-head-actions"><span class="card-sub" id="cmp-lead-count">' +
-              (active.leads_total || 0) + ' rows</span></div></div>' +
-              '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">' +
-              '<div class="lead-filter-pills" id="cmp-filter-pills"></div>' +
-              '<div style="position:relative;width:260px">' +
-              '<input class="input" id="cmp-lead-search" placeholder="Search leads by name, phone, company…" style="height:34px;padding-left:32px;font-size:13px">' +
-              '<span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none">' + icon('search', 14) + '</span>' +
-              '</div></div>' +
-              '<div id="cmp-leads">' + emptyState('No leads yet', 'Upload a CSV or Excel file to fill this campaign.', 'Upload leads', null, 'download') + '</div>' +
-              '</div>';
-          } else if (activeTab === 'prompt') {
-            var varsJson = '';
-            try {
-              varsJson = Object.keys(active.custom_variables || {}).length ? JSON.stringify(active.custom_variables, null, 2) : '{}';
-            } catch (e) { varsJson = '{}'; }
-            tabPanelHtml =
-              '<div class="card">' +
-                '<div class="card-head"><div class="card-title">Isolated Campaign Prompt &amp; Greeting</div>' +
-                '<span class="card-sub">Changes here apply ONLY to "' + esc(active.name) + '" — never alters sales_1 or other campaigns</span></div>' +
-                '<div class="field"><label for="cmp-name-input">Campaign Name</label>' +
-                  '<input class="input" id="cmp-name-input" value="' + esc(active.name || '') + '"></div>' +
-                '<div class="field"><label for="cmp-greeting-input">Opening Outbound Greeting</label>' +
-                  '<input class="input" id="cmp-greeting-input" value="' + esc(active.greeting_text || '') + '" placeholder="e.g. Namaste {{Customer Name}}, calling regarding...">' +
-                  '<div class="hint">Supports variables like {{Customer Name}} or custom campaign keys.</div></div>' +
-                '<div class="field"><label for="cmp-inbound-greeting-input">Inbound Greeting Override (optional)</label>' +
-                  '<input class="input" id="cmp-inbound-greeting-input" value="' + esc(active.inbound_greeting_template || '') + '" placeholder="Leave blank to reuse Opening Outbound Greeting"></div>' +
-                '<div class="field"><label for="cmp-prompt-input">System Prompt</label>' +
-                  '<textarea class="textarea" id="cmp-prompt-input" rows="9" placeholder="Define persona, script steps, and rules for this isolated campaign...">' + esc(active.prompt || '') + '</textarea></div>' +
-                '<div class="field"><label for="cmp-vars-input">Default Template Variables (JSON)</label>' +
-                  '<textarea class="textarea mono" id="cmp-vars-input" rows="4" style="font-size:12px">' + esc(varsJson) + '</textarea>' +
-                  '<div class="hint">Example: {"clinic_name":"Arogya Clinic","city":"Bengaluru"} — CSV lead columns override same-named keys.</div></div>' +
-                '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
-                  '<button class="btn" id="cmp-save-tuning">' + icon('ok', 14) + ' Save Prompt &amp; Greeting</button>' +
-                  '<button class="btn secondary" id="cmp-capture-greeting">' + icon('headset', 14) + ' Record Greeting in Campaign Voice</button>' +
-                '</div>' +
-                '<div id="cmp-greeting-audio-wrap" style="margin-top:12px"></div>' +
-              '</div>';
-          } else if (activeTab === 'rag') {
-            tabPanelHtml =
-              '<div class="card">' +
-                '<div class="card-head"><div class="card-title">Isolated Knowledge Base (RAG)</div>' +
-                '<span class="card-sub">Namespace: campaign:' + esc(active.id) + ' (100% isolated from sales_1 &amp; other campaigns)</span></div>' +
-                '<div class="field"><label for="cmp-rag-input">Campaign Inline Knowledge Base</label>' +
-                  '<textarea class="textarea" id="cmp-rag-input" rows="8" placeholder="Paste product FAQs, doctor schedules, policy plans, pricing guidelines...">' + esc(active.rag || '') + '</textarea></div>' +
-                '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:18px">' +
-                  '<button class="btn" id="cmp-save-rag">' + icon('ok', 14) + ' Save Knowledge Base</button>' +
-                  '<button class="btn secondary" id="cmp-rag-upload-btn">' + icon('download', 14) + ' Upload KB Document (.txt/.md/.csv/.pdf/.json)</button>' +
-                  '<input type="file" id="cmp-rag-file" accept=".txt,.md,.csv,.pdf,.json" hidden>' +
-                '</div>' +
-                '<div class="card-title" style="font-size:14px;margin-bottom:8px">Indexed Campaign Documents</div>' +
-                '<div id="cmp-rag-docs"><p class="muted">Loading documents…</p></div>' +
-              '</div>';
-          } else if (activeTab === 'voice') {
-            var voiceOpts = '<option value="">Inherit Default Voice</option>' + vList.map(function (v) {
-              var vid = String(v.id || v.label || '');
-              var dName = voiceDisplayInfo(vid, v.gender).name;
-              var gTxt = (v.gender === 'male' ? 'Male' : 'Female');
-              return '<option value="' + esc(vid) + '"' + (active.voice_name && active.voice_name.toLowerCase() === vid.toLowerCase() ? ' selected' : '') + '>' + esc(dName + ' (' + gTxt + ')') + '</option>';
-            }).join('');
-            var numVals = pNums.map(function (n) { return typeof n === 'string' ? n : (n.number || n.phone || ''); }).filter(Boolean);
-            if (active.from_number && numVals.indexOf(active.from_number) === -1) numVals.unshift(active.from_number);
-            var numOpts = '<option value="">Shared Default Number (+918000000013)</option>' + numVals.map(function (nv) {
-              return '<option value="' + esc(nv) + '"' + (active.from_number === nv ? ' selected' : '') + '>' + esc(nv) + '</option>';
-            }).join('');
-            var langVal = active.language || 'en-IN';
-            tabPanelHtml =
-              '<div class="card">' +
-                '<div class="card-head"><div class="card-title">Isolated Voice, Number Sharing &amp; Calling Window</div>' +
-                '<span class="card-sub">Multiple running campaigns sharing the same number interleave automatically in round-robin</span></div>' +
-                '<div class="grid-2" style="gap:14px">' +
-                  '<div class="field"><label for="cmp-voice-select">Campaign Voice</label>' +
-                    '<div class="select-wrap"><select class="select" id="cmp-voice-select">' + voiceOpts + '</select></div>' +
-                    '<div class="hint">Dedicated Gemini Live voice used for this campaign’s calls &amp; greeting.</div></div>' +
-                  '<div class="field"><label for="cmp-lang-select">Language Code</label>' +
-                    '<div class="select-wrap"><select class="select" id="cmp-lang-select">' +
-                      '<option value="en-IN"' + (langVal === 'en-IN' ? ' selected' : '') + '>English (India) — en-IN</option>' +
-                      '<option value="hi-IN"' + (langVal === 'hi-IN' ? ' selected' : '') + '>Hindi (India) — hi-IN</option>' +
-                      '<option value="en-US"' + (langVal === 'en-US' ? ' selected' : '') + '>English (US) — en-US</option>' +
-                    '</select></div></div>' +
-                  '<div class="field"><label for="cmp-from-number">Outbound Calling Number (Vobiz)</label>' +
-                    '<div class="select-wrap"><select class="select" id="cmp-from-number">' + numOpts + '</select></div>' +
-                    '<div class="hint">Multiple campaigns can safely share +918000000013 concurrently via round-robin lock.</div></div>' +
-                  '<div class="field"><label for="cmp-delay-sec">Pacing Delay Between Calls (sec)</label>' +
-                    '<input class="input" type="number" min="0" max="600" id="cmp-delay-sec" value="' + esc(active.delay_sec || 0) + '"></div>' +
-                  '<div class="field"><label for="cmp-win-start">Calling Window Start (IST)</label>' +
-                    '<input class="input" id="cmp-win-start" value="' + esc(active.call_window_start || '09:30') + '" placeholder="09:30"></div>' +
-                  '<div class="field"><label for="cmp-win-end">Calling Window End (IST)</label>' +
-                    '<input class="input" id="cmp-win-end" value="' + esc(active.call_window_end || '19:30') + '" placeholder="19:30"></div>' +
-                '</div>' +
-                '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">' +
-                  '<button class="btn" id="cmp-save-voice-cfg">' + icon('ok', 14) + ' Save Voice &amp; Calling Config</button>' +
-                '</div>' +
-              '</div>';
-          } else if (activeTab === 'calls') {
-            tabPanelHtml =
-              '<div class="card">' +
-                '<div class="card-head"><div class="card-title">Campaign Calls &amp; Outcomes</div>' +
-                '<button class="btn secondary" id="cmp-refresh-calls" style="height:30px;font-size:12px">' + icon('refresh', 13) + ' Refresh</button></div>' +
-                '<div id="cmp-calls-list"><p class="muted">Loading campaign call history…</p></div>' +
-              '</div>';
-          }
-
-          var html = '<div class="card" style="margin-bottom:16px"><div class="card-head">' +
-            '<div class="card-title">Campaign Settings &amp; Overview</div>' +
-            '<div class="card-head-actions" style="display:flex;align-items:center;gap:8px">' +
-            '<div class="select-wrap" style="width:200px">' +
-            '<select class="select" id="cmp-switch">' + campaigns.map(function (c) {
-              return '<option value="' + esc(c.id) + '"' + (c.id === current ? ' selected' : '') + '>' +
-                esc(c.name) + ' (' + esc(c.status || 'draft') + ')</option>';
-            }).join('') + '</select></div>' +
-            '<button class="btn secondary" id="cmp-delete-btn" title="Delete Campaign" style="color:var(--danger);border-color:var(--danger)">' + icon('trash', 14) + '</button>' +
+        var tabPanelHtml = '';
+        if (activeTab === 'calls') {
+          tabPanelHtml =
+            '<div class="card">' +
+              '<div class="card-head"><div class="card-title">Campaign Calls &amp; Outcomes Analysis</div>' +
+              '<button class="btn secondary" id="cmp-refresh-calls" style="height:30px;font-size:12px">' + icon('refresh', 13) + ' Refresh</button></div>' +
+              '<div id="cmp-calls-list"><p class="muted">Loading campaign call history…</p></div>' +
+            '</div>';
+        } else {
+          tabPanelHtml =
+            '<div class="card"><div class="card-head"><div class="card-title">Leads Management</div>' +
+            '<div class="card-head-actions"><span class="card-sub" id="cmp-lead-count">' +
+            (active.leads_total || 0) + ' rows</span></div></div>' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">' +
+            '<div class="lead-filter-pills" id="cmp-filter-pills"></div>' +
+            '<div style="position:relative;width:260px">' +
+            '<input class="input" id="cmp-lead-search" placeholder="Search leads by name, phone, company…" style="height:34px;padding-left:32px;font-size:13px">' +
+            '<span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none">' + icon('search', 14) + '</span>' +
             '</div></div>' +
-            '<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">' +
-            kpi({ label: 'Leads', value: active.leads_total || 0, foot: 'In this campaign' }) +
-            kpi({ label: 'Waiting', value: active.leads_pending || 0, foot: 'Not dialled yet' }) +
-            kpi({ label: 'Reached', value: active.leads_done || 0, foot: 'Answered or completed' }) +
-            kpi({ label: 'Status', value: active.status || 'draft', foot: 'Voice: ' + activeVoiceDisp }) +
-            '</div>' +
-            '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px">' +
-            '<button class="btn" data-cmp-action="start">' + icon('play', 16) + ' Start run</button>' +
-            '<button class="btn secondary" data-cmp-action="pause">' + icon('pause', 16) + ' Pause</button>' +
-            '<button class="btn secondary" data-cmp-action="reset">Reset</button>' +
-            '<button class="btn secondary" id="cmp-upload">' + icon('download', 16) + ' Upload leads (CSV/Excel)</button>' +
-            '<input type="file" id="cmp-file" accept=".csv,.xlsx,.xls" hidden>' +
-            '<div style="display:flex;align-items:center;gap:6px;margin-left:auto">' +
-            '<span class="muted" style="font-size:12px;font-weight:600">Routing Mode:</span>' +
-            '<div class="select-wrap" style="width:160px">' +
-            '<select class="select" id="cmp-routing" style="height:36px;font-size:13px">' +
-            '<option value="single"' + (routingMode === 'single' ? ' selected' : '') + '>Single Agent</option>' +
-            '<option value="round_robin"' + (routingMode === 'round_robin' ? ' selected' : '') + '>Round Robin</option>' +
-            '<option value="odd_even"' + (routingMode === 'odd_even' ? ' selected' : '') + '>Odd / Even Split</option>' +
-            '<option value="parallel"' + (routingMode === 'parallel' ? ' selected' : '') + '>Parallel Blast</option>' +
-            '</select></div></div>' +
-            '</div>' +
-            '<p class="muted" style="margin-top:12px">Calling window ' + esc(active.call_window_start || '09:30') +
-            ' to ' + esc(active.call_window_end || '19:30') + ' · Voice ' + esc(activeVoiceDisp) +
-            ' · Number ' + esc(active.from_number || '+918000000013 (Shared)') +
-            ' · Routing ' + esc(routingMode) + '</p>' +
-            '</div>' +
-            '<div class="cmp-tabs" id="cmp-tabs">' +
-              '<button class="cmp-tab' + (activeTab === 'leads' ? ' active' : '') + '" data-cmp-tab="leads">Overview &amp; Leads</button>' +
-              '<button class="cmp-tab' + (activeTab === 'prompt' ? ' active' : '') + '" data-cmp-tab="prompt">Prompt &amp; Greeting</button>' +
-              '<button class="cmp-tab' + (activeTab === 'rag' ? ' active' : '') + '" data-cmp-tab="rag">Knowledge Base (RAG)</button>' +
-              '<button class="cmp-tab' + (activeTab === 'voice' ? ' active' : '') + '" data-cmp-tab="voice">Voice &amp; Calling</button>' +
-              '<button class="cmp-tab' + (activeTab === 'calls' ? ' active' : '') + '" data-cmp-tab="calls">Calls &amp; Outcomes</button>' +
-            '</div>' +
-            tabPanelHtml;
-          return html;
-        });
+            '<div id="cmp-leads">' + emptyState('No leads yet', 'Upload a CSV or Excel file to fill this campaign.', 'Upload leads', null, 'download') + '</div>' +
+            '</div>';
+        }
+
+        var activeVoiceLabel = active.voice_name ? active.voice_name : 'Default';
+        return '<div class="card" style="margin-bottom:16px"><div class="card-head">' +
+          '<div class="card-title">Campaign Settings &amp; Overview</div>' +
+          '<div class="card-head-actions" style="display:flex;align-items:center;gap:8px">' +
+          '<div class="select-wrap" style="width:200px">' +
+          '<select class="select" id="cmp-switch">' + campaigns.map(function (c) {
+            return '<option value="' + esc(c.id) + '"' + (c.id === current ? ' selected' : '') + '>' +
+              esc(c.name) + ' (' + esc(c.status || 'draft') + ')</option>';
+          }).join('') + '</select></div>' +
+          '<button class="btn secondary" id="cmp-delete-btn" title="Delete Campaign" style="color:var(--danger);border-color:var(--danger)">' + icon('trash', 14) + '</button>' +
+          '</div></div>' +
+          '<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">' +
+          kpi({ label: 'Leads', value: active.leads_total || 0, foot: 'In this campaign' }) +
+          kpi({ label: 'Waiting', value: active.leads_pending || 0, foot: 'Not dialled yet' }) +
+          kpi({ label: 'Reached', value: active.leads_done || 0, foot: 'Answered or completed' }) +
+          kpi({ label: 'Status', value: active.status || 'draft', foot: 'Voice: ' + activeVoiceLabel }) +
+          '</div>' +
+          '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px">' +
+          '<button class="btn" data-cmp-action="start">' + icon('play', 16) + ' Start run</button>' +
+          '<button class="btn secondary" data-cmp-action="pause">' + icon('pause', 16) + ' Pause</button>' +
+          '<button class="btn secondary" data-cmp-action="reset">Reset</button>' +
+          '<button class="btn secondary" id="cmp-upload">' + icon('download', 16) + ' Upload leads (CSV/Excel)</button>' +
+          '<input type="file" id="cmp-file" accept=".csv,.xlsx,.xls" hidden>' +
+          '<div style="display:flex;align-items:center;gap:6px;margin-left:auto">' +
+          '<span class="muted" style="font-size:12px;font-weight:600">Routing Mode:</span>' +
+          '<div class="select-wrap" style="width:160px">' +
+          '<select class="select" id="cmp-routing" style="height:36px;font-size:13px">' +
+          '<option value="single"' + (routingMode === 'single' ? ' selected' : '') + '>Single Agent</option>' +
+          '<option value="round_robin"' + (routingMode === 'round_robin' ? ' selected' : '') + '>Round Robin</option>' +
+          '<option value="odd_even"' + (routingMode === 'odd_even' ? ' selected' : '') + '>Odd / Even Split</option>' +
+          '<option value="parallel"' + (routingMode === 'parallel' ? ' selected' : '') + '>Parallel Blast</option>' +
+          '</select></div></div>' +
+          '</div>' +
+          '<p class="muted" style="margin-top:12px">Calling window ' + esc(active.call_window_start || '09:30') +
+          ' to ' + esc(active.call_window_end || '19:30') + ' · Voice ' + esc(activeVoiceLabel) +
+          ' · Number ' + esc(active.from_number || '+918000000013 (Shared)') +
+          ' · Routing ' + esc(routingMode) + ' · Configure prompt, RAG &amp; voice under <strong>Configuration</strong></p>' +
+          '</div>' +
+          '<div class="cmp-tabs" id="cmp-tabs">' +
+            '<button class="cmp-tab' + (activeTab === 'leads' ? ' active' : '') + '" data-cmp-tab="leads">Leads Management</button>' +
+            '<button class="cmp-tab' + (activeTab === 'calls' ? ' active' : '') + '" data-cmp-tab="calls">Calls &amp; Analysis</button>' +
+          '</div>' +
+          tabPanelHtml;
       });
     },
     after: function () {
@@ -3451,168 +3353,8 @@
         };
       }
 
-      var activeTab = state.campaignTab || 'leads';
+      var activeTab = (state.campaignTab === 'calls') ? 'calls' : 'leads';
       var cid = state.campaignId;
-
-      if (activeTab === 'prompt' && cid) {
-        var tok = encodeURIComponent(state.token || '');
-        var aWrap = el('cmp-greeting-audio-wrap');
-        if (aWrap) {
-          aWrap.innerHTML = '<audio controls preload="none" src="/api/campaigns/' + encodeURIComponent(cid) + '/greeting/audio' + (tok ? ('?access_token=' + tok) : '') + '" style="width:100%;max-width:420px;height:36px"></audio>';
-        }
-        var saveTuning = el('cmp-save-tuning');
-        if (saveTuning) {
-          saveTuning.onclick = function () {
-            var varsParsed = {};
-            try {
-              var rawV = (el('cmp-vars-input') ? el('cmp-vars-input').value : '{}').trim() || '{}';
-              varsParsed = JSON.parse(rawV);
-            } catch (err) {
-              toast('Custom variables must be valid JSON object', 'warning');
-              return;
-            }
-            saveTuning.disabled = true;
-            var newName = (el('cmp-name-input') ? el('cmp-name-input').value : '').trim();
-            var reqs = [
-              api('/api/campaigns/' + encodeURIComponent(cid) + '/tuning', {
-                method: 'POST',
-                body: {
-                  prompt: (el('cmp-prompt-input') ? el('cmp-prompt-input').value : ''),
-                  greeting_text: (el('cmp-greeting-input') ? el('cmp-greeting-input').value : ''),
-                  inbound_greeting_template: (el('cmp-inbound-greeting-input') ? el('cmp-inbound-greeting-input').value : ''),
-                  custom_variables: varsParsed
-                }
-              })
-            ];
-            if (newName && state._activeCampaign && newName !== state._activeCampaign.name) {
-              reqs.push(api('/api/campaigns/' + encodeURIComponent(cid), { method: 'PATCH', body: { name: newName } }));
-            }
-            Promise.all(reqs).then(function () {
-              toast('Campaign prompt & greeting saved', 'success');
-              go('campaigns');
-            }).catch(function (e) {
-              saveTuning.disabled = false;
-              toast(String(e.message || e), 'danger');
-            });
-          };
-        }
-        var capBtn = el('cmp-capture-greeting');
-        if (capBtn) {
-          capBtn.onclick = function () {
-            capBtn.disabled = true;
-            capBtn.textContent = 'Recording…';
-            api('/api/campaigns/' + encodeURIComponent(cid) + '/greeting/capture-live', {
-              method: 'POST',
-              body: { greeting_text: (el('cmp-greeting-input') ? el('cmp-greeting-input').value : '') }
-            }).then(function () {
-              toast('Campaign greeting recorded in isolated voice', 'success');
-              if (aWrap) {
-                aWrap.innerHTML = '<audio controls src="/api/campaigns/' + encodeURIComponent(cid) + '/greeting/audio?v=' + Date.now() + (tok ? ('&access_token=' + tok) : '') + '" style="width:100%;max-width:420px;height:36px"></audio>';
-              }
-            }).catch(function (e) {
-              toast(String(e.message || e), 'danger');
-            }).finally(function () {
-              capBtn.disabled = false;
-              capBtn.innerHTML = icon('headset', 14) + ' Record Greeting in Campaign Voice';
-            });
-          };
-        }
-      }
-
-      if (activeTab === 'rag' && cid) {
-        function loadCampRagDocs() {
-          api('/api/campaigns/' + encodeURIComponent(cid) + '/rag').then(function (d) {
-            var docsHost = el('cmp-rag-docs');
-            if (!docsHost) return;
-            var docs = d.documents || [];
-            if (!docs.length) {
-              docsHost.innerHTML = '<p class="muted">No uploaded KB documents for this campaign yet.</p>';
-              return;
-            }
-            docsHost.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Document</th><th>Chars / Chunks</th><th style="text-align:right">Action</th></tr></thead><tbody>' +
-              docs.map(function (doc) {
-                var fname = doc.source || doc.name || doc.filename || 'Document';
-                return '<tr><td><strong>' + esc(fname) + '</strong></td>' +
-                  '<td class="mono muted">' + esc(doc.chars || doc.chunks || doc.count || 'Indexed') + '</td>' +
-                  '<td style="text-align:right"><button class="btn secondary" data-del-rag-doc="' + esc(fname) + '" style="height:28px;font-size:12px">Remove</button></td></tr>';
-              }).join('') +
-              '</tbody></table></div>';
-            docsHost.querySelectorAll('[data-del-rag-doc]').forEach(function (btn) {
-              btn.onclick = function () {
-                var src = btn.getAttribute('data-del-rag-doc');
-                api('/api/campaigns/' + encodeURIComponent(cid) + '/rag/document?source=' + encodeURIComponent(src), { method: 'DELETE' })
-                  .then(function () { toast('Document removed', 'success'); loadCampRagDocs(); })
-                  .catch(function (e) { toast(String(e.message || e), 'danger'); });
-              };
-            });
-          }).catch(function () {});
-        }
-        loadCampRagDocs();
-
-        var saveRag = el('cmp-save-rag');
-        if (saveRag) {
-          saveRag.onclick = function () {
-            saveRag.disabled = true;
-            api('/api/campaigns/' + encodeURIComponent(cid) + '/tuning', {
-              method: 'POST',
-              body: { rag: (el('cmp-rag-input') ? el('cmp-rag-input').value : '') }
-            }).then(function () {
-              toast('Campaign Knowledge Base saved & indexed', 'success');
-              loadCampRagDocs();
-            }).catch(function (e) { toast(String(e.message || e), 'danger'); })
-              .finally(function () { saveRag.disabled = false; });
-          };
-        }
-        var ragUpBtn = el('cmp-rag-upload-btn');
-        var ragUpInp = el('cmp-rag-file');
-        if (ragUpBtn && ragUpInp) {
-          ragUpBtn.onclick = function () { ragUpInp.click(); };
-          ragUpInp.onchange = function () {
-            if (!ragUpInp.files || !ragUpInp.files[0]) return;
-            var f = new FormData();
-            f.append('file', ragUpInp.files[0]);
-            ragUpBtn.disabled = true;
-            api('/api/campaigns/' + encodeURIComponent(cid) + '/rag/upload', { method: 'POST', body: f })
-              .then(function () {
-                toast('Document uploaded & indexed to campaign KB', 'success');
-                ragUpInp.value = '';
-                loadCampRagDocs();
-              }).catch(function (e) { toast(String(e.message || e), 'danger'); })
-              .finally(function () { ragUpBtn.disabled = false; });
-          };
-        }
-      }
-
-      if (activeTab === 'voice' && cid) {
-        var saveVoiceCfg = el('cmp-save-voice-cfg');
-        if (saveVoiceCfg) {
-          saveVoiceCfg.onclick = function () {
-            saveVoiceCfg.disabled = true;
-            var vName = el('cmp-voice-select') ? el('cmp-voice-select').value : '';
-            var langC = el('cmp-lang-select') ? el('cmp-lang-select').value : 'en-IN';
-            var fromN = el('cmp-from-number') ? el('cmp-from-number').value : '';
-            var dSec = Number(el('cmp-delay-sec') ? el('cmp-delay-sec').value : 0) || 0;
-            var wStart = (el('cmp-win-start') ? el('cmp-win-start').value : '09:30').trim();
-            var wEnd = (el('cmp-win-end') ? el('cmp-win-end').value : '19:30').trim();
-            Promise.all([
-              api('/api/campaigns/' + encodeURIComponent(cid) + '/tuning', {
-                method: 'POST',
-                body: { voice_name: vName, language: langC, from_number: fromN, delay_sec: dSec }
-              }),
-              api('/api/campaigns/' + encodeURIComponent(cid), {
-                method: 'PATCH',
-                body: { voice_name: vName, from_number: fromN, call_window_start: wStart, call_window_end: wEnd, delay_sec: dSec }
-              })
-            ]).then(function () {
-              toast('Campaign voice & calling configuration saved', 'success');
-              go('campaigns');
-            }).catch(function (e) {
-              saveVoiceCfg.disabled = false;
-              toast(String(e.message || e), 'danger');
-            });
-          };
-        }
-      }
 
       if (activeTab === 'calls' && cid) {
         function loadCampCalls() {
@@ -4150,10 +3892,97 @@
   // ── prompts ──────────────────────────────────────────────────────────────
   var PROMPT_SECTIONS = ['system', 'greeting', 'inbound_greeting', 'variables', 'history'];
 
+  function activeConfigTarget() {
+    var t = state.configTarget || localStorage.getItem('aicall_config_target') || state.role || 'sales_1';
+    if (t.indexOf('campaign:') === 0) return t;
+    return state.role || t || 'sales_1';
+  }
+
+  function activeCampaignTargetId() {
+    var t = activeConfigTarget();
+    return (t.indexOf('campaign:') === 0) ? t.slice('campaign:'.length) : '';
+  }
+
+  function setConfigTarget(val) {
+    var v = String(val || 'sales_1');
+    state.configTarget = v;
+    localStorage.setItem('aicall_config_target', v);
+    if (v.indexOf('campaign:') !== 0) {
+      state.role = v;
+      localStorage.setItem('aicall_role', v);
+    }
+  }
+
+  function syncConfigTargets() {
+    return Promise.all([
+      api('/api/roles').catch(function () { return { roles: state.roles || [] }; }),
+      api('/api/campaigns').catch(function () { return { campaigns: state.campaigns || [] }; })
+    ]).then(function (res) {
+      if (res[0] && Array.isArray(res[0].roles)) state.roles = res[0].roles;
+      if (res[1] && Array.isArray(res[1].campaigns)) state.campaigns = res[1].campaigns;
+      // If stored campaign was deleted, reset cleanly to active role
+      var cid = activeCampaignTargetId();
+      if (cid && !(state.campaigns || []).some(function (c) { return c.id === cid; })) {
+        setConfigTarget(state.role || 'sales_1');
+      }
+      return { roles: state.roles || [], campaigns: state.campaigns || [] };
+    });
+  }
+
   function agentOptions() {
-    return state.roles.map(function (r) {
-      return '<option value="' + esc(r.role) + '"' + (r.role === state.role ? ' selected' : '') + '>' + esc(r.role) + '</option>';
+    return (state.roles || []).map(function (r) {
+      var rName = typeof r === 'string' ? r : r.role;
+      return '<option value="' + esc(rName) + '"' + (rName === state.role ? ' selected' : '') + '>' + esc(rName) + '</option>';
     }).join('');
+  }
+
+  function targetOptions(selectedVal, globalLabel) {
+    var sel = selectedVal !== undefined ? selectedVal : activeConfigTarget();
+    var html = '';
+    if (globalLabel) {
+      html += '<option value="global"' + (sel === 'global' || !sel ? ' selected' : '') + '>' + esc(globalLabel) + '</option>';
+    } else {
+      html += '<optgroup label="Agents">' + (state.roles || []).map(function (r) {
+        var rName = typeof r === 'string' ? r : r.role;
+        return '<option value="' + esc(rName) + '"' + (rName === sel ? ' selected' : '') + '>' + esc(rName) + '</option>';
+      }).join('') + '</optgroup>';
+    }
+    var camps = state.campaigns || [];
+    if (camps.length) {
+      html += '<optgroup label="Campaigns (Isolated)">' + camps.map(function (c) {
+        var val = 'campaign:' + c.id;
+        return '<option value="' + esc(val) + '"' + (val === sel ? ' selected' : '') + '>Campaign: ' + esc(c.name || c.id) + '</option>';
+      }).join('') + '</optgroup>';
+    }
+    return html;
+  }
+
+  function extractPlaceholders(texts) {
+    var seen = {};
+    var out = [];
+    (texts || []).forEach(function (txt) {
+      var str = String(txt || '');
+      var re = /\{{1,2}\s*([a-zA-Z0-9_ ]+)\s*\}{1,2}/g;
+      var m;
+      while ((m = re.exec(str)) !== null) {
+        var k = m[1].trim().replace(/\s+/g, '_');
+        if (k && !seen[k]) {
+          seen[k] = true;
+          out.push({ key: k, label: k.replace(/_/g, ' '), source: 'detected' });
+        }
+      }
+    });
+    return out;
+  }
+
+  function normalizeCampaignVarsToList(rawVars) {
+    if (Array.isArray(rawVars)) return rawVars.slice();
+    if (rawVars && typeof rawVars === 'object') {
+      return Object.keys(rawVars).map(function (k) {
+        return { key: k, label: k.replace(/_/g, ' '), default: String(rawVars[k] == null ? '' : rawVars[k]), required: false };
+      });
+    }
+    return [];
   }
 
   function confirmModal(title, body, confirmLabel, onConfirm) {
@@ -4180,25 +4009,51 @@
 
   PAGES.prompts = {
     title: 'Prompts',
-    sub: 'What the agent says, and when it says it',
+    sub: 'What the agent or campaign says, and when it says it',
     actions: function () {
-      return '<div class="select-wrap" style="width:160px"><select class="select" id="prompt-role">' +
-        agentOptions() + '</select></div>' +
+      var isCamp = Boolean(activeCampaignTargetId());
+      return '<div class="select-wrap" style="width:210px"><select class="select" id="prompt-role">' +
+        targetOptions() + '</select></div>' +
         '<button class="btn secondary" id="prompt-add-agent">' + icon('plus', 16) + ' Add agent</button>' +
-        '<button class="btn secondary" id="prompt-del-agent">' + icon('trash', 16) + ' Delete agent</button>';
+        '<button class="btn secondary" id="prompt-del-agent"' + (isCamp ? ' style="display:none"' : '') + '>' + icon('trash', 16) + ' Delete agent</button>';
     },
     render: function () {
-      return Promise.all([
-        api('/api/tuning' + roleParam()),
-        api('/api/roles/' + encodeURIComponent(state.role) + '/variables').catch(function () { return { custom_variables: [], detected_variables: [], all_variables: [] }; })
-      ]).then(function (results) {
-        var t = results[0];
-        var varData = results[1] || {};
-        var parts = t.prompts || t.prompt_parts || {};
-        if (typeof parts === 'string') { try { parts = JSON.parse(parts); } catch (e) { parts = {}; } }
-        window.__aicall_sections = parts;
-        window.__aicall_current_role_vars = varData.custom_variables || [];
-        window.__aicall_detected_role_vars = varData.detected_variables || [];
+      return syncConfigTargets().then(function () {
+        // Refresh actions bar once campaigns list is loaded
+        var roleSel = el('prompt-role');
+        if (roleSel) roleSel.innerHTML = targetOptions();
+        var delBtn = el('prompt-del-agent');
+        if (delBtn) delBtn.style.display = activeCampaignTargetId() ? 'none' : '';
+
+        var campId = activeCampaignTargetId();
+        var loadReq = campId
+          ? api('/api/campaigns/' + encodeURIComponent(campId) + '/tuning').then(function (c) {
+              var parts = {
+                system: c.prompt || '',
+                greeting: c.greeting_text || '',
+                inbound_greeting: c.inbound_greeting_template || '',
+                variables: '',
+                history: [],
+                published: true,
+                version: 'campaign'
+              };
+              var cfgVars = normalizeCampaignVarsToList(c.custom_variables);
+              var detVars = extractPlaceholders([c.prompt, c.greeting_text, c.inbound_greeting_template, c.rag]);
+              return { t: { prompt: c.prompt || '', prompts: parts, _campaign: c }, varData: { custom_variables: cfgVars, detected_variables: detVars } };
+            })
+          : Promise.all([
+              api('/api/tuning' + roleParam()),
+              api('/api/roles/' + encodeURIComponent(state.role) + '/variables').catch(function () { return { custom_variables: [], detected_variables: [], all_variables: [] }; })
+            ]).then(function (results) { return { t: results[0], varData: results[1] || {} }; });
+
+        return loadReq.then(function (payload) {
+          var t = payload.t;
+          var varData = payload.varData || {};
+          var parts = t.prompts || t.prompt_parts || {};
+          if (typeof parts === 'string') { try { parts = JSON.parse(parts); } catch (e) { parts = {}; } }
+          window.__aicall_sections = parts;
+          window.__aicall_current_role_vars = varData.custom_variables || [];
+          window.__aicall_detected_role_vars = varData.detected_variables || [];
 
         var varCount = (window.__aicall_current_role_vars.length) || (window.__aicall_detected_role_vars.length);
         var history = parts.history || [];
@@ -4329,6 +4184,7 @@
           '<p class="muted">The text is added to the knowledge base. Any placeholders in the document, such as {{customer_name}} or [City], are detected and written into the Variables section automatically.</p>' +
           '</div></div>';
         return html;
+        });
       });
     },
     after: function () {
@@ -4470,12 +4326,21 @@
         saveVarBtn.onclick = function () {
           saveVarBtn.disabled = true;
           saveVarBtn.innerHTML = 'Saving…';
-          api('/api/roles/' + encodeURIComponent(state.role) + '/variables', {
-            method: 'POST',
-            body: { variables: window.__aicall_current_role_vars || [] }
-          }).then(function (res) {
+          var campId = activeCampaignTargetId();
+          var varSaveReq = campId
+            ? api('/api/campaigns/' + encodeURIComponent(campId) + '/tuning', {
+                method: 'POST',
+                body: { custom_variables: window.__aicall_current_role_vars || [] }
+              })
+            : api('/api/roles/' + encodeURIComponent(state.role) + '/variables', {
+                method: 'POST',
+                body: { variables: window.__aicall_current_role_vars || [] }
+              });
+          varSaveReq.then(function (res) {
             toast('Variables saved successfully', 'success');
-            window.__aicall_current_role_vars = res.custom_variables || window.__aicall_current_role_vars;
+            if (!campId) {
+              window.__aicall_current_role_vars = res.custom_variables || window.__aicall_current_role_vars;
+            }
             if (window.__aicall_sections) {
               window.__aicall_sections.variables = (window.__aicall_current_role_vars || []).map(function (v) { return '- ' + v.key; }).join('\n');
             }
@@ -4495,10 +4360,14 @@
                 countBadge.remove();
               }
             }
-            api('/api/roles/' + encodeURIComponent(state.role) + '/variables').then(function (fresh) {
-              window.__aicall_detected_role_vars = fresh.detected_variables || [];
+            if (!campId) {
+              api('/api/roles/' + encodeURIComponent(state.role) + '/variables').then(function (fresh) {
+                window.__aicall_detected_role_vars = fresh.detected_variables || [];
+                renderVariablesUI();
+              }).catch(function () {});
+            } else {
               renderVariablesUI();
-            }).catch(function () {});
+            }
           }).catch(function (err) {
             toast(String(err.message || err), 'danger');
           }).finally(function () {
@@ -4551,7 +4420,11 @@
             }
             if (gtTitle) gtTitle.textContent = 'Inbound greeting audio';
             if (gtDesc) gtDesc.textContent = 'The inbound greeting is played when someone calls in as pre recorded audio before the agent connects. Capture it live with the same voice the agent uses, or upload a recording.';
-            if (player) player.src = '/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav?variant=inbound';
+            var cidPlayer1 = activeCampaignTargetId();
+            var tok1 = encodeURIComponent(state.token || '');
+            if (player) player.src = cidPlayer1
+              ? ('/api/campaigns/' + encodeURIComponent(cidPlayer1) + '/greeting/audio?variant=inbound' + (tok1 ? ('&access_token=' + tok1) : ''))
+              : ('/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav?variant=inbound');
           } else if (currentTab !== 'variables') {
             titleEl.textContent = (currentTab === 'system' ? 'System prompt' : (currentTab.charAt(0).toUpperCase() + currentTab.slice(1)));
             if (subEl) {
@@ -4560,7 +4433,11 @@
             }
             if (gtTitle) gtTitle.textContent = 'Greeting audio';
             if (gtDesc) gtDesc.textContent = 'The greeting is played on the call as pre recorded audio before the agent connects. Capture it live with the same voice the agent uses, or upload a recording.';
-            if (player && currentTab === 'greeting') player.src = '/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav';
+            var cidPlayer2 = activeCampaignTargetId();
+            var tok2 = encodeURIComponent(state.token || '');
+            if (player && currentTab === 'greeting') player.src = cidPlayer2
+              ? ('/api/campaigns/' + encodeURIComponent(cidPlayer2) + '/greeting/audio' + (tok2 ? ('&access_token=' + tok2) : ''))
+              : ('/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav');
           }
           el('greeting-tools').style.display = (currentTab === 'greeting' || currentTab === 'inbound_greeting') ? 'block' : 'none';
           el('history-panel').style.display = currentTab === 'history' ? 'block' : 'none';
@@ -4570,9 +4447,9 @@
 
       var roleSelect = el('prompt-role');
       if (roleSelect) {
+        roleSelect.value = activeConfigTarget();
         roleSelect.onchange = function () {
-          state.role = roleSelect.value;
-          localStorage.setItem('aicall_role', state.role);
+          setConfigTarget(roleSelect.value);
           go('prompts');
         };
       }
@@ -4619,13 +4496,24 @@
         };
       }
 
+      function saveCampaignPromptSection(tabName, val) {
+        var cid = activeCampaignTargetId();
+        var body = {};
+        if (tabName === 'greeting') body.greeting_text = val;
+        else if (tabName === 'inbound_greeting') body.inbound_greeting_template = val;
+        else body.prompt = val;
+        return api('/api/campaigns/' + encodeURIComponent(cid) + '/tuning', { method: 'POST', body: body });
+      }
+
       var saveBtn = el('prompt-save');
       if (saveBtn) {
         saveBtn.onclick = function () {
           if (currentTab === 'history') { toast('History is read only', 'warning'); return; }
           saveBtn.disabled = true;
-          api('/api/tuning/prompt' + roleParam(), { method: 'POST', body: { field: currentTab, value: editor.value } })
-            .then(function () { toast('Draft saved', 'success'); go('prompts'); })
+          var req = activeCampaignTargetId()
+            ? saveCampaignPromptSection(currentTab, editor.value)
+            : api('/api/tuning/prompt' + roleParam(), { method: 'POST', body: { field: currentTab, value: editor.value } });
+          req.then(function () { toast('Saved', 'success'); go('prompts'); })
             .catch(function (e) { toast(String(e.message || e), 'danger'); })
             .finally(function () { saveBtn.disabled = false; });
         };
@@ -4636,8 +4524,10 @@
         publishBtn.onclick = function () {
           if (currentTab === 'history') { toast('History is read only', 'warning'); return; }
           publishBtn.disabled = true;
-          api('/api/tuning/publish' + roleParam(), { method: 'POST', body: { prompt: editor.value } })
-            .then(function () { toast('Published', 'success'); go('prompts'); })
+          var req = activeCampaignTargetId()
+            ? saveCampaignPromptSection(currentTab, editor.value)
+            : api('/api/tuning/publish' + roleParam(), { method: 'POST', body: { prompt: editor.value } });
+          req.then(function () { toast('Published', 'success'); go('prompts'); })
             .catch(function (e) { toast(String(e.message || e), 'danger'); })
             .finally(function () { publishBtn.disabled = false; });
         };
@@ -4652,11 +4542,17 @@
           capture.disabled = true;
           el('greeting-status').textContent = 'Capturing the greeting with the live voice…';
           var isIb = currentTab === 'inbound_greeting';
-          var captureUrl = '/api/tuning/capture-greeting-live' + roleParam() + (isIb ? '&variant=inbound' : '');
+          var campId = activeCampaignTargetId();
+          var tok = encodeURIComponent(state.token || '');
+          var captureUrl = campId
+            ? ('/api/campaigns/' + encodeURIComponent(campId) + '/greeting/capture-live' + (isIb ? '?variant=inbound' : ''))
+            : ('/api/tuning/capture-greeting-live' + roleParam() + (isIb ? '&variant=inbound' : ''));
           api(captureUrl, { method: 'POST', body: { greeting_text: text } })
             .then(function (d) {
               el('greeting-status').textContent = 'Greeting captured and saved as the pre recorded opener.';
-              var url = d.audio_url || d.url || ('/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav' + (isIb ? '?variant=inbound' : ''));
+              var url = campId
+                ? ('/api/campaigns/' + encodeURIComponent(campId) + '/greeting/audio?v=' + Date.now() + (isIb ? '&variant=inbound' : '') + (tok ? ('&access_token=' + tok) : ''))
+                : (d.audio_url || d.url || ('/vobiz/greeting/' + encodeURIComponent(state.role) + '.wav' + (isIb ? '?variant=inbound' : '')));
               el('greeting-player').src = url;
               toast('Greeting captured', 'success');
             })
@@ -4673,6 +4569,11 @@
         upload.onclick = function () { gfile.click(); };
         gfile.onchange = function () {
           if (!gfile.files || !gfile.files[0]) return;
+          if (activeCampaignTargetId()) {
+            toast('Use "Capture live audio" to record campaign greeting in the campaign voice', 'info');
+            gfile.value = '';
+            return;
+          }
           var form = new FormData();
           form.append('file', gfile.files[0]);
           upload.disabled = true;
@@ -4716,7 +4617,11 @@
           form.append('file', uploadFile.files[0]);
           upload.disabled = true;
           upload.innerHTML = 'Uploading…';
-          api('/api/tuning/upload-doc' + roleParam(), { method: 'POST', body: form })
+          var campId = activeCampaignTargetId();
+          var upEndpoint = campId
+            ? ('/api/campaigns/' + encodeURIComponent(campId) + '/rag/upload')
+            : ('/api/tuning/upload-doc' + roleParam());
+          api(upEndpoint, { method: 'POST', body: form })
             .then(function (d) {
               var added = d.variables_added || [];
               toast(added.length ? ('Document added. Variables detected: ' + added.join(', ')) : 'Document added to the knowledge base', 'success');
@@ -4731,55 +4636,66 @@
   // ── knowledge base, graph retrieval ──────────────────────────────────────
   PAGES.knowledge = {
     title: 'Knowledge Base',
-    sub: 'What the agent knows, and how it finds it',
+    sub: 'What the agent or campaign knows, and how it finds it',
     actions: function () {
-      return '<div class="select-wrap" style="width:160px"><select class="select" id="rag-role">' +
-        (typeof agentOptions === 'function' ? agentOptions() : '<option value="' + esc(state.role) + '">' + esc(state.role) + '</option>') + '</select></div>' +
+      var isCamp = Boolean(activeCampaignTargetId());
+      return '<div class="select-wrap" style="width:210px"><select class="select" id="rag-role">' +
+        targetOptions() + '</select></div>' +
         '<button class="btn secondary" id="rag-add-agent">' + icon('plus', 16) + ' Add agent</button>' +
-        '<button class="btn secondary" id="rag-del-agent">' + icon('trash', 16) + ' Delete agent</button>';
+        '<button class="btn secondary" id="rag-del-agent"' + (isCamp ? ' style="display:none"' : '') + '>' + icon('trash', 16) + ' Delete agent</button>';
     },
     render: function () {
-      return Promise.all([
-        api('/api/rag' + roleParam()),
-        api('/api/rag/stats' + roleParam())
-      ]).then(function (res) {
-        var rag = res[0] || {};
-        var stats = res[1] || {};
-        var text = rag.rag || rag.source_text || rag.text || '';
-        var entities = stats.top_entities || [];
-        return '<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">' +
-          kpi({ label: 'Chunks stored', value: stats.chunks || 0, foot: 'Indexed pieces of text' }) +
-          kpi({ label: 'Entities', value: stats.entities || 0, foot: 'Terms the graph knows' }) +
-          kpi({ label: 'Connections', value: stats.edges || 0, foot: 'Entities seen together' }) +
-          '</div>' +
-          '<div class="card" style="margin-top:16px"><div class="card-head"><div class="card-title">Source text</div>' +
-          '<div class="card-head-actions"><button class="btn secondary" id="rag-reindex">Rebuild graph</button>' +
-          '<span class="card-sub">' + (text.length || 0) + ' characters</span></div></div>' +
-          '<textarea class="editor" id="rag-editor" placeholder="Enter knowledge base text, product info, FAQs, etc..." style="min-height:34vh">' + esc(text) + '</textarea>' +
-          '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="rag-save">Save and rebuild</button></div>' +
-          '</div>' +
-          '<div class="grid-2" style="margin-top:16px">' +
-          '<div class="card"><div class="card-head"><div class="card-title">Ask the knowledge base</div></div>' +
-          '<div class="field"><label for="rag-q">Question</label><input class="input" id="rag-q" placeholder="What do we know about the renewal process?"></div>' +
-          '<button class="btn" id="rag-ask">Search</button>' +
-          '<div id="rag-results" style="margin-top:16px"></div></div>' +
-          '<div class="card"><div class="card-head"><div class="card-title">Entities in the graph</div>' +
-          '<div class="card-head-actions"><span class="card-sub">' + entities.length + ' shown</span></div></div>' +
-          (entities.length
-            ? '<div class="chips">' + entities.map(function (e) {
-                return '<span class="chip" title="' + esc(e.kind) + ', weight ' + e.weight + '">' + esc(e.name) + '</span>';
-              }).join('') + '</div>'
-            : emptyState('The graph is empty', 'Save some knowledge and the graph is built from it.', null, null, 'book')) +
-          '</div></div>';
+      return syncConfigTargets().then(function () {
+        var rSel = el('rag-role');
+        if (rSel) rSel.innerHTML = targetOptions();
+        var dBtn = el('rag-del-agent');
+        if (dBtn) dBtn.style.display = activeCampaignTargetId() ? 'none' : '';
+
+        var campId = activeCampaignTargetId();
+        var req = campId
+          ? api('/api/campaigns/' + encodeURIComponent(campId) + '/rag').then(function (cr) {
+              return [{ rag: cr.rag || '' }, cr];
+            })
+          : Promise.all([api('/api/rag' + roleParam()), api('/api/rag/stats' + roleParam())]);
+
+        return req.then(function (res) {
+          var rag = res[0] || {};
+          var stats = res[1] || {};
+          var text = rag.rag || rag.source_text || rag.text || '';
+          var entities = stats.top_entities || [];
+          return '<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">' +
+            kpi({ label: 'Chunks stored', value: stats.chunks || 0, foot: 'Indexed pieces of text' }) +
+            kpi({ label: 'Entities', value: stats.entities || 0, foot: 'Terms the graph knows' }) +
+            kpi({ label: 'Connections', value: stats.edges || 0, foot: 'Entities seen together' }) +
+            '</div>' +
+            '<div class="card" style="margin-top:16px"><div class="card-head"><div class="card-title">Source text' + (campId ? ' (Campaign Isolated)' : '') + '</div>' +
+            '<div class="card-head-actions"><button class="btn secondary" id="rag-reindex">Rebuild graph</button>' +
+            '<span class="card-sub">' + (text.length || 0) + ' characters</span></div></div>' +
+            '<textarea class="editor" id="rag-editor" placeholder="Enter knowledge base text, product info, FAQs, etc..." style="min-height:34vh">' + esc(text) + '</textarea>' +
+            '<div style="display:flex;gap:8px;margin-top:16px"><button class="btn" id="rag-save">Save and rebuild</button></div>' +
+            '</div>' +
+            '<div class="grid-2" style="margin-top:16px">' +
+            '<div class="card"><div class="card-head"><div class="card-title">Ask the knowledge base</div></div>' +
+            '<div class="field"><label for="rag-q">Question</label><input class="input" id="rag-q" placeholder="What do we know about the renewal process?"></div>' +
+            '<button class="btn" id="rag-ask">Search</button>' +
+            '<div id="rag-results" style="margin-top:16px"></div></div>' +
+            '<div class="card"><div class="card-head"><div class="card-title">Entities in the graph</div>' +
+            '<div class="card-head-actions"><span class="card-sub">' + entities.length + ' shown</span></div></div>' +
+            (entities.length
+              ? '<div class="chips">' + entities.map(function (e) {
+                  return '<span class="chip" title="' + esc(e.kind) + ', weight ' + e.weight + '">' + esc(e.name) + '</span>';
+                }).join('') + '</div>'
+              : emptyState('The graph is empty', 'Save some knowledge and the graph is built from it.', null, null, 'book')) +
+            '</div></div>';
+        });
       });
     },
     after: function () {
       var roleSelect = el('rag-role');
       if (roleSelect) {
-        roleSelect.value = state.role;
+        roleSelect.value = activeConfigTarget();
         roleSelect.onchange = function () {
-          state.role = roleSelect.value;
-          localStorage.setItem('aicall_role', state.role);
+          setConfigTarget(roleSelect.value);
           go('knowledge');
         };
       }
@@ -4828,9 +4744,13 @@
         save.onclick = function () {
           save.disabled = true;
           save.innerHTML = 'Saving…';
-          api('/api/rag' + roleParam(), { method: 'POST', body: { rag: el('rag-editor').value, role: state.role } })
-            .then(function (d) {
-              toast('Saved. ' + d.chunks + ' chunks, ' + (d.entities || 0) + ' entities, ' + (d.edges || 0) + ' connections', 'success');
+          var campId = activeCampaignTargetId();
+          var saveReq = campId
+            ? api('/api/campaigns/' + encodeURIComponent(campId) + '/tuning', { method: 'POST', body: { rag: el('rag-editor').value } })
+            : api('/api/rag' + roleParam(), { method: 'POST', body: { rag: el('rag-editor').value, role: state.role } });
+          saveReq.then(function (d) {
+              var ch = d.chunks !== undefined ? d.chunks : (d.rag_chunks || 0);
+              toast('Saved. ' + ch + ' chunks, ' + (d.entities || 0) + ' entities, ' + (d.edges || 0) + ' connections', 'success');
               go('knowledge');
             })
             .catch(function (e) { toast(String(e.message || e), 'danger'); })
@@ -4841,9 +4761,12 @@
       if (reindex) {
         reindex.onclick = function () {
           reindex.disabled = true;
-          api('/api/rag/reindex' + roleParam(), { method: 'POST' })
-            .then(function (d) {
-              toast('Graph rebuilt: ' + d.chunks + ' chunks, ' + d.entities + ' entities, ' + d.edges + ' connections', 'success');
+          var campId = activeCampaignTargetId();
+          var rxReq = campId
+            ? api('/api/campaigns/' + encodeURIComponent(campId) + '/rag/reindex', { method: 'POST' })
+            : api('/api/rag/reindex' + roleParam(), { method: 'POST' });
+          rxReq.then(function (d) {
+              toast('Graph rebuilt: ' + d.chunks + ' chunks, ' + (d.entities || 0) + ' entities, ' + (d.edges || 0) + ' connections', 'success');
               go('knowledge');
             })
             .catch(function (e) { toast(String(e.message || e), 'danger'); })
@@ -4857,7 +4780,11 @@
           if (!q) { toast('Ask a question first', 'warning'); return; }
           ask.disabled = true;
           ask.innerHTML = 'Searching…';
-          api('/api/rag/query' + roleParam() + '&q=' + encodeURIComponent(q))
+          var campId = activeCampaignTargetId();
+          var qUrl = campId
+            ? ('/api/campaigns/' + encodeURIComponent(campId) + '/rag/query?q=' + encodeURIComponent(q))
+            : ('/api/rag/query' + roleParam() + '&q=' + encodeURIComponent(q));
+          api(qUrl)
             .then(function (d) {
               var results = d.results || [];
               var host = el('rag-results');
@@ -4884,38 +4811,38 @@
   };
   // ── voice settings ───────────────────────────────────────────────────────
   var VOICE_DISPLAY = {
-    // ── Female (14) — calibrated from live Gemini 3.1 Flash acoustic stats ──
-    Zephyr:       { name: 'Ishita',   gender: 'female', desc: 'High warm voice, steady clear articulation' },
-    Kore:         { name: 'Bhavana',  gender: 'female', desc: 'Gentle high voice, soft unhurried cadence' },
-    Leda:         { name: 'Deepthi',  gender: 'female', desc: 'Bold warm voice, clear confident projection' },
-    Aoede:        { name: 'Nandini',  gender: 'female', desc: 'Soft light mid tone, crisp relaxed pacing' },
-    Callirrhoe:   { name: 'Meera',    gender: 'female', desc: 'Clear bright mid tone with crisp precision' },
-    Autonoe:      { name: 'Harini',   gender: 'female', desc: 'Poised lower-mid voice, brisk lively pace' },
-    Despina:      { name: 'Charu',    gender: 'female', desc: 'Bright expressive tone, crisp agile pitch' },
-    Erinome:      { name: 'Aadhya',   gender: 'female', desc: 'Crisp high-mid voice, upbeat fluent pace' },
-    Laomedeia:    { name: 'Kavya',    gender: 'female', desc: 'Full resonant mid voice, firm steady flow' },
-    Achernar:     { name: 'Esha',     gender: 'female', desc: 'Lightest high pitch, calm delicate cadence' },
-    Gacrux:       { name: 'Gauri',    gender: 'female', desc: 'Rich contralto voice, brisk energetic pace' },
-    Pulcherrima:  { name: 'Lakshmi',  gender: 'female', desc: 'Soft low contralto, light airy crisp tone' },
-    Vindemiatrix: { name: 'Ananya',   gender: 'female', desc: 'Grounded warm low-mid, slow composed flow' },
-    Sulafat:      { name: 'Jaya',     gender: 'female', desc: 'Brisk bright high tone, lively crisp flow' },
-    // ── Male (16) — calibrated from live Gemini 3.1 Flash acoustic stats ────
-    Puck:         { name: 'Arjun',    gender: 'male',   desc: 'Brisk buoyant baritone, punchy upbeat pace' },
-    Charon:       { name: 'Karthik',  gender: 'male',   desc: 'Soft deep bass, smooth unhurried cadence' },
-    Fenrir:       { name: 'Chetan',   gender: 'male',   desc: 'High lively tenor, crisp expressive energy' },
-    Orus:         { name: 'Pranav',   gender: 'male',   desc: 'Clear mid baritone, firm balanced cadence' },
-    Enceladus:    { name: 'Vikram',   gender: 'male',   desc: 'Strong dark baritone, bold fast delivery' },
-    Iapetus:      { name: 'Naveen',   gender: 'male',   desc: 'Deep grounded baritone, steady even weight' },
-    Umbriel:      { name: 'Harish',   gender: 'male',   desc: 'Bright mid tenor, crisp conversational flow' },
-    Algieba:      { name: 'Devendra', gender: 'male',   desc: 'Deepest warm bass, full commanding weight' },
-    Algenib:      { name: 'Bhaskar',  gender: 'male',   desc: 'Rich low bass, deliberate crisp precision' },
-    Rasalgethi:   { name: 'Omkar',    gender: 'male',   desc: 'Warm mid-high tenor, brisk smooth delivery' },
-    Alnilam:      { name: 'Gaurav',   gender: 'male',   desc: 'Full energetic tenor, brisk clear diction' },
-    Schedar:      { name: 'Irfan',    gender: 'male',   desc: 'Soft poised baritone, calm crisp delivery' },
-    Achird:       { name: 'Aarav',    gender: 'male',   desc: 'Light mid tenor, clean approachable flow' },
-    Zubenelgenubi:{ name: 'Farhan',   gender: 'male',   desc: 'Resonant mid tenor, brisk clear projection' },
-    Sadachbia:    { name: 'Jatin',    gender: 'male',   desc: 'Bright high tenor, lively clear inflections' },
-    Sadaltager:   { name: 'Manoj',    gender: 'male',   desc: 'Fastest crisp tenor, warm direct delivery' }
+    // ── Female (13) — original Gemini voice names, calibrated acoustic stats ─
+    Zephyr:       { name: 'Zephyr',       gender: 'female', desc: 'High warm voice, steady clear articulation' },
+    Kore:         { name: 'Kore',         gender: 'female', desc: 'Gentle high voice, soft unhurried cadence' },
+    Leda:         { name: 'Leda',         gender: 'female', desc: 'Bold warm voice, clear confident projection' },
+    Aoede:        { name: 'Aoede',        gender: 'female', desc: 'Soft light mid tone, crisp relaxed pacing' },
+    Callirrhoe:   { name: 'Callirrhoe',   gender: 'female', desc: 'Clear bright mid tone with crisp precision' },
+    Autonoe:      { name: 'Autonoe',      gender: 'female', desc: 'Poised lower-mid voice, brisk lively pace' },
+    Despina:      { name: 'Despina',      gender: 'female', desc: 'Bright expressive tone, crisp agile pitch' },
+    Erinome:      { name: 'Erinome',      gender: 'female', desc: 'Crisp high-mid voice, upbeat fluent pace' },
+    Laomedeia:    { name: 'Laomedeia',    gender: 'female', desc: 'Full resonant mid voice, firm steady flow' },
+    Achernar:     { name: 'Achernar',     gender: 'female', desc: 'Lightest high pitch, calm delicate cadence' },
+    Gacrux:       { name: 'Gacrux',       gender: 'female', desc: 'Rich contralto voice, brisk energetic pace' },
+    Vindemiatrix: { name: 'Vindemiatrix', gender: 'female', desc: 'Grounded warm low-mid, slow composed flow' },
+    Sulafat:      { name: 'Sulafat',      gender: 'female', desc: 'Brisk bright high tone, lively crisp flow' },
+    // ── Male (17) — original Gemini voice names, calibrated acoustic stats ───
+    Puck:         { name: 'Puck',         gender: 'male',   desc: 'Brisk buoyant baritone, punchy upbeat pace' },
+    Charon:       { name: 'Charon',       gender: 'male',   desc: 'Soft deep bass, smooth unhurried cadence' },
+    Fenrir:       { name: 'Fenrir',       gender: 'male',   desc: 'High lively tenor, crisp expressive energy' },
+    Orus:         { name: 'Orus',         gender: 'male',   desc: 'Clear mid baritone, firm balanced cadence' },
+    Enceladus:    { name: 'Enceladus',    gender: 'male',   desc: 'Strong dark baritone, bold fast delivery' },
+    Iapetus:      { name: 'Iapetus',      gender: 'male',   desc: 'Deep grounded baritone, steady even weight' },
+    Umbriel:      { name: 'Umbriel',      gender: 'male',   desc: 'Bright mid tenor, crisp conversational flow' },
+    Algieba:      { name: 'Algieba',      gender: 'male',   desc: 'Deepest warm bass, full commanding weight' },
+    Algenib:      { name: 'Algenib',      gender: 'male',   desc: 'Rich low bass, deliberate crisp precision' },
+    Rasalgethi:   { name: 'Rasalgethi',   gender: 'male',   desc: 'Warm mid-high tenor, brisk smooth delivery' },
+    Alnilam:      { name: 'Alnilam',      gender: 'male',   desc: 'Full energetic tenor, brisk clear diction' },
+    Schedar:      { name: 'Schedar',      gender: 'male',   desc: 'Soft poised baritone, calm crisp delivery' },
+    Achird:       { name: 'Achird',       gender: 'male',   desc: 'Light mid tenor, clean approachable flow' },
+    Pulcherrima:  { name: 'Pulcherrima',  gender: 'male',   desc: 'Forward mid-low baritone, crisp direct cadence' },
+    Zubenelgenubi:{ name: 'Zubenelgenubi',gender: 'male',   desc: 'Resonant mid tenor, brisk clear projection' },
+    Sadachbia:    { name: 'Sadachbia',    gender: 'male',   desc: 'Warm baritone pitch, lively clear inflections' },
+    Sadaltager:   { name: 'Sadaltager',   gender: 'male',   desc: 'Fastest crisp tenor, warm direct delivery' }
   };
   window.AICALL_VOICE_DISPLAY = VOICE_DISPLAY;
 
@@ -4939,23 +4866,36 @@
     title: 'Voice Settings',
     sub: 'Configure the live Indian English voice used on outbound & inbound calls and audition real voice clips',
     actions: function () {
-      return '';
+      var vTarget = (activeConfigTarget().indexOf('campaign:') === 0) ? activeConfigTarget() : 'global';
+      return '<div class="select-wrap" style="width:210px"><select class="select" id="voice-target">' +
+        targetOptions(vTarget, 'Global (All Default Calls)') + '</select></div>';
     },
     render: function () {
-      return api('/api/settings/voices').then(function (d) {
-        state._voiceData = d || {};
-        var voices = (d.voices || []).filter(function (v) { return v.supported !== false; });
-        var selected = String(d.selected || 'Leda');
-        var counts = d.counts || {
-          all: voices.length,
-          female: voices.filter(function (v) { return (v.gender || '').toLowerCase() === 'female'; }).length,
-          male: voices.filter(function (v) { return (v.gender || '').toLowerCase() === 'male'; }).length
-        };
-        var activeGenderFilter = state.voiceGenderFilter || 'all';
-        var regenerating = Boolean(d.regenerating);
-        var stale = Boolean(d.stale);
-        var sampleText = String(d.text || 'Hi, I am a voice assistant. This is my voice.');
-        var activeDisp = voiceDisplayInfo(selected);
+      return syncConfigTargets().then(function () {
+        var vTarget = (activeConfigTarget().indexOf('campaign:') === 0) ? activeConfigTarget() : 'global';
+        var vtSel = el('voice-target');
+        if (vtSel) vtSel.innerHTML = targetOptions(vTarget, 'Global (All Default Calls)');
+        var voiceCampId = (vTarget.indexOf('campaign:') === 0) ? vTarget.slice('campaign:'.length) : '';
+
+        return Promise.all([
+          api('/api/settings/voices'),
+          voiceCampId ? api('/api/campaigns/' + encodeURIComponent(voiceCampId) + '/tuning').catch(function () { return null; }) : Promise.resolve(null)
+        ]).then(function (pair) {
+          var d = pair[0] || {};
+          var campTuning = pair[1];
+          state._voiceData = d || {};
+          var voices = (d.voices || []).filter(function (v) { return v.supported !== false; });
+          var selected = (campTuning && campTuning.voice_name) ? String(campTuning.voice_name) : String(d.selected || 'Leda');
+          var counts = d.counts || {
+            all: voices.length,
+            female: voices.filter(function (v) { return (v.gender || '').toLowerCase() === 'female'; }).length,
+            male: voices.filter(function (v) { return (v.gender || '').toLowerCase() === 'male'; }).length
+          };
+          var activeGenderFilter = state.voiceGenderFilter || 'all';
+          var regenerating = Boolean(d.regenerating);
+          var stale = Boolean(d.stale);
+          var sampleText = String(d.text || 'Hi, I am a voice assistant. This is my voice.');
+          var activeDisp = voiceDisplayInfo(selected);
 
         var filteredVoices = voices.filter(function (v) {
           if (activeGenderFilter === 'all') return true;
@@ -5014,7 +4954,7 @@
           '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
             '<div>' +
               '<div class="card-title">Live Voice Configuration</div>' +
-              '<div class="card-sub" id="voice-active-summary">Selected for new calls: <span class="badge primary" style="font-size:12px">' + esc(activeDisp.name) + '</span> · ' + esc(counts.all || 0) + ' voices (' + esc(counts.female || 0) + ' female, ' + esc(counts.male || 0) + ' male)</div>' +
+              '<div class="card-sub" id="voice-active-summary">Selected for ' + (campTuning ? ('campaign <strong>' + esc(campTuning.name || voiceCampId) + '</strong>') : 'new calls') + ': <span class="badge primary" style="font-size:12px">' + esc(activeDisp.name) + '</span> · ' + esc(counts.all || 0) + ' voices (' + esc(counts.female || 0) + ' female, ' + esc(counts.male || 0) + ' male)</div>' +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:8px">' +
               '<span class="badge ' + statusTone + '" id="voice-regen-status">' + statusText + '</span>' +
@@ -5035,9 +4975,19 @@
           '</div>' +
         '</div>' +
         '<div class="voice-grid" id="voice-grid">' + cards + '</div>';
+        });
       });
     },
     after: function () {
+      var vtSel = el('voice-target');
+      if (vtSel) {
+        var curVT = (activeConfigTarget().indexOf('campaign:') === 0) ? activeConfigTarget() : 'global';
+        vtSel.value = curVT;
+        vtSel.onchange = function () {
+          setConfigTarget(vtSel.value === 'global' ? (state.role || 'sales_1') : vtSel.value);
+          go('voice');
+        };
+      }
       var meta = state._voiceData || {};
       var currentAudio = null;
       var activePrevBtn = null;
@@ -5163,15 +5113,17 @@
             var voiceId = selBtn.getAttribute('data-select-voice');
             if (!voiceId) return;
             var info = voiceDisplayInfo(voiceId);
+            var voiceCampId = activeCampaignTargetId();
 
             selBtn.disabled = true;
             selBtn.textContent = 'Saving…';
 
-            api('/api/settings/voice', {
-              method: 'POST',
-              body: { voice: voiceId }
-            }).then(function () {
-              toast('Active voice set to ' + info.name + ' for new calls', 'success');
+            var selReq = voiceCampId
+              ? api('/api/campaigns/' + encodeURIComponent(voiceCampId) + '/tuning', { method: 'POST', body: { voice_name: voiceId } })
+              : api('/api/settings/voice', { method: 'POST', body: { voice: voiceId } });
+
+            selReq.then(function () {
+              toast(voiceCampId ? ('Campaign voice set to ' + info.name) : ('Active voice set to ' + info.name + ' for new calls'), 'success');
 
               var allCards = grid.querySelectorAll('.voice-card');
               allCards.forEach(function (card) {
@@ -5202,7 +5154,9 @@
               var summaryEl = el('voice-active-summary');
               if (summaryEl) {
                 var cnt = meta.counts || {};
-                summaryEl.innerHTML = 'Selected for new calls: <span class="badge primary" style="font-size:12px">' + esc(info.name) + '</span> · ' + esc(cnt.all || 0) + ' voices (' + esc(cnt.female || 0) + ' female, ' + esc(cnt.male || 0) + ' male)';
+                var cObj = voiceCampId ? (state.campaigns || []).find(function (c) { return c.id === voiceCampId; }) : null;
+                var scopeTxt = voiceCampId ? ('campaign <strong>' + esc((cObj && cObj.name) || voiceCampId) + '</strong>') : 'new calls';
+                summaryEl.innerHTML = 'Selected for ' + scopeTxt + ': <span class="badge primary" style="font-size:12px">' + esc(info.name) + '</span> · ' + esc(cnt.all || 0) + ' voices (' + esc(cnt.female || 0) + ' female, ' + esc(cnt.male || 0) + ' male)';
               }
             }).catch(function (err) {
               selBtn.disabled = false;
@@ -5278,77 +5232,102 @@
   PAGES.llm = {
     title: 'Language',
     sub: 'Multi-Lingual Mirroring — Primary Calling Language',
+    actions: function () {
+      var lTarget = (activeConfigTarget().indexOf('campaign:') === 0) ? activeConfigTarget() : 'global';
+      return '<div class="select-wrap" style="width:210px"><select class="select" id="llm-target">' +
+        targetOptions(lTarget, 'Global (Default Calls)') + '</select></div>';
+    },
     render: function () {
-      return api('/api/llm/settings').then(function (s) {
-        s = s || {};
-        var mode = s.language_mode || 'mirror';
-        var allowed = (s.allowed_languages || '').split(',').filter(Boolean);
+      return syncConfigTargets().then(function () {
+        var lTarget = (activeConfigTarget().indexOf('campaign:') === 0) ? activeConfigTarget() : 'global';
+        var ltSel = el('llm-target');
+        if (ltSel) ltSel.innerHTML = targetOptions(lTarget, 'Global (Default Calls)');
+        var langCampId = (lTarget.indexOf('campaign:') === 0) ? lTarget.slice('campaign:'.length) : '';
 
-        var s2sLangs = [
-          { code: 'en-IN', label: 'Indian English (en-IN)' },
-          { code: 'en-US', label: 'US English (en-US)' },
-          { code: 'en-GB', label: 'British English (en-GB)' },
-          { code: 'hi-IN', label: 'Hindi (hi-IN)' },
-          { code: 'te-IN', label: 'Telugu (te-IN)' },
-          { code: 'ta-IN', label: 'Tamil (ta-IN)' },
-          { code: 'kn-IN', label: 'Kannada (kn-IN)' },
-          { code: 'bn-IN', label: 'Bengali (bn-IN)' },
-          { code: 'mr-IN', label: 'Marathi (mr-IN)' },
-          { code: 'gu-IN', label: 'Gujarati (gu-IN)' },
-          { code: 'es-ES', label: 'Spanish (es-ES)' },
-          { code: 'fr-FR', label: 'French (fr-FR)' },
-          { code: 'de-DE', label: 'German (de-DE)' },
-          { code: 'ar-SA', label: 'Arabic (ar-SA)' }
-        ];
+        return Promise.all([
+          api('/api/llm/settings'),
+          langCampId ? api('/api/campaigns/' + encodeURIComponent(langCampId) + '/tuning').catch(function () { return null; }) : Promise.resolve(null)
+        ]).then(function (pair) {
+          var s = pair[0] || {};
+          var campT = pair[1];
+          var mode = (campT && campT.language_mode) || s.language_mode || 'mirror';
+          var allowed = (s.allowed_languages || '').split(',').filter(Boolean);
 
-        var primaryLang = s.primary_language || 'en-IN';
+          var s2sLangs = [
+            { code: 'en-IN', label: 'Indian English (en-IN)' },
+            { code: 'en-US', label: 'US English (en-US)' },
+            { code: 'en-GB', label: 'British English (en-GB)' },
+            { code: 'hi-IN', label: 'Hindi (hi-IN)' },
+            { code: 'te-IN', label: 'Telugu (te-IN)' },
+            { code: 'ta-IN', label: 'Tamil (ta-IN)' },
+            { code: 'kn-IN', label: 'Kannada (kn-IN)' },
+            { code: 'bn-IN', label: 'Bengali (bn-IN)' },
+            { code: 'mr-IN', label: 'Marathi (mr-IN)' },
+            { code: 'gu-IN', label: 'Gujarati (gu-IN)' },
+            { code: 'es-ES', label: 'Spanish (es-ES)' },
+            { code: 'fr-FR', label: 'French (fr-FR)' },
+            { code: 'de-DE', label: 'German (de-DE)' },
+            { code: 'ar-SA', label: 'Arabic (ar-SA)' }
+          ];
 
-        return '<div style="max-width:640px;margin:0 auto">' +
-          '<div class="card">' +
-            '<div class="card-head">' +
-              '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
-                icon('lang', 16) + ' <span>Multi-Lingual Mirroring</span></div>' +
-            '</div>' +
+          var primaryLang = (campT && campT.default_language) || s.primary_language || 'en-IN';
 
-            '<div class="field">' +
-              '<label for="lang-primary">Primary Calling Language</label>' +
-              '<div class="select-wrap"><select class="select" id="lang-primary">' +
-                s2sLangs.map(function (lang) {
-                  return '<option value="' + esc(lang.code) + '"' +
-                    (lang.code === primaryLang ? ' selected' : '') + '>' +
-                    esc(lang.label) + '</option>';
-                }).join('') +
-              '</select></div>' +
-              '<div class="hint">The language the AI agent speaks by default on every call.</div>' +
-            '</div>' +
-
-            '<div class="field">' +
-              '<label for="lang-mode">Language Detection Mode</label>' +
-              '<div class="select-wrap"><select class="select" id="lang-mode">' +
-                '<option value="mirror"' + (mode === 'mirror' ? ' selected' : '') + '>Mirror caller language automatically</option>' +
-                '<option value="fixed"' + (mode === 'fixed' ? ' selected' : '') + '>Fixed — always use primary language</option>' +
-              '</select></div>' +
-              '<div class="hint">Mirror: agent switches to caller\'s language. Fixed: always speaks in the primary language above.</div>' +
-            '</div>' +
-
-            '<div class="field">' +
-              '<label>Allowed Dialects &amp; Languages</label>' +
-              '<div class="chips" id="lang-chips">' +
-                LANG_LIST.map(function (l) {
-                  return '<button class="chip' + (allowed.indexOf(l) >= 0 ? ' on' : '') + '" data-lang="' + esc(l) + '">' + esc(l) + '</button>';
-                }).join('') +
+          return '<div style="max-width:640px;margin:0 auto">' +
+            '<div class="card">' +
+              '<div class="card-head">' +
+                '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                  icon('lang', 16) + ' <span>Multi-Lingual Mirroring' + (campT ? (' — ' + esc(campT.name || langCampId)) : '') + '</span></div>' +
               '</div>' +
-              '<div class="hint" style="margin-top:8px">Select every language the agent is permitted to mirror.</div>' +
-            '</div>' +
 
-            '<div style="margin-top:20px">' +
-              '<button class="btn" id="lang-save" style="width:100%">' + icon('check', 14) + ' Save Language Settings</button>' +
+              '<div class="field">' +
+                '<label for="lang-primary">Primary Calling Language</label>' +
+                '<div class="select-wrap"><select class="select" id="lang-primary">' +
+                  s2sLangs.map(function (lang) {
+                    return '<option value="' + esc(lang.code) + '"' +
+                      (lang.code === primaryLang ? ' selected' : '') + '>' +
+                      esc(lang.label) + '</option>';
+                  }).join('') +
+                '</select></div>' +
+                '<div class="hint">The language the AI agent speaks by default on every call.</div>' +
+              '</div>' +
+
+              '<div class="field">' +
+                '<label for="lang-mode">Language Detection Mode</label>' +
+                '<div class="select-wrap"><select class="select" id="lang-mode">' +
+                  '<option value="mirror"' + (mode === 'mirror' ? ' selected' : '') + '>Mirror caller language automatically</option>' +
+                  '<option value="fixed"' + (mode === 'fixed' ? ' selected' : '') + '>Fixed — always use primary language</option>' +
+                '</select></div>' +
+                '<div class="hint">Mirror: agent switches to caller\'s language. Fixed: always speaks in the primary language above.</div>' +
+              '</div>' +
+
+              '<div class="field">' +
+                '<label>Allowed Dialects &amp; Languages</label>' +
+                '<div class="chips" id="lang-chips">' +
+                  LANG_LIST.map(function (l) {
+                    return '<button class="chip' + (allowed.indexOf(l) >= 0 ? ' on' : '') + '" data-lang="' + esc(l) + '">' + esc(l) + '</button>';
+                  }).join('') +
+                '</div>' +
+                '<div class="hint" style="margin-top:8px">Select every language the agent is permitted to mirror.</div>' +
+              '</div>' +
+
+              '<div style="margin-top:20px">' +
+                '<button class="btn" id="lang-save" style="width:100%">' + icon('check', 14) + ' Save Language Settings</button>' +
+              '</div>' +
             '</div>' +
-          '</div>' +
-        '</div>';
+          '</div>';
+        });
       });
     },
     after: function () {
+      var ltSel = el('llm-target');
+      if (ltSel) {
+        var curLT = (activeConfigTarget().indexOf('campaign:') === 0) ? activeConfigTarget() : 'global';
+        ltSel.value = curLT;
+        ltSel.onchange = function () {
+          setConfigTarget(ltSel.value === 'global' ? (state.role || 'sales_1') : ltSel.value);
+          go('llm');
+        };
+      }
       var chips = el('lang-chips');
       if (chips) {
         chips.addEventListener('click', function (e) {
@@ -5364,15 +5343,22 @@
             .map(function (c) { return c.getAttribute('data-lang'); });
           var primaryLang = el('lang-primary').value;
           var mode = el('lang-mode').value;
+          var langCampId = activeCampaignTargetId();
           save.disabled = true;
-          api('/api/llm/settings', {
-            method: 'POST',
-            body: {
-              primary_language: primaryLang,
-              language_mode: mode,
-              allowed_languages: chosen.join(',')
-            }
-          }).then(function () {
+          var req = langCampId
+            ? api('/api/campaigns/' + encodeURIComponent(langCampId) + '/tuning', {
+                method: 'POST',
+                body: { default_language: primaryLang, language_mode: mode }
+              })
+            : api('/api/llm/settings', {
+                method: 'POST',
+                body: {
+                  primary_language: primaryLang,
+                  language_mode: mode,
+                  allowed_languages: chosen.join(',')
+                }
+              });
+          req.then(function () {
             toast('Language settings saved', 'success');
             go('llm');
           }).catch(function (e) {

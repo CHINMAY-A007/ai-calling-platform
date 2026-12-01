@@ -36,7 +36,7 @@ if str(REPO_ROOT / "backend") not in sys.path:
 DEFAULT_SAMPLE_TEXT = "Hi, I am a voice assistant. This is my voice."
 
 CANDIDATE_CATALOGUE = [
-    # Female (14)
+    # Female (13)
     {"id": "Zephyr", "label": "Zephyr", "gender": "female"},
     {"id": "Kore", "label": "Kore", "gender": "female"},
     {"id": "Leda", "label": "Leda", "gender": "female"},
@@ -48,10 +48,9 @@ CANDIDATE_CATALOGUE = [
     {"id": "Laomedeia", "label": "Laomedeia", "gender": "female"},
     {"id": "Achernar", "label": "Achernar", "gender": "female"},
     {"id": "Gacrux", "label": "Gacrux", "gender": "female"},
-    {"id": "Pulcherrima", "label": "Pulcherrima", "gender": "female"},
     {"id": "Vindemiatrix", "label": "Vindemiatrix", "gender": "female"},
     {"id": "Sulafat", "label": "Sulafat", "gender": "female"},
-    # Male (16)
+    # Male (17)
     {"id": "Puck", "label": "Puck", "gender": "male"},
     {"id": "Charon", "label": "Charon", "gender": "male"},
     {"id": "Fenrir", "label": "Fenrir", "gender": "male"},
@@ -65,6 +64,7 @@ CANDIDATE_CATALOGUE = [
     {"id": "Alnilam", "label": "Alnilam", "gender": "male"},
     {"id": "Schedar", "label": "Schedar", "gender": "male"},
     {"id": "Achird", "label": "Achird", "gender": "male"},
+    {"id": "Pulcherrima", "label": "Pulcherrima", "gender": "male"},
     {"id": "Zubenelgenubi", "label": "Zubenelgenubi", "gender": "male"},
     {"id": "Sadachbia", "label": "Sadachbia", "gender": "male"},
     {"id": "Sadaltager", "label": "Sadaltager", "gender": "male"},

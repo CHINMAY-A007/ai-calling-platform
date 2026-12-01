@@ -803,10 +803,23 @@ async def save_campaign_tuning(
     )
 
     chunks = 0
+    entities_count = 0
+    edges_count = 0
     if data.rag is not None:
+        ns = f"campaign:{campaign_id}"
+        try:
+            from core import graph_rag
+            g_res = graph_rag.build_graph(ns, data.rag or "")
+            chunks = int(g_res.get("chunks", 0) or 0)
+            entities_count = int(g_res.get("entities", 0) or 0)
+            edges_count = int(g_res.get("edges", 0) or 0)
+        except Exception:
+            pass
         try:
             from rag import index_role_rag
-            chunks = index_role_rag(f"campaign:{campaign_id}", data.rag or "")
+            c2 = index_role_rag(ns, data.rag or "")
+            if not chunks:
+                chunks = c2
         except Exception as exc:
             logger.warning("Failed to re-index RAG for campaign={}: {}", campaign_id, exc)
 
@@ -826,21 +839,89 @@ async def save_campaign_tuning(
         except Exception:
             pass
 
-    return {"status": "saved", "campaign_id": campaign_id, "rag_chunks": chunks, "campaign": updated}
+    return {
+        "status": "saved",
+        "campaign_id": campaign_id,
+        "rag_chunks": chunks,
+        "entities": entities_count,
+        "edges": edges_count,
+        "campaign": updated,
+    }
 
 
 @router.get("/api/campaigns/{campaign_id}/rag")
 async def get_campaign_rag(campaign_id: str, user: dict = Depends(get_current_user)):
     from core.storage import get_campaign_state_sync
+    from core import graph_rag
 
     camp = get_campaign_state_sync(campaign_id)
     if not camp:
         raise HTTPException(status_code=404, detail="Campaign not found")
     rag_text = camp.get("rag") or ""
+    ns = f"campaign:{campaign_id}"
+    g_stats = graph_rag.stats(ns)
+    entities = graph_rag.top_entities(ns, limit=30)
+    if (not g_stats.get("has_graph") or g_stats.get("chunks", 0) == 0) and rag_text.strip():
+        try:
+            graph_rag.build_graph(ns, rag_text)
+            g_stats = graph_rag.stats(ns)
+            entities = graph_rag.top_entities(ns, limit=30)
+        except Exception as exc:
+            logger.warning("Auto build campaign graph failed {}: {}", campaign_id, exc)
     return {
         "campaign_id": campaign_id,
         "rag": rag_text,
         "documents": _parse_rag_documents(rag_text),
+        "chunks": g_stats.get("chunks", 0),
+        "entities": g_stats.get("entities", 0),
+        "edges": g_stats.get("edges", 0),
+        "top_entities": entities,
+    }
+
+
+@router.post("/api/campaigns/{campaign_id}/rag/reindex")
+async def reindex_campaign_rag(campaign_id: str, user: dict = Depends(get_current_user)):
+    from core.storage import get_campaign_state_sync
+    from core import graph_rag
+    from rag import index_role_rag
+
+    camp = get_campaign_state_sync(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    ns = f"campaign:{campaign_id}"
+    rag_text = camp.get("rag") or ""
+    g_res = graph_rag.build_graph(ns, rag_text)
+    index_role_rag(ns, rag_text)
+    return {
+        "status": "ok",
+        "campaign_id": campaign_id,
+        "chunks": g_res.get("chunks", 0),
+        "entities": g_res.get("entities", 0),
+        "edges": g_res.get("edges", 0),
+    }
+
+
+@router.get("/api/campaigns/{campaign_id}/rag/query")
+async def query_campaign_rag(campaign_id: str, q: str = "", user: dict = Depends(get_current_user)):
+    from core.storage import get_campaign_state_sync
+    from core import graph_rag
+
+    camp = get_campaign_state_sync(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    ns = f"campaign:{campaign_id}"
+    query_str = (q or "").strip()
+    if not graph_rag.stats(ns).get("has_graph") and (camp.get("rag") or "").strip():
+        try:
+            graph_rag.build_graph(ns, camp.get("rag") or "")
+        except Exception:
+            pass
+    results = graph_rag.search(ns, query_str, top_k=6)
+    return {
+        "campaign_id": campaign_id,
+        "query": query_str,
+        "results": results,
+        "entity_count": len(results),
     }
 
 
