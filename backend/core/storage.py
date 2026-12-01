@@ -624,6 +624,16 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                     call_window_end text DEFAULT '18:30' NOT NULL,
                     column_schema text DEFAULT '[]' NOT NULL,
                     settings text DEFAULT '{{}}' NOT NULL,
+                    prompt text DEFAULT '' NOT NULL,
+                    prompt_parts text DEFAULT '{{}}' NOT NULL,
+                    rag text DEFAULT '' NOT NULL,
+                    greeting_text text DEFAULT '' NOT NULL,
+                    inbound_greeting_template text DEFAULT '' NOT NULL,
+                    voice_name text DEFAULT '' NOT NULL,
+                    custom_variables text DEFAULT '[]' NOT NULL,
+                    delay_sec double precision DEFAULT 5.0 NOT NULL,
+                    from_number text DEFAULT '' NOT NULL,
+                    last_dispatched_at double precision DEFAULT 0.0 NOT NULL,
                     created_at text DEFAULT {_NOW_SQL} NOT NULL,
                     updated_at text DEFAULT {_NOW_SQL} NOT NULL
                 );
@@ -657,6 +667,29 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                 CREATE INDEX IF NOT EXISTS idx_dnc_list_tenant ON dnc_list(tenant_id);
             """)
             conn.commit()
+
+            # Migration: add isolated per-campaign workspace columns and call tracking campaign_id
+            for _cmp_sql in (
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS prompt TEXT DEFAULT '' NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS prompt_parts TEXT DEFAULT '{}' NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS rag TEXT DEFAULT '' NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS greeting_text TEXT DEFAULT '' NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS inbound_greeting_template TEXT DEFAULT '' NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS voice_name TEXT DEFAULT '' NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS custom_variables TEXT DEFAULT '[]' NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS delay_sec DOUBLE PRECISION DEFAULT 5.0 NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS from_number TEXT DEFAULT '' NOT NULL",
+                "ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS last_dispatched_at DOUBLE PRECISION DEFAULT 0.0 NOT NULL",
+                "ALTER TABLE call_attempts ADD COLUMN IF NOT EXISTS campaign_id TEXT DEFAULT ''",
+                "ALTER TABLE manual_calls ADD COLUMN IF NOT EXISTS campaign_id TEXT DEFAULT ''",
+                "CREATE INDEX IF NOT EXISTS idx_ca_campaign ON call_attempts(campaign_id)",
+                "CREATE INDEX IF NOT EXISTS idx_mc_campaign ON manual_calls(campaign_id)",
+            ):
+                try:
+                    conn.execute(_cmp_sql)
+                    conn.commit()
+                except psycopg2.Error:
+                    conn.rollback()
 
             # Initialize Vobiz accounts (if configured in .env)
             from config import settings
@@ -1092,8 +1125,11 @@ async def get_leads(
     order: str = "created",
     modulo: int = None,
     remainder: int = None,
+    unassigned_only: bool = False,
 ) -> list[dict]:
-    return await asyncio.to_thread(_get_leads_sync, role, status, limit, order, modulo, remainder)
+    return await asyncio.to_thread(
+        _get_leads_sync, role, status, limit, order, modulo, remainder, unassigned_only
+    )
 
 def _get_leads_sync(
     role: str,
@@ -1102,10 +1138,13 @@ def _get_leads_sync(
     order: str = "created",
     modulo: int = None,
     remainder: int = None,
+    unassigned_only: bool = False,
 ) -> list[dict]:
     conn = _get_conn()
     query = "SELECT * FROM leads WHERE role = %s"
     params = [role]
+    if unassigned_only:
+        query += " AND COALESCE(campaign_id, '') = ''"
     if status:
         query += " AND status = %s"
         params.append(status)
@@ -1688,13 +1727,14 @@ def _wipe_leads_sync(role: str):
     _invalidate_state_cache()
 
 
-async def get_lead_counts(role: str) -> dict:
-    return await asyncio.to_thread(_get_lead_counts_sync, role)
+async def get_lead_counts(role: str, *, unassigned_only: bool = False) -> dict:
+    return await asyncio.to_thread(_get_lead_counts_sync, role, unassigned_only)
 
-def _get_lead_counts_sync(role: str) -> dict:
+def _get_lead_counts_sync(role: str, unassigned_only: bool = False) -> dict:
     conn = _get_conn()
+    where_clause = "role = %s AND COALESCE(campaign_id, '') = ''" if unassigned_only else "role = %s"
     rows = conn.execute(
-        "SELECT status, COUNT(*) as count FROM leads WHERE role = %s GROUP BY status",
+        f"SELECT status, COUNT(*) as count FROM leads WHERE {where_clause} GROUP BY status",
         (role,)
     ).fetchall()
     counts = {"total": 0, "pending": 0, "dialing": 0, "completed": 0, "failed": 0, "not_interested": 0}
@@ -3277,9 +3317,9 @@ def _update_scheduled_callback_analysis_sync(
 
 # ?????? Call Attempt History CRUD ???????????????????????????????????????????????????????????????????????????????????????????????????????????????
 
-_CA_COLS = "id, lead_id, role, attempt_number, log_id, status, disposition, summary, rating, duration_sec, callback_scheduled_at, error, created_at"
+_CA_COLS = "id, lead_id, role, campaign_id, attempt_number, log_id, status, disposition, summary, rating, duration_sec, callback_scheduled_at, error, created_at"
 
-_CA_COLS_LIST = "id, lead_id, role, attempt_number, log_id, status, disposition, summary, rating, duration_sec, callback_scheduled_at, error, created_at"
+_CA_COLS_LIST = "id, lead_id, role, campaign_id, attempt_number, log_id, status, disposition, summary, rating, duration_sec, callback_scheduled_at, error, created_at"
 
 
 async def add_call_attempt(
@@ -3294,11 +3334,12 @@ async def add_call_attempt(
     duration_sec: float | None = None,
     callback_scheduled_at: float | None = None,
     error: str = "",
+    campaign_id: str = "",
 ) -> int:
     return await asyncio.to_thread(
         _add_call_attempt_sync,
         lead_id, role, attempt_number, log_id, status,
-        disposition, summary, rating, duration_sec, callback_scheduled_at, error,
+        disposition, summary, rating, duration_sec, callback_scheduled_at, error, campaign_id,
     )
 
 
@@ -3314,15 +3355,17 @@ def _add_call_attempt_sync(
     duration_sec: float | None = None,
     callback_scheduled_at: float | None = None,
     error: str = "",
+    campaign_id: str = "",
 ) -> int:
     conn = _get_conn()
     cur = conn.execute(
         "INSERT INTO call_attempts "
-        "(lead_id, role, attempt_number, log_id, status, disposition, summary, rating, duration_sec, callback_scheduled_at, error) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "(lead_id, role, campaign_id, attempt_number, log_id, status, disposition, summary, rating, duration_sec, callback_scheduled_at, error) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             int(lead_id),
             role,
+            (campaign_id or "")[:80],
             int(attempt_number),
             (log_id or "")[:200],
             (status or "completed")[:50],
@@ -3677,13 +3720,43 @@ def set_app_setting(key: str, value: str) -> None:
         logger.warning("set_app_setting failed for {}: {}", key, e)
 
 
-def get_live_voice(role: str = "") -> str:
+DEFAULT_VOICE_SAMPLE_TEXT = "Hi, I am a voice assistant. This is my voice."
+
+
+def get_live_voice(role: str = "", campaign_id: str = "") -> str:
     """Resolution order for calls:
-    1. DB app_settings 'live_voice'
-    2. Role-specific env GEMINI_LIVE_VOICE_<ROLE>
-    3. Global env GEMINI_LIVE_VOICE
-    4. Fallback 'Leda'
+    1. Per-campaign voice_name (when campaign_id is specified and non-empty)
+    2. Per-role app_meta 'active_voice:{role}' (when role is specified and set)
+    3. Global DB app_settings 'live_voice'
+    4. Role-specific env GEMINI_LIVE_VOICE_<ROLE>
+    5. Global env GEMINI_LIVE_VOICE
+    6. Fallback 'Leda'
     """
+    if campaign_id:
+        try:
+            conn = _get_conn()
+            row = conn.execute(
+                "SELECT voice_name FROM campaigns WHERE id = %s",
+                (campaign_id.strip(),),
+            ).fetchone()
+            if row and (row.get("voice_name") or "").strip():
+                return str(row["voice_name"]).strip()
+        except Exception as e:
+            logger.debug("Campaign voice lookup skipped for {}: {}", campaign_id, e)
+
+    if role:
+        try:
+            conn = _get_conn()
+            r_norm = role.strip().lower()
+            row = conn.execute(
+                "SELECT value FROM app_meta WHERE key = %s",
+                (f"active_voice:{r_norm}",),
+            ).fetchone()
+            if row and (row.get("value") or "").strip():
+                return str(row["value"]).strip()
+        except Exception:
+            pass
+
     db_val = get_app_setting("live_voice")
     if db_val and db_val.strip():
         return db_val.strip()
@@ -3701,21 +3774,51 @@ def get_live_voice(role: str = "") -> str:
     return "Leda"
 
 
-def set_live_voice(voice: str, role: str = "") -> None:
-    """Save selected voice in DB app_settings, optionally sync role voice, and invalidate greeting audio."""
-    v = voice.strip()
-    set_app_setting("live_voice", v)
+def set_live_voice(voice: str, role: str = "", campaign_id: str = "") -> None:
+    """Save selected voice in DB (campaign, per-role, or global) and invalidate greeting caches."""
+    v = (voice or "").strip()
+    if not v:
+        return
+    if campaign_id:
+        try:
+            conn = _get_conn()
+            conn.execute(
+                f"UPDATE campaigns SET voice_name = %s, updated_at = {_NOW_SQL} WHERE id = %s",
+                (v, campaign_id.strip()),
+            )
+            conn.commit()
+        except Exception as e:
+            logger.warning("Failed to save voice_name for campaign {}: {}", campaign_id, e)
+        invalidate_cached_greetings()
+        return
+
     if role:
+        r_norm = role.strip().lower()
         try:
             conn = _get_conn()
             conn.execute(
                 "INSERT INTO app_meta (key, value) VALUES (%s, %s) "
                 "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value",
-                (f"active_voice:{role}", v),
+                (f"active_voice:{r_norm}", v),
             )
             conn.commit()
         except Exception as e:
-            logger.warning("Failed to save active_voice for role {}: {}", role, e)
+            logger.warning("Failed to save active_voice for role {}: {}", r_norm, e)
+        if r_norm == "sales_1":
+            set_app_setting("live_voice", v)
+    else:
+        set_app_setting("live_voice", v)
+        # Clear stale per-role overrides so a global voice selection takes effect cleanly
+        try:
+            from core.tenancy import current_tenant_id, ensure_tenant_context
+            if not current_tenant_id():
+                ensure_tenant_context()
+            conn = _get_conn()
+            conn.execute("DELETE FROM app_meta WHERE key LIKE %s", ("active_voice:%",))
+            conn.commit()
+            _invalidate_state_cache()
+        except Exception as e:
+            logger.debug("Clearing role voice overrides skipped: {}", e)
     invalidate_cached_greetings()
 
 
@@ -3731,7 +3834,7 @@ def get_voice_sample_text() -> str:
     env_text = os.getenv("VOICE_SAMPLE_TEXT")
     if env_text and env_text.strip():
         return env_text.strip()
-    return "Hello, thank you for calling AICall AI. I am here to assist you with your inquiry. How can I help you today?"
+    return DEFAULT_VOICE_SAMPLE_TEXT
 
 
 def set_voice_sample_text(text: str) -> str:
@@ -3753,22 +3856,182 @@ def invalidate_cached_greetings() -> None:
         logger.warning("invalidate_cached_greetings error: {}", e)
 
 
-def get_active_voice_setting(role: str) -> str | None:
-    # First check DB app_settings live_voice
-    db_voice = get_app_setting("live_voice")
-    if db_voice and db_voice.strip():
-        return db_voice.strip()
+def get_active_voice_setting(role: str, campaign_id: str = "") -> str | None:
+    return get_live_voice(role, campaign_id=campaign_id)
 
+
+def set_active_voice_setting(voice: str, role: str = "", campaign_id: str = "") -> None:
+    set_live_voice(voice, role, campaign_id=campaign_id)
+
+
+def get_campaign_state_sync(campaign_id: str) -> dict | None:
+    """Return full isolated state dictionary for one campaign workspace."""
+    cid = (campaign_id or "").strip()
+    if not cid:
+        return None
     conn = _get_conn()
-    key = f"active_voice:{role}"
-    row = conn.execute("SELECT value FROM app_meta WHERE key = %s", (key,)).fetchone()
-    if row and row["value"]:
-        return str(row["value"])
-    return None
+    row = conn.execute("SELECT * FROM campaigns WHERE id = %s", (cid,)).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    for k, default in (
+        ("numbers", []),
+        ("column_schema", []),
+        ("settings", {}),
+        ("prompt_parts", {}),
+        ("custom_variables", []),
+    ):
+        raw = d.get(k)
+        if isinstance(raw, str):
+            try:
+                d[k] = json.loads(raw) if raw.strip() else default
+            except Exception:
+                d[k] = default
+        elif raw is None:
+            d[k] = default
+    return d
 
 
-def set_active_voice_setting(voice: str, role: str) -> None:
-    set_live_voice(voice, role)
+def get_running_campaigns_sync() -> list[dict]:
+    """Return all active running campaigns ordered fairly by least-recently dispatched."""
+    conn = _get_conn()
+    rows = conn.execute(
+        "SELECT * FROM campaigns WHERE status = 'running' "
+        "ORDER BY COALESCE(last_dispatched_at, 0.0) ASC, created_at ASC"
+    ).fetchall()
+    out: list[dict] = []
+    for row in rows:
+        d = dict(row)
+        for k, default in (
+            ("numbers", []),
+            ("column_schema", []),
+            ("settings", {}),
+            ("prompt_parts", {}),
+            ("custom_variables", []),
+        ):
+            raw = d.get(k)
+            if isinstance(raw, str):
+                try:
+                    d[k] = json.loads(raw) if raw.strip() else default
+                except Exception:
+                    d[k] = default
+            elif raw is None:
+                d[k] = default
+        out.append(d)
+    return out
+
+
+def get_leads_for_campaign_sync(
+    campaign_id: str,
+    status: str = None,
+    limit: int = 500,
+) -> list[dict]:
+    """Fetch leads scoped strictly to one campaign_id."""
+    conn = _get_conn()
+    query = "SELECT * FROM leads WHERE campaign_id = %s"
+    params: list = [campaign_id]
+    if status:
+        query += " AND status = %s"
+        params.append(status)
+    query += " ORDER BY id ASC LIMIT %s"
+    params.append(int(limit))
+    rows = conn.execute(query, params).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+async def get_leads_for_campaign(campaign_id: str, status: str = None, limit: int = 500) -> list[dict]:
+    return await asyncio.to_thread(get_leads_for_campaign_sync, campaign_id, status, limit)
+
+
+def touch_campaign_dispatched_sync(campaign_id: str) -> None:
+    """Update last_dispatched_at timestamp for fair round-robin across shared-number campaigns."""
+    try:
+        import time as _t
+        conn = _get_conn()
+        conn.execute(
+            "UPDATE campaigns SET last_dispatched_at = %s WHERE id = %s",
+            (float(_t.time()), campaign_id),
+        )
+        conn.commit()
+    except Exception as e:
+        logger.debug("touch_campaign_dispatched_sync skipped: {}", e)
+
+
+def save_campaign_state_sync(
+    campaign_id: str,
+    *,
+    prompt: str = None,
+    prompt_parts: dict = None,
+    rag: str = None,
+    greeting_text: str = None,
+    inbound_greeting_template: str = None,
+    voice_name: str = None,
+    custom_variables: dict | list = None,
+    delay_sec: float = None,
+    from_number: str = None,
+    language_mode: str = None,
+    default_language: str = None,
+    call_window_start: str = None,
+    call_window_end: str = None,
+    status: str = None,
+) -> dict | None:
+    """Persist isolated tuning/RAG/greeting/voice fields strictly for one campaign."""
+    cid = (campaign_id or "").strip()
+    if not cid:
+        return None
+    fields: list[str] = []
+    values: list = []
+    if status is not None:
+        fields.append("status = %s")
+        values.append(status.strip())
+    if prompt is not None:
+        fields.append("prompt = %s")
+        values.append(prompt)
+    if prompt_parts is not None:
+        fields.append("prompt_parts = %s")
+        values.append(json.dumps(prompt_parts, ensure_ascii=False))
+    if rag is not None:
+        fields.append("rag = %s")
+        values.append(rag)
+    if greeting_text is not None:
+        fields.append("greeting_text = %s")
+        values.append(greeting_text)
+    if inbound_greeting_template is not None:
+        fields.append("inbound_greeting_template = %s")
+        values.append(inbound_greeting_template)
+    if voice_name is not None:
+        fields.append("voice_name = %s")
+        values.append(voice_name.strip())
+    if custom_variables is not None:
+        fields.append("custom_variables = %s")
+        values.append(json.dumps(custom_variables, ensure_ascii=False))
+    if delay_sec is not None:
+        fields.append("delay_sec = %s")
+        values.append(float(delay_sec))
+    if from_number is not None:
+        fields.append("from_number = %s")
+        values.append(from_number.strip())
+    if language_mode is not None:
+        fields.append("language_mode = %s")
+        values.append(language_mode.strip())
+    if default_language is not None:
+        fields.append("default_language = %s")
+        values.append(default_language.strip())
+    if call_window_start is not None:
+        fields.append("call_window_start = %s")
+        values.append(call_window_start.strip())
+    if call_window_end is not None:
+        fields.append("call_window_end = %s")
+        values.append(call_window_end.strip())
+    if fields:
+        conn = _get_conn()
+        values.append(cid)
+        conn.execute(
+            f"UPDATE campaigns SET {', '.join(fields)}, updated_at = {_NOW_SQL} WHERE id = %s",
+            tuple(values),
+        )
+        conn.commit()
+    return get_campaign_state_sync(cid)
 
 
 def _claim_next_immediate_callback_sync(role: str, now_epoch: float) -> dict | None:

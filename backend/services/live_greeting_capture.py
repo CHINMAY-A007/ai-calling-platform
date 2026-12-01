@@ -18,16 +18,16 @@ from loguru import logger
 from config import settings
 
 
-def _role_voice(role: str) -> str:
-    """Pick the live voice for a role (DB app_settings first, then role env, then global fallback)."""
+def _role_voice(role: str, campaign_id: str = "") -> str:
+    """Pick the live voice for a role/campaign (campaign -> per-role -> global -> env -> Leda)."""
     try:
         from core.storage import get_live_voice
-        return get_live_voice(role)
+        return get_live_voice(role, campaign_id=campaign_id)
     except Exception:
         return "Leda"
 
 
-async def capture_live_greeting_pcm(role: str, text: str):
+async def capture_live_greeting_pcm(role: str, text: str, voice_override: str = "", campaign_id: str = ""):
     """Speak ``text`` via Gemini 3.1 Flash and return ``(pcm, sample_rate)``.
 
     Sample rate is Gemini Live's native 24 kHz; callers resample to 16 kHz
@@ -35,7 +35,7 @@ async def capture_live_greeting_pcm(role: str, text: str):
     """
     api_key = (settings.gemini_api_key or "").strip()
     model = (settings.gemini_live_model or "models/gemini-3.1-flash-live-preview").strip()
-    voice = _role_voice(role)
+    voice = (voice_override or "").strip() or _role_voice(role, campaign_id=campaign_id)
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY not set — cannot capture greeting")
 
@@ -45,14 +45,14 @@ async def capture_live_greeting_pcm(role: str, text: str):
         f"?key={api_key}"
     )
     system_text = (
-        "You are an authentic, warm, articulate Indian woman speaking on a phone call with a prospect. Your voice is LEDA. "
+        f"You are an authentic, warm, articulate Indian AI voice agent speaking on a phone call with a prospect. Your voice is {voice}. "
         "MANDATORY INDIAN ACCENT: Whatever language you speak (English, Kannada, Malayalam, Hindi, Bengali), you MUST speak with a distinct, 100% authentic INDIAN ACCENT. "
         "Absolutely ZERO American, British, or Western accent. "
         "If the text is in Kannada (ಕನ್ನಡ), speak in warm, natural spoken Kannada (authentic Bengaluru / Karnataka conversational pronunciation and rhythm). "
         "If the text is in Malayalam (മലയാളം), speak in warm, natural spoken Malayalam (authentic Kerala conversational pronunciation and rhythm). "
         "If the text is in Bengali (বাংলা), speak in authentic, native Indian Bengali (Kolkata / West Bengal) with melodic cadence and sweetness. "
         "If the text is in English, speak in clear, natural Indian English with Indian phonology and cadence. "
-        "Do NOT sound robotic, synthetic, flat, or American. Sound 100% like a real Indian woman on the phone. "
+        "Do NOT sound robotic, synthetic, flat, or American. Sound 100% like a real Indian speaker on the phone. "
         "Speak the greeting EXACTLY as written below, word for word, at a fluid, warm, natural human pace without robotic breaks. "
         "Do not add any extra words, filler, or commentary. Output only the spoken greeting."
     )

@@ -123,8 +123,33 @@ async def _vobiz_answer_impl(
     camp_id: Optional[str] = None,
     role: Optional[str] = None,
     request: Optional[Request] = None,
+    campaign_id: Optional[str] = None,
 ) -> Response:
     normalized_role = normalize_console_role(role) if role else None
+    if not campaign_id and request is not None:
+        try:
+            campaign_id = (request.query_params.get("campaign_id") or "").strip() or None
+        except Exception:
+            campaign_id = None
+    if camp_id and campaign_id and (camp_id not in _CAMPAIGN_DATA or not _CAMPAIGN_DATA[camp_id].get("_campaign_id")):
+        try:
+            from core.storage import get_campaign_state_sync
+            camp_cfg = get_campaign_state_sync(campaign_id)
+            if camp_cfg:
+                entry = _CAMPAIGN_DATA.setdefault(camp_id, {"_role": normalized_role or camp_cfg.get("role") or "sales_1"})
+                entry.update({
+                    "_campaign_id": campaign_id,
+                    "campaign_id": campaign_id,
+                    "prompt": (camp_cfg.get("prompt") or entry.get("prompt") or "").strip(),
+                    "rag": (camp_cfg.get("rag") or entry.get("rag") or "").strip(),
+                    "greeting_text": (camp_cfg.get("greeting_text") or entry.get("greeting_text") or "").strip(),
+                    "inbound_greeting_template": (camp_cfg.get("inbound_greeting_template") or "").strip(),
+                    "_voice": (camp_cfg.get("voice_name") or "").strip(),
+                    "_language_code": (camp_cfg.get("language") or "en-IN").strip(),
+                    "_custom_variables": camp_cfg.get("custom_variables") or {},
+                })
+        except Exception as _hyd_err:
+            logger.debug("Campaign hydration skipped in answer for {}: {}", campaign_id, _hyd_err)
 
     # If camp_id is in _CAMPAIGN_DATA, WE initiated this call (manual or campaign).
     # The slot was already acquired by the campaign worker before dial — skip the
@@ -364,13 +389,13 @@ async def _start_vobiz_call_recording(call_uuid: str, camp_id: str = ""):
 
 
 @router.post("/vobiz/answer")
-async def vobiz_answer_post(request: Request, camp_id: Optional[str] = None, role: Optional[str] = None):
-    return await _vobiz_answer_impl(camp_id=camp_id, role=role, request=request)
+async def vobiz_answer_post(request: Request, camp_id: Optional[str] = None, role: Optional[str] = None, campaign_id: Optional[str] = None):
+    return await _vobiz_answer_impl(camp_id=camp_id, role=role, request=request, campaign_id=campaign_id)
 
 
 @router.get("/vobiz/answer")
-async def vobiz_answer_get(request: Request, camp_id: Optional[str] = None, role: Optional[str] = None):
-    return await _vobiz_answer_impl(camp_id=camp_id, role=role, request=request)
+async def vobiz_answer_get(request: Request, camp_id: Optional[str] = None, role: Optional[str] = None, campaign_id: Optional[str] = None):
+    return await _vobiz_answer_impl(camp_id=camp_id, role=role, request=request, campaign_id=campaign_id)
 
 
 @router.websocket("/ws/vobiz")
@@ -533,11 +558,36 @@ async def vobiz_incoming(request: Request):
         "phone": from_digits,
         "name": lead_name or "Unknown",
     }
+    matched_camp_id = str((lead or {}).get("campaign_id") or "").strip() if lead else ""
+    if matched_camp_id:
+        try:
+            from core.storage import get_campaign_state_sync
+            camp_cfg = get_campaign_state_sync(matched_camp_id)
+            if camp_cfg:
+                inb_gt = (camp_cfg.get("inbound_greeting_template") or camp_cfg.get("greeting_text") or "").strip()
+                _CAMPAIGN_DATA[camp_id].update({
+                    **lead,
+                    "_role": role,
+                    "_inbound": True,
+                    "_lead_id": lead.get("id"),
+                    "_campaign_id": matched_camp_id,
+                    "campaign_id": matched_camp_id,
+                    "prompt": (camp_cfg.get("prompt") or "").strip(),
+                    "rag": (camp_cfg.get("rag") or "").strip(),
+                    "greeting_text": inb_gt,
+                    "inbound_greeting_template": inb_gt,
+                    "_voice": (camp_cfg.get("voice_name") or "").strip(),
+                    "_language_code": (camp_cfg.get("language") or "en-IN").strip(),
+                    "_custom_variables": camp_cfg.get("custom_variables") or {},
+                })
+        except Exception as _ce:
+            logger.debug("Failed to hydrate inbound campaign context {}: {}", matched_camp_id, _ce)
     try:
         from core.state import resolved_inbound_greeting, resolved_greeting_text
 
-        inbound_gt = resolved_inbound_greeting(role)
-        _CAMPAIGN_DATA[camp_id]["greeting_text"] = (inbound_gt or resolved_greeting_text(role) or "").strip()
+        if not _CAMPAIGN_DATA[camp_id].get("_campaign_id"):
+            inbound_gt = resolved_inbound_greeting(role)
+            _CAMPAIGN_DATA[camp_id]["greeting_text"] = (inbound_gt or resolved_greeting_text(role) or "").strip()
     except Exception:
         pass
     wss_url += f"?camp_id={quote(camp_id, safe='')}"

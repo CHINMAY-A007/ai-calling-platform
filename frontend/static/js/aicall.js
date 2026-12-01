@@ -3091,55 +3091,174 @@
           state.campaignId = current;
         }
         var active = campaigns.filter(function (c) { return c.id === current; })[0] || campaigns[0];
+        state._activeCampaign = active;
         var routingMode = active.routing_mode || 'single';
+        var activeTab = state.campaignTab || 'leads';
 
-        var html = '<div class="card" style="margin-bottom:16px"><div class="card-head">' +
-          '<div class="card-title">Campaign Settings &amp; Overview</div>' +
-          '<div class="card-head-actions" style="display:flex;align-items:center;gap:12px">' +
-          '<div class="select-wrap" style="width:200px">' +
-          '<select class="select" id="cmp-switch">' + campaigns.map(function (c) {
-            return '<option value="' + esc(c.id) + '"' + (c.id === current ? ' selected' : '') + '>' +
-              esc(c.name) + '</option>';
-          }).join('') + '</select></div></div></div>' +
-          '<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">' +
-          kpi({ label: 'Leads', value: active.leads_total || 0, foot: 'In this campaign' }) +
-          kpi({ label: 'Waiting', value: active.leads_pending || 0, foot: 'Not dialled yet' }) +
-          kpi({ label: 'Reached', value: active.leads_done || 0, foot: 'Answered or completed' }) +
-          kpi({ label: 'Status', value: active.status || 'draft', foot: 'Campaign state' }) +
-          '</div>' +
-          '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px">' +
-          '<button class="btn" data-cmp-action="start">' + icon('play', 16) + ' Start run</button>' +
-          '<button class="btn secondary" data-cmp-action="pause">' + icon('pause', 16) + ' Pause</button>' +
-          '<button class="btn secondary" data-cmp-action="reset">Reset</button>' +
-          '<button class="btn secondary" id="cmp-upload">' + icon('download', 16) + ' Upload leads (CSV/Excel)</button>' +
-          '<input type="file" id="cmp-file" accept=".csv,.xlsx,.xls" hidden>' +
-          '<div style="display:flex;align-items:center;gap:6px;margin-left:auto">' +
-          '<span class="muted" style="font-size:12px;font-weight:600">Routing Mode:</span>' +
-          '<div class="select-wrap" style="width:160px">' +
-          '<select class="select" id="cmp-routing" style="height:36px;font-size:13px">' +
-          '<option value="single"' + (routingMode === 'single' ? ' selected' : '') + '>Single Agent</option>' +
-          '<option value="round_robin"' + (routingMode === 'round_robin' ? ' selected' : '') + '>Round Robin</option>' +
-          '<option value="odd_even"' + (routingMode === 'odd_even' ? ' selected' : '') + '>Odd / Even Split</option>' +
-          '<option value="parallel"' + (routingMode === 'parallel' ? ' selected' : '') + '>Parallel Blast</option>' +
-          '</select></div></div>' +
-          '</div>' +
-          '<p class="muted" style="margin-top:12px">Calling window ' + esc(active.call_window_start || '09:30') +
-          ' to ' + esc(active.call_window_end || '18:30') + ' · Agent ' + esc(active.role) +
-          ' · Language ' + esc(active.language_mode || 'mirror') + ' · Routing ' + esc(routingMode) + '</p>' +
-          '</div>' +
+        return Promise.all([
+          api('/api/settings/voices').catch(function () { return { voices: [] }; }),
+          api('/api/phone-numbers' + roleParam()).catch(function () { return { all_numbers: [] }; })
+        ]).then(function (metaRes) {
+          var vList = ((metaRes[0] && metaRes[0].voices) || []).filter(function (v) { return v.supported !== false; });
+          var pNums = (metaRes[1] && (metaRes[1].all_numbers || metaRes[1].numbers || metaRes[1].phone_numbers || [])) || [];
+          state._cmpVoices = vList;
+          state._cmpNumbers = pNums;
 
-          '<div class="card"><div class="card-head"><div class="card-title">Leads Management</div>' +
-          '<div class="card-head-actions"><span class="card-sub" id="cmp-lead-count">' +
-          (active.leads_total || 0) + ' rows</span></div></div>' +
-          '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">' +
-          '<div class="lead-filter-pills" id="cmp-filter-pills"></div>' +
-          '<div style="position:relative;width:260px">' +
-          '<input class="input" id="cmp-lead-search" placeholder="Search leads by name, phone, company…" style="height:34px;padding-left:32px;font-size:13px">' +
-          '<span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none">' + icon('search', 14) + '</span>' +
-          '</div></div>' +
-          '<div id="cmp-leads">' + emptyState('No leads yet', 'Upload a CSV or Excel file to fill this campaign.', 'Upload leads', null, 'download') + '</div>' +
-          '</div>';
-        return html;
+          var activeVoiceDisp = active.voice_name ? voiceDisplayInfo(active.voice_name).name : 'Default (Global/Role)';
+          var tabPanelHtml = '';
+
+          if (activeTab === 'leads') {
+            tabPanelHtml =
+              '<div class="card"><div class="card-head"><div class="card-title">Leads Management</div>' +
+              '<div class="card-head-actions"><span class="card-sub" id="cmp-lead-count">' +
+              (active.leads_total || 0) + ' rows</span></div></div>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;flex-wrap:wrap">' +
+              '<div class="lead-filter-pills" id="cmp-filter-pills"></div>' +
+              '<div style="position:relative;width:260px">' +
+              '<input class="input" id="cmp-lead-search" placeholder="Search leads by name, phone, company…" style="height:34px;padding-left:32px;font-size:13px">' +
+              '<span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none">' + icon('search', 14) + '</span>' +
+              '</div></div>' +
+              '<div id="cmp-leads">' + emptyState('No leads yet', 'Upload a CSV or Excel file to fill this campaign.', 'Upload leads', null, 'download') + '</div>' +
+              '</div>';
+          } else if (activeTab === 'prompt') {
+            var varsJson = '';
+            try {
+              varsJson = Object.keys(active.custom_variables || {}).length ? JSON.stringify(active.custom_variables, null, 2) : '{}';
+            } catch (e) { varsJson = '{}'; }
+            tabPanelHtml =
+              '<div class="card">' +
+                '<div class="card-head"><div class="card-title">Isolated Campaign Prompt &amp; Greeting</div>' +
+                '<span class="card-sub">Changes here apply ONLY to "' + esc(active.name) + '" — never alters sales_1 or other campaigns</span></div>' +
+                '<div class="field"><label for="cmp-name-input">Campaign Name</label>' +
+                  '<input class="input" id="cmp-name-input" value="' + esc(active.name || '') + '"></div>' +
+                '<div class="field"><label for="cmp-greeting-input">Opening Outbound Greeting</label>' +
+                  '<input class="input" id="cmp-greeting-input" value="' + esc(active.greeting_text || '') + '" placeholder="e.g. Namaste {{Customer Name}}, calling regarding...">' +
+                  '<div class="hint">Supports variables like {{Customer Name}} or custom campaign keys.</div></div>' +
+                '<div class="field"><label for="cmp-inbound-greeting-input">Inbound Greeting Override (optional)</label>' +
+                  '<input class="input" id="cmp-inbound-greeting-input" value="' + esc(active.inbound_greeting_template || '') + '" placeholder="Leave blank to reuse Opening Outbound Greeting"></div>' +
+                '<div class="field"><label for="cmp-prompt-input">System Prompt</label>' +
+                  '<textarea class="textarea" id="cmp-prompt-input" rows="9" placeholder="Define persona, script steps, and rules for this isolated campaign...">' + esc(active.prompt || '') + '</textarea></div>' +
+                '<div class="field"><label for="cmp-vars-input">Default Template Variables (JSON)</label>' +
+                  '<textarea class="textarea mono" id="cmp-vars-input" rows="4" style="font-size:12px">' + esc(varsJson) + '</textarea>' +
+                  '<div class="hint">Example: {"clinic_name":"Arogya Clinic","city":"Bengaluru"} — CSV lead columns override same-named keys.</div></div>' +
+                '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+                  '<button class="btn" id="cmp-save-tuning">' + icon('ok', 14) + ' Save Prompt &amp; Greeting</button>' +
+                  '<button class="btn secondary" id="cmp-capture-greeting">' + icon('headset', 14) + ' Record Greeting in Campaign Voice</button>' +
+                '</div>' +
+                '<div id="cmp-greeting-audio-wrap" style="margin-top:12px"></div>' +
+              '</div>';
+          } else if (activeTab === 'rag') {
+            tabPanelHtml =
+              '<div class="card">' +
+                '<div class="card-head"><div class="card-title">Isolated Knowledge Base (RAG)</div>' +
+                '<span class="card-sub">Namespace: campaign:' + esc(active.id) + ' (100% isolated from sales_1 &amp; other campaigns)</span></div>' +
+                '<div class="field"><label for="cmp-rag-input">Campaign Inline Knowledge Base</label>' +
+                  '<textarea class="textarea" id="cmp-rag-input" rows="8" placeholder="Paste product FAQs, doctor schedules, policy plans, pricing guidelines...">' + esc(active.rag || '') + '</textarea></div>' +
+                '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:18px">' +
+                  '<button class="btn" id="cmp-save-rag">' + icon('ok', 14) + ' Save Knowledge Base</button>' +
+                  '<button class="btn secondary" id="cmp-rag-upload-btn">' + icon('download', 14) + ' Upload KB Document (.txt/.md/.csv/.pdf/.json)</button>' +
+                  '<input type="file" id="cmp-rag-file" accept=".txt,.md,.csv,.pdf,.json" hidden>' +
+                '</div>' +
+                '<div class="card-title" style="font-size:14px;margin-bottom:8px">Indexed Campaign Documents</div>' +
+                '<div id="cmp-rag-docs"><p class="muted">Loading documents…</p></div>' +
+              '</div>';
+          } else if (activeTab === 'voice') {
+            var voiceOpts = '<option value="">Inherit Default Voice</option>' + vList.map(function (v) {
+              var vid = String(v.id || v.label || '');
+              var dName = voiceDisplayInfo(vid, v.gender).name;
+              var gTxt = (v.gender === 'male' ? 'Male' : 'Female');
+              return '<option value="' + esc(vid) + '"' + (active.voice_name && active.voice_name.toLowerCase() === vid.toLowerCase() ? ' selected' : '') + '>' + esc(dName + ' (' + gTxt + ')') + '</option>';
+            }).join('');
+            var numVals = pNums.map(function (n) { return typeof n === 'string' ? n : (n.number || n.phone || ''); }).filter(Boolean);
+            if (active.from_number && numVals.indexOf(active.from_number) === -1) numVals.unshift(active.from_number);
+            var numOpts = '<option value="">Shared Default Number (+918000000013)</option>' + numVals.map(function (nv) {
+              return '<option value="' + esc(nv) + '"' + (active.from_number === nv ? ' selected' : '') + '>' + esc(nv) + '</option>';
+            }).join('');
+            var langVal = active.language || 'en-IN';
+            tabPanelHtml =
+              '<div class="card">' +
+                '<div class="card-head"><div class="card-title">Isolated Voice, Number Sharing &amp; Calling Window</div>' +
+                '<span class="card-sub">Multiple running campaigns sharing the same number interleave automatically in round-robin</span></div>' +
+                '<div class="grid-2" style="gap:14px">' +
+                  '<div class="field"><label for="cmp-voice-select">Campaign Voice</label>' +
+                    '<div class="select-wrap"><select class="select" id="cmp-voice-select">' + voiceOpts + '</select></div>' +
+                    '<div class="hint">Dedicated Gemini Live voice used for this campaign’s calls &amp; greeting.</div></div>' +
+                  '<div class="field"><label for="cmp-lang-select">Language Code</label>' +
+                    '<div class="select-wrap"><select class="select" id="cmp-lang-select">' +
+                      '<option value="en-IN"' + (langVal === 'en-IN' ? ' selected' : '') + '>English (India) — en-IN</option>' +
+                      '<option value="hi-IN"' + (langVal === 'hi-IN' ? ' selected' : '') + '>Hindi (India) — hi-IN</option>' +
+                      '<option value="en-US"' + (langVal === 'en-US' ? ' selected' : '') + '>English (US) — en-US</option>' +
+                    '</select></div></div>' +
+                  '<div class="field"><label for="cmp-from-number">Outbound Calling Number (Vobiz)</label>' +
+                    '<div class="select-wrap"><select class="select" id="cmp-from-number">' + numOpts + '</select></div>' +
+                    '<div class="hint">Multiple campaigns can safely share +918000000013 concurrently via round-robin lock.</div></div>' +
+                  '<div class="field"><label for="cmp-delay-sec">Pacing Delay Between Calls (sec)</label>' +
+                    '<input class="input" type="number" min="0" max="600" id="cmp-delay-sec" value="' + esc(active.delay_sec || 0) + '"></div>' +
+                  '<div class="field"><label for="cmp-win-start">Calling Window Start (IST)</label>' +
+                    '<input class="input" id="cmp-win-start" value="' + esc(active.call_window_start || '09:30') + '" placeholder="09:30"></div>' +
+                  '<div class="field"><label for="cmp-win-end">Calling Window End (IST)</label>' +
+                    '<input class="input" id="cmp-win-end" value="' + esc(active.call_window_end || '19:30') + '" placeholder="19:30"></div>' +
+                '</div>' +
+                '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">' +
+                  '<button class="btn" id="cmp-save-voice-cfg">' + icon('ok', 14) + ' Save Voice &amp; Calling Config</button>' +
+                '</div>' +
+              '</div>';
+          } else if (activeTab === 'calls') {
+            tabPanelHtml =
+              '<div class="card">' +
+                '<div class="card-head"><div class="card-title">Campaign Calls &amp; Outcomes</div>' +
+                '<button class="btn secondary" id="cmp-refresh-calls" style="height:30px;font-size:12px">' + icon('refresh', 13) + ' Refresh</button></div>' +
+                '<div id="cmp-calls-list"><p class="muted">Loading campaign call history…</p></div>' +
+              '</div>';
+          }
+
+          var html = '<div class="card" style="margin-bottom:16px"><div class="card-head">' +
+            '<div class="card-title">Campaign Settings &amp; Overview</div>' +
+            '<div class="card-head-actions" style="display:flex;align-items:center;gap:8px">' +
+            '<div class="select-wrap" style="width:200px">' +
+            '<select class="select" id="cmp-switch">' + campaigns.map(function (c) {
+              return '<option value="' + esc(c.id) + '"' + (c.id === current ? ' selected' : '') + '>' +
+                esc(c.name) + ' (' + esc(c.status || 'draft') + ')</option>';
+            }).join('') + '</select></div>' +
+            '<button class="btn secondary" id="cmp-delete-btn" title="Delete Campaign" style="color:var(--danger);border-color:var(--danger)">' + icon('trash', 14) + '</button>' +
+            '</div></div>' +
+            '<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">' +
+            kpi({ label: 'Leads', value: active.leads_total || 0, foot: 'In this campaign' }) +
+            kpi({ label: 'Waiting', value: active.leads_pending || 0, foot: 'Not dialled yet' }) +
+            kpi({ label: 'Reached', value: active.leads_done || 0, foot: 'Answered or completed' }) +
+            kpi({ label: 'Status', value: active.status || 'draft', foot: 'Voice: ' + activeVoiceDisp }) +
+            '</div>' +
+            '<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:16px">' +
+            '<button class="btn" data-cmp-action="start">' + icon('play', 16) + ' Start run</button>' +
+            '<button class="btn secondary" data-cmp-action="pause">' + icon('pause', 16) + ' Pause</button>' +
+            '<button class="btn secondary" data-cmp-action="reset">Reset</button>' +
+            '<button class="btn secondary" id="cmp-upload">' + icon('download', 16) + ' Upload leads (CSV/Excel)</button>' +
+            '<input type="file" id="cmp-file" accept=".csv,.xlsx,.xls" hidden>' +
+            '<div style="display:flex;align-items:center;gap:6px;margin-left:auto">' +
+            '<span class="muted" style="font-size:12px;font-weight:600">Routing Mode:</span>' +
+            '<div class="select-wrap" style="width:160px">' +
+            '<select class="select" id="cmp-routing" style="height:36px;font-size:13px">' +
+            '<option value="single"' + (routingMode === 'single' ? ' selected' : '') + '>Single Agent</option>' +
+            '<option value="round_robin"' + (routingMode === 'round_robin' ? ' selected' : '') + '>Round Robin</option>' +
+            '<option value="odd_even"' + (routingMode === 'odd_even' ? ' selected' : '') + '>Odd / Even Split</option>' +
+            '<option value="parallel"' + (routingMode === 'parallel' ? ' selected' : '') + '>Parallel Blast</option>' +
+            '</select></div></div>' +
+            '</div>' +
+            '<p class="muted" style="margin-top:12px">Calling window ' + esc(active.call_window_start || '09:30') +
+            ' to ' + esc(active.call_window_end || '19:30') + ' · Voice ' + esc(activeVoiceDisp) +
+            ' · Number ' + esc(active.from_number || '+918000000013 (Shared)') +
+            ' · Routing ' + esc(routingMode) + '</p>' +
+            '</div>' +
+            '<div class="cmp-tabs" id="cmp-tabs">' +
+              '<button class="cmp-tab' + (activeTab === 'leads' ? ' active' : '') + '" data-cmp-tab="leads">Overview &amp; Leads</button>' +
+              '<button class="cmp-tab' + (activeTab === 'prompt' ? ' active' : '') + '" data-cmp-tab="prompt">Prompt &amp; Greeting</button>' +
+              '<button class="cmp-tab' + (activeTab === 'rag' ? ' active' : '') + '" data-cmp-tab="rag">Knowledge Base (RAG)</button>' +
+              '<button class="cmp-tab' + (activeTab === 'voice' ? ' active' : '') + '" data-cmp-tab="voice">Voice &amp; Calling</button>' +
+              '<button class="cmp-tab' + (activeTab === 'calls' ? ' active' : '') + '" data-cmp-tab="calls">Calls &amp; Outcomes</button>' +
+            '</div>' +
+            tabPanelHtml;
+          return html;
+        });
       });
     },
     after: function () {
@@ -3306,8 +3425,226 @@
           .finally(function () { b.disabled = false; });
       });
 
+      // Campaign Workspace tabs
+      var tabBar = el('cmp-tabs');
+      if (tabBar) {
+        tabBar.onclick = function (e) {
+          var tb = e.target.closest('[data-cmp-tab]');
+          if (!tb) return;
+          state.campaignTab = tb.getAttribute('data-cmp-tab') || 'leads';
+          go('campaigns');
+        };
+      }
+
+      var delBtn = el('cmp-delete-btn');
+      if (delBtn && state.campaignId) {
+        delBtn.onclick = function () {
+          confirmModal('Delete campaign', 'Remove this campaign and unlink its workspace?', 'Delete', function () {
+            api('/api/campaigns/' + encodeURIComponent(state.campaignId), { method: 'DELETE' })
+              .then(function () {
+                state.campaignId = null;
+                state.campaignTab = 'leads';
+                toast('Campaign deleted', 'success');
+                go('campaigns');
+              }).catch(function (e) { toast(String(e.message || e), 'danger'); });
+          });
+        };
+      }
+
+      var activeTab = state.campaignTab || 'leads';
+      var cid = state.campaignId;
+
+      if (activeTab === 'prompt' && cid) {
+        var tok = encodeURIComponent(state.token || '');
+        var aWrap = el('cmp-greeting-audio-wrap');
+        if (aWrap) {
+          aWrap.innerHTML = '<audio controls preload="none" src="/api/campaigns/' + encodeURIComponent(cid) + '/greeting/audio' + (tok ? ('?access_token=' + tok) : '') + '" style="width:100%;max-width:420px;height:36px"></audio>';
+        }
+        var saveTuning = el('cmp-save-tuning');
+        if (saveTuning) {
+          saveTuning.onclick = function () {
+            var varsParsed = {};
+            try {
+              var rawV = (el('cmp-vars-input') ? el('cmp-vars-input').value : '{}').trim() || '{}';
+              varsParsed = JSON.parse(rawV);
+            } catch (err) {
+              toast('Custom variables must be valid JSON object', 'warning');
+              return;
+            }
+            saveTuning.disabled = true;
+            var newName = (el('cmp-name-input') ? el('cmp-name-input').value : '').trim();
+            var reqs = [
+              api('/api/campaigns/' + encodeURIComponent(cid) + '/tuning', {
+                method: 'POST',
+                body: {
+                  prompt: (el('cmp-prompt-input') ? el('cmp-prompt-input').value : ''),
+                  greeting_text: (el('cmp-greeting-input') ? el('cmp-greeting-input').value : ''),
+                  inbound_greeting_template: (el('cmp-inbound-greeting-input') ? el('cmp-inbound-greeting-input').value : ''),
+                  custom_variables: varsParsed
+                }
+              })
+            ];
+            if (newName && state._activeCampaign && newName !== state._activeCampaign.name) {
+              reqs.push(api('/api/campaigns/' + encodeURIComponent(cid), { method: 'PATCH', body: { name: newName } }));
+            }
+            Promise.all(reqs).then(function () {
+              toast('Campaign prompt & greeting saved', 'success');
+              go('campaigns');
+            }).catch(function (e) {
+              saveTuning.disabled = false;
+              toast(String(e.message || e), 'danger');
+            });
+          };
+        }
+        var capBtn = el('cmp-capture-greeting');
+        if (capBtn) {
+          capBtn.onclick = function () {
+            capBtn.disabled = true;
+            capBtn.textContent = 'Recording…';
+            api('/api/campaigns/' + encodeURIComponent(cid) + '/greeting/capture-live', {
+              method: 'POST',
+              body: { greeting_text: (el('cmp-greeting-input') ? el('cmp-greeting-input').value : '') }
+            }).then(function () {
+              toast('Campaign greeting recorded in isolated voice', 'success');
+              if (aWrap) {
+                aWrap.innerHTML = '<audio controls src="/api/campaigns/' + encodeURIComponent(cid) + '/greeting/audio?v=' + Date.now() + (tok ? ('&access_token=' + tok) : '') + '" style="width:100%;max-width:420px;height:36px"></audio>';
+              }
+            }).catch(function (e) {
+              toast(String(e.message || e), 'danger');
+            }).finally(function () {
+              capBtn.disabled = false;
+              capBtn.innerHTML = icon('headset', 14) + ' Record Greeting in Campaign Voice';
+            });
+          };
+        }
+      }
+
+      if (activeTab === 'rag' && cid) {
+        function loadCampRagDocs() {
+          api('/api/campaigns/' + encodeURIComponent(cid) + '/rag').then(function (d) {
+            var docsHost = el('cmp-rag-docs');
+            if (!docsHost) return;
+            var docs = d.documents || [];
+            if (!docs.length) {
+              docsHost.innerHTML = '<p class="muted">No uploaded KB documents for this campaign yet.</p>';
+              return;
+            }
+            docsHost.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Document</th><th>Chars / Chunks</th><th style="text-align:right">Action</th></tr></thead><tbody>' +
+              docs.map(function (doc) {
+                var fname = doc.source || doc.name || doc.filename || 'Document';
+                return '<tr><td><strong>' + esc(fname) + '</strong></td>' +
+                  '<td class="mono muted">' + esc(doc.chars || doc.chunks || doc.count || 'Indexed') + '</td>' +
+                  '<td style="text-align:right"><button class="btn secondary" data-del-rag-doc="' + esc(fname) + '" style="height:28px;font-size:12px">Remove</button></td></tr>';
+              }).join('') +
+              '</tbody></table></div>';
+            docsHost.querySelectorAll('[data-del-rag-doc]').forEach(function (btn) {
+              btn.onclick = function () {
+                var src = btn.getAttribute('data-del-rag-doc');
+                api('/api/campaigns/' + encodeURIComponent(cid) + '/rag/document?source=' + encodeURIComponent(src), { method: 'DELETE' })
+                  .then(function () { toast('Document removed', 'success'); loadCampRagDocs(); })
+                  .catch(function (e) { toast(String(e.message || e), 'danger'); });
+              };
+            });
+          }).catch(function () {});
+        }
+        loadCampRagDocs();
+
+        var saveRag = el('cmp-save-rag');
+        if (saveRag) {
+          saveRag.onclick = function () {
+            saveRag.disabled = true;
+            api('/api/campaigns/' + encodeURIComponent(cid) + '/tuning', {
+              method: 'POST',
+              body: { rag: (el('cmp-rag-input') ? el('cmp-rag-input').value : '') }
+            }).then(function () {
+              toast('Campaign Knowledge Base saved & indexed', 'success');
+              loadCampRagDocs();
+            }).catch(function (e) { toast(String(e.message || e), 'danger'); })
+              .finally(function () { saveRag.disabled = false; });
+          };
+        }
+        var ragUpBtn = el('cmp-rag-upload-btn');
+        var ragUpInp = el('cmp-rag-file');
+        if (ragUpBtn && ragUpInp) {
+          ragUpBtn.onclick = function () { ragUpInp.click(); };
+          ragUpInp.onchange = function () {
+            if (!ragUpInp.files || !ragUpInp.files[0]) return;
+            var f = new FormData();
+            f.append('file', ragUpInp.files[0]);
+            ragUpBtn.disabled = true;
+            api('/api/campaigns/' + encodeURIComponent(cid) + '/rag/upload', { method: 'POST', body: f })
+              .then(function () {
+                toast('Document uploaded & indexed to campaign KB', 'success');
+                ragUpInp.value = '';
+                loadCampRagDocs();
+              }).catch(function (e) { toast(String(e.message || e), 'danger'); })
+              .finally(function () { ragUpBtn.disabled = false; });
+          };
+        }
+      }
+
+      if (activeTab === 'voice' && cid) {
+        var saveVoiceCfg = el('cmp-save-voice-cfg');
+        if (saveVoiceCfg) {
+          saveVoiceCfg.onclick = function () {
+            saveVoiceCfg.disabled = true;
+            var vName = el('cmp-voice-select') ? el('cmp-voice-select').value : '';
+            var langC = el('cmp-lang-select') ? el('cmp-lang-select').value : 'en-IN';
+            var fromN = el('cmp-from-number') ? el('cmp-from-number').value : '';
+            var dSec = Number(el('cmp-delay-sec') ? el('cmp-delay-sec').value : 0) || 0;
+            var wStart = (el('cmp-win-start') ? el('cmp-win-start').value : '09:30').trim();
+            var wEnd = (el('cmp-win-end') ? el('cmp-win-end').value : '19:30').trim();
+            Promise.all([
+              api('/api/campaigns/' + encodeURIComponent(cid) + '/tuning', {
+                method: 'POST',
+                body: { voice_name: vName, language: langC, from_number: fromN, delay_sec: dSec }
+              }),
+              api('/api/campaigns/' + encodeURIComponent(cid), {
+                method: 'PATCH',
+                body: { voice_name: vName, from_number: fromN, call_window_start: wStart, call_window_end: wEnd, delay_sec: dSec }
+              })
+            ]).then(function () {
+              toast('Campaign voice & calling configuration saved', 'success');
+              go('campaigns');
+            }).catch(function (e) {
+              saveVoiceCfg.disabled = false;
+              toast(String(e.message || e), 'danger');
+            });
+          };
+        }
+      }
+
+      if (activeTab === 'calls' && cid) {
+        function loadCampCalls() {
+          api('/api/campaigns/' + encodeURIComponent(cid) + '/calls?limit=100').then(function (d) {
+            var ch = el('cmp-calls-list');
+            if (!ch) return;
+            var rows = d.calls || [];
+            if (!rows.length) {
+              ch.innerHTML = '<p class="muted">No calls recorded for this campaign yet.</p>';
+              return;
+            }
+            ch.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Lead / Phone</th><th>Status</th><th>Disposition</th><th>Duration</th><th>Summary</th></tr></thead><tbody>' +
+              rows.map(function (c) {
+                return '<tr><td><strong>' + esc(c.name || 'Lead') + '</strong><div class="mono muted" style="font-size:11px">' + esc(c.phone || '') + '</div></td>' +
+                  '<td>' + esc(c.status || '') + '</td>' +
+                  '<td>' + esc(c.disposition || '—') + '</td>' +
+                  '<td class="mono">' + (c.duration_sec ? (Number(c.duration_sec).toFixed(0) + 's') : '—') + '</td>' +
+                  '<td style="max-width:340px;font-size:12px">' + esc(c.summary || c.error || '—') + '</td></tr>';
+              }).join('') +
+              '</tbody></table></div>';
+          }).catch(function (e) {
+            var ch = el('cmp-calls-list');
+            if (ch) ch.innerHTML = '<p class="muted">Failed to load calls: ' + esc(String(e.message || e)) + '</p>';
+          });
+        }
+        loadCampCalls();
+        var refCalls = el('cmp-refresh-calls');
+        if (refCalls) refCalls.onclick = loadCampCalls;
+      }
+
       // Load the leads of the active campaign with rich status badging and quick filtering
-      if (state.campaignId) {
+      if (state.campaignId && activeTab === 'leads') {
         api('/api/campaigns/' + encodeURIComponent(state.campaignId) + '/leads?limit=500')
           .then(function (d) {
             var host = el('cmp-leads');
@@ -4546,233 +4883,306 @@
     }
   };
   // ── voice settings ───────────────────────────────────────────────────────
+  var VOICE_DISPLAY = {
+    // ── Female (14) — calibrated from live Gemini 3.1 Flash acoustic stats ──
+    Zephyr:       { name: 'Ishita',   gender: 'female', desc: 'High warm voice, steady clear articulation' },
+    Kore:         { name: 'Bhavana',  gender: 'female', desc: 'Gentle high voice, soft unhurried cadence' },
+    Leda:         { name: 'Deepthi',  gender: 'female', desc: 'Bold warm voice, clear confident projection' },
+    Aoede:        { name: 'Nandini',  gender: 'female', desc: 'Soft light mid tone, crisp relaxed pacing' },
+    Callirrhoe:   { name: 'Meera',    gender: 'female', desc: 'Clear bright mid tone with crisp precision' },
+    Autonoe:      { name: 'Harini',   gender: 'female', desc: 'Poised lower-mid voice, brisk lively pace' },
+    Despina:      { name: 'Charu',    gender: 'female', desc: 'Bright expressive tone, crisp agile pitch' },
+    Erinome:      { name: 'Aadhya',   gender: 'female', desc: 'Crisp high-mid voice, upbeat fluent pace' },
+    Laomedeia:    { name: 'Kavya',    gender: 'female', desc: 'Full resonant mid voice, firm steady flow' },
+    Achernar:     { name: 'Esha',     gender: 'female', desc: 'Lightest high pitch, calm delicate cadence' },
+    Gacrux:       { name: 'Gauri',    gender: 'female', desc: 'Rich contralto voice, brisk energetic pace' },
+    Pulcherrima:  { name: 'Lakshmi',  gender: 'female', desc: 'Soft low contralto, light airy crisp tone' },
+    Vindemiatrix: { name: 'Ananya',   gender: 'female', desc: 'Grounded warm low-mid, slow composed flow' },
+    Sulafat:      { name: 'Jaya',     gender: 'female', desc: 'Brisk bright high tone, lively crisp flow' },
+    // ── Male (16) — calibrated from live Gemini 3.1 Flash acoustic stats ────
+    Puck:         { name: 'Arjun',    gender: 'male',   desc: 'Brisk buoyant baritone, punchy upbeat pace' },
+    Charon:       { name: 'Karthik',  gender: 'male',   desc: 'Soft deep bass, smooth unhurried cadence' },
+    Fenrir:       { name: 'Chetan',   gender: 'male',   desc: 'High lively tenor, crisp expressive energy' },
+    Orus:         { name: 'Pranav',   gender: 'male',   desc: 'Clear mid baritone, firm balanced cadence' },
+    Enceladus:    { name: 'Vikram',   gender: 'male',   desc: 'Strong dark baritone, bold fast delivery' },
+    Iapetus:      { name: 'Naveen',   gender: 'male',   desc: 'Deep grounded baritone, steady even weight' },
+    Umbriel:      { name: 'Harish',   gender: 'male',   desc: 'Bright mid tenor, crisp conversational flow' },
+    Algieba:      { name: 'Devendra', gender: 'male',   desc: 'Deepest warm bass, full commanding weight' },
+    Algenib:      { name: 'Bhaskar',  gender: 'male',   desc: 'Rich low bass, deliberate crisp precision' },
+    Rasalgethi:   { name: 'Omkar',    gender: 'male',   desc: 'Warm mid-high tenor, brisk smooth delivery' },
+    Alnilam:      { name: 'Gaurav',   gender: 'male',   desc: 'Full energetic tenor, brisk clear diction' },
+    Schedar:      { name: 'Irfan',    gender: 'male',   desc: 'Soft poised baritone, calm crisp delivery' },
+    Achird:       { name: 'Aarav',    gender: 'male',   desc: 'Light mid tenor, clean approachable flow' },
+    Zubenelgenubi:{ name: 'Farhan',   gender: 'male',   desc: 'Resonant mid tenor, brisk clear projection' },
+    Sadachbia:    { name: 'Jatin',    gender: 'male',   desc: 'Bright high tenor, lively clear inflections' },
+    Sadaltager:   { name: 'Manoj',    gender: 'male',   desc: 'Fastest crisp tenor, warm direct delivery' }
+  };
+  window.AICALL_VOICE_DISPLAY = VOICE_DISPLAY;
+
+  function voiceDisplayInfo(voiceId, serverGender, serverDesc) {
+    var raw = String(voiceId || '').trim();
+    var entry = VOICE_DISPLAY[raw];
+    if (!entry) {
+      var low = raw.toLowerCase();
+      Object.keys(VOICE_DISPLAY).some(function (k) {
+        if (k.toLowerCase() === low) { entry = VOICE_DISPLAY[k]; return true; }
+        return false;
+      });
+    }
+    var g = (entry && entry.gender) || serverGender || 'female';
+    var n = (entry && entry.name) || raw;
+    var desc = (entry && entry.desc) || serverDesc || 'Natural Indian English conversational voice';
+    return { name: n, gender: g, desc: String(desc).slice(0, 60) };
+  }
+
   PAGES.voice = {
     title: 'Voice Settings',
-    sub: 'Select from prebuilt Gemini Live enterprise voices and audition the pre-recorded sample for each',
+    sub: 'Configure the live Indian English voice used on outbound & inbound calls and audition real voice clips',
     actions: function () {
-      return '<div class="select-wrap" style="width:160px"><select class="select" id="voice-role">' +
-        (typeof agentOptions === 'function' ? agentOptions() : '<option value="' + esc(state.role) + '">' + esc(state.role) + '</option>') + '</select></div>';
+      return '';
     },
     render: function () {
-      return api('/api/voices' + roleParam()).then(function (d) {
-        var voices = d.voices || [];
-        var active = d.active_voice || 'Aoede';
-        var def = d.default_voice || 'Leda';
-
-        var personaStyles = {
-          // ── Female (14) ──────────────────────────────
-          'zephyr':        { style: 'Bright & Friendly',          persona: 'calm',          initial: 'Z',  displayName: 'Ishita' },
-          'kore':          { style: 'Calm & Gentle',              persona: 'calm',          initial: 'K',  displayName: 'Bhavana' },
-          'leda':          { style: 'Warm & Professional',        persona: 'warm',          initial: 'L',  displayName: 'Aditi' },
-          'aoede':         { style: 'Warm & Natural',             persona: 'warm',          initial: 'A',  displayName: 'Kavya' },
-          'callirrhoe':    { style: 'Sophisticated & Clear',      persona: 'authoritative', initial: 'Ca', displayName: 'Deepa' },
-          'autonoe':       { style: 'Poised & Executive',         persona: 'authoritative', initial: 'Au', displayName: 'Meera' },
-          'despina':       { style: 'Melodic & Empathetic',       persona: 'warm',          initial: 'D',  displayName: 'Tanvi' },
-          'erinome':       { style: 'Vibrant & Energetic',        persona: 'energetic',     initial: 'E',  displayName: 'Priya' },
-          'laomedeia':     { style: 'Composed & Measured',        persona: 'authoritative', initial: 'La', displayName: 'Ananya' },
-          'achernar':      { style: 'Crystal-Clear & Precise',    persona: 'calm',          initial: 'Ac', displayName: 'Riya' },
-          'gacrux':        { style: 'Smooth & Refined',           persona: 'warm',          initial: 'G',  displayName: 'Shreya' },
-          'pulcherrima':   { style: 'Radiant & Inviting',         persona: 'warm',          initial: 'Pu', displayName: 'Diya' },
-          'vindemiatrix':  { style: 'Nuanced & Thoughtful',       persona: 'calm',          initial: 'V',  displayName: 'Nandini' },
-          'sulafat':       { style: 'Optimistic & Encouraging',   persona: 'energetic',     initial: 'S',  displayName: 'Jhanvi' },
-          // ── Male (16) ────────────────────────────────
-          'puck':          { style: 'Playful & Upbeat',           persona: 'energetic',     initial: 'P',  displayName: 'Arjun' },
-          'charon':        { style: 'Deep & Authoritative',       persona: 'authoritative', initial: 'C',  displayName: 'Kabir' },
-          'fenrir':        { style: 'Energetic & Resonant',       persona: 'energetic',     initial: 'F',  displayName: 'Rohan' },
-          'orus':          { style: 'Dynamic & Confident',        persona: 'authoritative', initial: 'O',  displayName: 'Dev' },
-          'enceladus':     { style: 'Rich & Commanding',          persona: 'authoritative', initial: 'En', displayName: 'Vikram' },
-          'iapetus':       { style: 'Smooth & Trustworthy',       persona: 'warm',          initial: 'Ia', displayName: 'Aditya' },
-          'umbriel':       { style: 'Soft & Calming',             persona: 'calm',          initial: 'U',  displayName: 'Sahil' },
-          'algieba':       { style: 'Warm & Conversational',      persona: 'warm',          initial: 'Al', displayName: 'Nikhil' },
-          'algenib':       { style: 'Sharp & Executive',          persona: 'authoritative', initial: 'Ag', displayName: 'Karthik' },
-          'rasalgethi':    { style: 'Mature & Measured',          persona: 'authoritative', initial: 'R',  displayName: 'Suresh' },
-          'alnilam':       { style: 'Polished & Premium',         persona: 'warm',          initial: 'An', displayName: 'Rahul' },
-          'schedar':       { style: 'Firm & Dependable',          persona: 'authoritative', initial: 'Sc', displayName: 'Manish' },
-          'achird':        { style: 'Bright & Tech-Savvy',        persona: 'energetic',     initial: 'Ah', displayName: 'Harsh' },
-          'zubenelgenubi': { style: 'Melodic & Storytelling',     persona: 'warm',          initial: 'Zu', displayName: 'Yash' },
-          'sadachbia':     { style: 'Upbeat & Motivational',      persona: 'energetic',     initial: 'Sa', displayName: 'Aman' },
-          'sadaltager':    { style: 'Crisp & Dynamic',            persona: 'energetic',     initial: 'St', displayName: 'Rajat' }
+      return api('/api/settings/voices').then(function (d) {
+        state._voiceData = d || {};
+        var voices = (d.voices || []).filter(function (v) { return v.supported !== false; });
+        var selected = String(d.selected || 'Leda');
+        var counts = d.counts || {
+          all: voices.length,
+          female: voices.filter(function (v) { return (v.gender || '').toLowerCase() === 'female'; }).length,
+          male: voices.filter(function (v) { return (v.gender || '').toLowerCase() === 'male'; }).length
         };
+        var activeGenderFilter = state.voiceGenderFilter || 'all';
+        var regenerating = Boolean(d.regenerating);
+        var stale = Boolean(d.stale);
+        var sampleText = String(d.text || 'Hi, I am a voice assistant. This is my voice.');
+        var activeDisp = voiceDisplayInfo(selected);
 
-        var cards = voices.map(function (v) {
-          var name = v.name || v.id;
-          var key = name.toLowerCase();
-          var pInfo = personaStyles[key] || { style: v.tone || 'Natural', persona: 'warm', initial: name.charAt(0), displayName: '' };
-          var displayLabel = pInfo.displayName ? (pInfo.displayName + ' (' + name + ')') : name;
-          var isActive = (key === active.toLowerCase()) || Boolean(v.is_active);
-          var sampleUrl = v.sample_url || ('/static/audio/voices/' + key + '.mp3');
+        var filteredVoices = voices.filter(function (v) {
+          if (activeGenderFilter === 'all') return true;
+          return String(v.gender || '').toLowerCase() === activeGenderFilter;
+        });
 
-          return '<div class="card voice-card' + (isActive ? ' is-active' : '') + '" id="card-voice-' + esc(name) + '" data-voice-card="' + esc(name) + '">' +
+        var cards = filteredVoices.map(function (v) {
+          var voiceId = String(v.id || v.label || '');
+          var info = voiceDisplayInfo(voiceId, v.gender, v.description);
+          var isActive = voiceId.toLowerCase() === selected.toLowerCase();
+          var gLabel = info.gender === 'male' ? 'Male' : 'Female';
+          var hasClip = Boolean(v.clip);
+          var durLabel = v.duration_sec ? (Number(v.duration_sec).toFixed(1) + 's') : '';
+
+          return '<div class="card voice-card' + (isActive ? ' is-active' : '') + '" id="card-voice-' + esc(voiceId) + '" data-voice="' + esc(voiceId) + '" data-voice-card="' + esc(voiceId) + '" data-gender="' + esc(info.gender) + '">' +
             '<div>' +
               '<div class="voice-card-top">' +
                 '<div class="voice-card-identity">' +
-                  '<div class="voice-avatar">' + esc(pInfo.initial) + '</div>' +
+                  '<div class="voice-avatar">' + esc(info.name.charAt(0).toUpperCase()) + '</div>' +
                   '<div>' +
-                    '<h3 class="voice-name">' + esc(displayLabel) + '</h3>' +
-                    '<span class="card-sub">' + esc(v.gender || 'Neural') + ' · ' + esc(v.accent || 'Indian English') + '</span>' +
+                    '<h3 class="voice-name">' + esc(info.name) + '</h3>' +
+                    '<span class="card-sub">' + esc(gLabel) + ' · Indian English' + (durLabel ? (' · ' + esc(durLabel)) : '') + '</span>' +
                   '</div>' +
                 '</div>' +
-                '<div class="voice-badge-wrap" id="badge-voice-' + esc(name) + '">' +
-                  (isActive ? '<span class="badge success">Active Voice</span>' : '') +
+                '<div class="voice-badge-wrap" data-voice-badge="' + esc(voiceId) + '">' +
+                  (isActive ? '<span class="badge success">Active</span>' : '') +
                 '</div>' +
               '</div>' +
-              '<div class="voice-meta-tags">' +
-                '<span class="persona-chip ' + esc(pInfo.persona) + '">' + esc(pInfo.style) + '</span>' +
-              '</div>' +
-              '<p class="voice-desc">' + esc(v.tone || 'Clear and natural cadence for business phone calls.') + '</p>' +
-              '<div style="margin-bottom:14px">' +
-                '<audio id="audio-elem-' + esc(name) + '" preload="none" src="' + esc(sampleUrl) + '" style="display:none"></audio>' +
-                '<button class="btn secondary btn-preview-voice" data-preview-voice="' + esc(name) + '" style="width:100%">' +
-                  '<span class="preview-btn-label">' + icon('play', 14) + ' Play Preview</span>' +
+              '<p class="voice-desc-sub" title="' + esc(info.desc) + '">' + esc(info.desc) + '</p>' +
+              '<div style="margin-bottom:12px">' +
+                '<button class="btn secondary btn-preview-voice" data-preview-voice="' + esc(voiceId) + '" data-voice="' + esc(voiceId) + '" style="width:100%"' + (!hasClip || regenerating ? ' disabled' : '') + '>' +
+                  '<span class="preview-btn-label">' + icon('play', 14) + (hasClip ? ' Play Sample' : ' Sample Pending') + '</span>' +
                 '</button>' +
               '</div>' +
             '</div>' +
-            '<button class="btn' + (isActive ? ' secondary' : '') + ' btn-select-voice" data-select-voice="' + esc(name) + '" style="width:100%"' + (isActive ? ' disabled' : '') + '>' +
-              (isActive ? icon('ok', 14) + ' Selected' : ('Select ' + esc(name))) +
+            '<button class="btn' + (isActive ? ' secondary' : '') + ' btn-select-voice" data-select-voice="' + esc(voiceId) + '" data-voice="' + esc(voiceId) + '" style="width:100%"' + (isActive ? ' disabled' : '') + '>' +
+              (isActive ? (icon('ok', 14) + ' Selected') : ('Select ' + esc(info.name))) +
             '</button>' +
           '</div>';
         }).join('');
 
+        if (!cards) {
+          cards = '<div class="card" style="grid-column:1/-1">' + emptyState(
+            'No voice samples available yet',
+            'Click "Refresh voice list" or "Save & re-record" above to record samples from the live voice model.',
+            'Refresh voice list', null, 'headset'
+          ) + '</div>';
+        }
+
+        var statusText = regenerating
+          ? 'Recording fresh samples…'
+          : (stale ? 'Out of date — click Save &amp; re-record' : 'All samples up to date');
+        var statusTone = regenerating ? 'warning' : (stale ? 'warning' : 'success');
+
         return '<div class="card" style="margin-bottom:16px">' +
-          '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">' +
             '<div>' +
               '<div class="card-title">Live Voice Configuration</div>' +
-              '<div class="card-sub" id="voice-active-summary">Currently active voice for <strong>' + esc(state.role) + '</strong>: <span class="badge primary" style="font-size:12px">' + esc(active) + '</span> (Default: ' + esc(def) + ')</div>' +
+              '<div class="card-sub" id="voice-active-summary">Selected for new calls: <span class="badge primary" style="font-size:12px">' + esc(activeDisp.name) + '</span> · ' + esc(counts.all || 0) + ' voices (' + esc(counts.female || 0) + ' female, ' + esc(counts.male || 0) + ' male)</div>' +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:8px">' +
+              '<span class="badge ' + statusTone + '" id="voice-regen-status">' + statusText + '</span>' +
+              '<button class="btn secondary" id="btn-refresh-voices" style="height:34px;font-size:12px"' + (regenerating ? ' disabled' : '') + '>' + icon('refresh', 14) + ' Refresh voice list</button>' +
             '</div>' +
           '</div>' +
-          '<div class="field" style="margin-top:12px">' +
-            '<label for="voice-custom-text">Editable Speech Preview Script</label>' +
-            '<div style="display:flex;gap:8px">' +
-              '<input class="input" id="voice-custom-text" value="Hello, this is AICall AI calling to confirm your appointment. Have a wonderful day!" placeholder="Enter text to synthesize preview with any voice" style="flex:1">' +
-              '<button class="btn secondary" id="btn-reset-preview-text" style="white-space:nowrap" title="Reset sample text">' + icon('refresh', 14) + ' Reset Script</button>' +
+          '<div class="field" style="margin-top:8px;margin-bottom:0">' +
+            '<label for="voice-custom-text">Sample Preview Script (max 600 chars)</label>' +
+            '<div class="voice-sample-bar">' +
+              '<input class="input" id="voice-custom-text" maxlength="600" value="' + esc(sampleText) + '" placeholder="Hi, I am a voice assistant. This is my voice." style="flex:1;min-width:220px">' +
+              '<button class="btn" id="btn-save-rerecord" style="white-space:nowrap"' + (regenerating ? ' disabled' : '') + '>' + icon('refresh', 14) + (regenerating ? ' Recording…' : ' Save &amp; re-record') + '</button>' +
             '</div>' +
-            '<div class="hint">Click "Play Preview" on any card below to hear its pre-recorded sample clip. Voices without a sample are marked unavailable.</div>' +
+            '<div class="voice-filter-chips" id="voice-gender-chips">' +
+              '<button class="voice-filter-chip' + (activeGenderFilter === 'all' ? ' active' : '') + '" data-gender-filter="all">All (' + esc(counts.all || 0) + ')</button>' +
+              '<button class="voice-filter-chip' + (activeGenderFilter === 'female' ? ' active' : '') + '" data-gender-filter="female">Female (' + esc(counts.female || 0) + ')</button>' +
+              '<button class="voice-filter-chip' + (activeGenderFilter === 'male' ? ' active' : '') + '" data-gender-filter="male">Male (' + esc(counts.male || 0) + ')</button>' +
+            '</div>' +
           '</div>' +
         '</div>' +
         '<div class="voice-grid" id="voice-grid">' + cards + '</div>';
       });
     },
     after: function () {
-      var roleSel = el('voice-role');
-      if (roleSel) {
-        roleSel.value = state.role;
-        roleSel.onchange = function () {
-          state.role = roleSel.value;
-          localStorage.setItem('aicall_role', roleSel.value);
+      var meta = state._voiceData || {};
+      var currentAudio = null;
+      var activePrevBtn = null;
+      var pollTimer = null;
+
+      function stopActiveAudio() {
+        if (currentAudio) {
+          try { currentAudio.pause(); currentAudio.currentTime = 0; } catch (e) {}
+          currentAudio = null;
+        }
+        if (activePrevBtn) {
+          var prevSpan = activePrevBtn.querySelector('.preview-btn-label');
+          if (prevSpan) prevSpan.innerHTML = icon('play', 14) + ' Play Sample';
+          activePrevBtn = null;
+        }
+      }
+
+      function scheduleRegenPoll() {
+        if (pollTimer) clearTimeout(pollTimer);
+        if (!meta.regenerating) return;
+        pollTimer = setTimeout(function () {
+          if (state.page !== 'voice') return;
+          api('/api/settings/voices').then(function (fresh) {
+            if (state.page !== 'voice') return;
+            if (!fresh.regenerating) {
+              toast('Voice samples recorded successfully', 'success');
+              go('voice');
+            } else {
+              scheduleRegenPoll();
+            }
+          }).catch(function () {});
+        }, 2500);
+      }
+      if (meta.regenerating) scheduleRegenPoll();
+
+      var chips = el('voice-gender-chips');
+      if (chips) {
+        chips.onclick = function (e) {
+          var btn = e.target.closest('[data-gender-filter]');
+          if (!btn) return;
+          state.voiceGenderFilter = btn.getAttribute('data-gender-filter') || 'all';
           go('voice');
         };
       }
 
-      var defaultScript = 'Hello, this is AICall AI calling to confirm your appointment. Have a wonderful day!';
-      var resetBtn = el('btn-reset-preview-text');
-      if (resetBtn) {
-        resetBtn.onclick = function () {
-          var input = el('voice-custom-text');
-          if (input) input.value = defaultScript;
-          toast('Reset preview script', 'info');
+      var saveBtn = el('btn-save-rerecord');
+      if (saveBtn) {
+        saveBtn.onclick = function () {
+          var inp = el('voice-custom-text');
+          var text = (inp ? inp.value : '').trim();
+          if (!text || text.length > 600) {
+            toast('Sample script must be between 1 and 600 characters', 'warning');
+            return;
+          }
+          saveBtn.disabled = true;
+          saveBtn.innerHTML = icon('refresh', 14) + ' Queuing…';
+          api('/api/settings/voice-sample-text', {
+            method: 'POST',
+            body: { text: text }
+          }).then(function (res) {
+            toast(res && res.queued ? 'Recording fresh samples for all voices…' : 'Sample script is already up to date', 'success');
+            go('voice');
+          }).catch(function (err) {
+            saveBtn.disabled = false;
+            saveBtn.innerHTML = icon('refresh', 14) + ' Save &amp; re-record';
+            toast('Failed to save sample text: ' + String(err.message || err), 'danger');
+          });
         };
       }
 
-      var currentAudio = null;
-      var activePrevBtn = null;
+      var refreshBtn = el('btn-refresh-voices');
+      if (refreshBtn) {
+        refreshBtn.onclick = function () {
+          refreshBtn.disabled = true;
+          api('/api/settings/voices/refresh', { method: 'POST' })
+            .then(function () {
+              toast('Refreshing voice catalogue & re-recording samples…', 'info');
+              go('voice');
+            }).catch(function (err) {
+              refreshBtn.disabled = false;
+              toast(String(err.message || err), 'danger');
+            });
+        };
+      }
 
       var grid = el('voice-grid');
       if (grid) {
         grid.addEventListener('click', function (e) {
-          // Play Preview button
           var prevBtn = e.target.closest('[data-preview-voice]');
           if (prevBtn) {
-            var vName = prevBtn.getAttribute('data-preview-voice');
+            var vId = prevBtn.getAttribute('data-preview-voice');
+            if (!vId) return;
             var labelSpan = prevBtn.querySelector('.preview-btn-label');
-            var audioElem = el('audio-elem-' + vName);
-            var customTextInput = el('voice-custom-text');
-            var previewText = (customTextInput ? customTextInput.value : '').trim() || defaultScript;
-
             if (activePrevBtn === prevBtn && currentAudio && !currentAudio.paused) {
-              currentAudio.pause();
-              currentAudio.currentTime = 0;
-              if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
-              activePrevBtn = null;
-              currentAudio = null;
+              stopActiveAudio();
               return;
             }
+            stopActiveAudio();
 
-            if (currentAudio) {
-              currentAudio.pause();
-              currentAudio.currentTime = 0;
-              if (activePrevBtn) {
-                var prevSpan = activePrevBtn.querySelector('.preview-btn-label');
-                if (prevSpan) prevSpan.innerHTML = icon('play', 14) + ' Play Preview';
-              }
-            }
+            var tok = encodeURIComponent(state.token || '');
+            var h = encodeURIComponent(meta.manifest_hash || meta.hash || String(Date.now()));
+            var src = '/api/settings/voice-samples/' + encodeURIComponent(vId) + '/play?v=' + h + (tok ? ('&access_token=' + tok) : '');
+            var audio = new Audio(src);
+            currentAudio = audio;
+            activePrevBtn = prevBtn;
+            if (labelSpan) labelSpan.innerHTML = '<span class="audio-wave-bars"><span></span><span></span><span></span><span></span></span> Playing…';
 
-            prevBtn.disabled = true;
-            if (labelSpan) labelSpan.innerHTML = icon('refresh', 14) + ' Synthesizing…';
-
-            api('/api/voices/preview', {
-              method: 'POST',
-              body: { voice: vName, text: previewText }
-            }).then(function (res) {
-              prevBtn.disabled = false;
-              if (!res || res.status === 'unavailable' || !res.audio_url) {
-                toast((res && res.detail) || 'No pre-recorded sample is available for this voice', 'warning');
-                if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
-                return;
-              }
-              var audioSrc = res.audio_url;
-              if (audioElem) {
-                audioElem.src = audioSrc;
-                audioElem.play().then(function () {
-                  currentAudio = audioElem;
-                  activePrevBtn = prevBtn;
-                  if (labelSpan) {
-                    labelSpan.innerHTML = '<span class="audio-wave-bars"><span></span><span></span><span></span><span></span></span> Playing…';
-                  }
-                }).catch(function (playErr) {
-                  console.warn('Audio playback blocked:', playErr);
-                  toast('Browser blocked audio playback - tap Play Preview again', 'warning');
-                  if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
-                  activePrevBtn = null;
-                });
-
-                audioElem.onended = function () {
-                  if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
-                  currentAudio = null;
-                  activePrevBtn = null;
-                };
-              }
-            }).catch(function (err) {
-              prevBtn.disabled = false;
-              if (labelSpan) labelSpan.innerHTML = icon('play', 14) + ' Play Preview';
-              toast('Preview error: ' + String(err.message || err), 'danger');
+            audio.play().catch(function (err) {
+              console.warn('Voice sample play failed:', err);
+              stopActiveAudio();
+              toast('Could not play sample clip yet', 'warning');
             });
+            audio.onended = function () { stopActiveAudio(); };
+            audio.onerror = function () {
+              stopActiveAudio();
+              toast('Voice sample clip not found — click Refresh voice list', 'warning');
+            };
             return;
           }
 
-          // Select Voice button
           var selBtn = e.target.closest('[data-select-voice]');
           if (selBtn) {
-            var voiceName = selBtn.getAttribute('data-select-voice');
-            if (!voiceName) return;
+            var voiceId = selBtn.getAttribute('data-select-voice');
+            if (!voiceId) return;
+            var info = voiceDisplayInfo(voiceId);
 
             selBtn.disabled = true;
             selBtn.textContent = 'Saving…';
 
-            api('/api/voices/select', {
+            api('/api/settings/voice', {
               method: 'POST',
-              body: { voice: voiceName, role: state.role }
+              body: { voice: voiceId }
             }).then(function () {
-              toast('Voice updated to ' + voiceName + ' for ' + state.role, 'success');
+              toast('Active voice set to ' + info.name + ' for new calls', 'success');
 
               var allCards = grid.querySelectorAll('.voice-card');
               allCards.forEach(function (card) {
-                var cName = card.getAttribute('data-voice-card');
+                var cId = card.getAttribute('data-voice-card');
+                var cInfo = voiceDisplayInfo(cId);
                 var bWrap = card.querySelector('.voice-badge-wrap');
                 var sBtn = card.querySelector('.btn-select-voice');
 
-                if (cName.toLowerCase() === voiceName.toLowerCase()) {
+                if (cId && cId.toLowerCase() === voiceId.toLowerCase()) {
                   card.classList.add('is-active');
-                  if (bWrap) bWrap.innerHTML = '<span class="badge success">Active Voice</span>';
+                  if (bWrap) bWrap.innerHTML = '<span class="badge success">Active</span>';
                   if (sBtn) {
                     sBtn.disabled = true;
                     sBtn.className = 'btn secondary btn-select-voice';
@@ -4784,18 +5194,19 @@
                   if (sBtn) {
                     sBtn.disabled = false;
                     sBtn.className = 'btn btn-select-voice';
-                    sBtn.innerHTML = 'Select ' + esc(cName);
+                    sBtn.innerHTML = 'Select ' + esc(cInfo.name);
                   }
                 }
               });
 
               var summaryEl = el('voice-active-summary');
               if (summaryEl) {
-                summaryEl.innerHTML = 'Currently active voice for <strong>' + esc(state.role) + '</strong>: <span class="badge primary" style="font-size:12px">' + esc(voiceName) + '</span>';
+                var cnt = meta.counts || {};
+                summaryEl.innerHTML = 'Selected for new calls: <span class="badge primary" style="font-size:12px">' + esc(info.name) + '</span> · ' + esc(cnt.all || 0) + ' voices (' + esc(cnt.female || 0) + ' female, ' + esc(cnt.male || 0) + ' male)';
               }
             }).catch(function (err) {
               selBtn.disabled = false;
-              selBtn.innerHTML = 'Select ' + esc(voiceName);
+              selBtn.innerHTML = 'Select ' + esc(info.name);
               toast(String(err.message || err || 'Failed to select voice'), 'danger');
             });
           }

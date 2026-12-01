@@ -394,11 +394,27 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
         _inbound = bool(entry.get("_inbound"))
     role = (role or manual_role or "sales_1").strip().lower()
 
-    # Sandbox / factory agent leg: the agent's own prompt + voice (and its
-    # knowledge files, already folded into ``_sandbox_prompt``) must win over
-    # the role defaults. Without this a factory call silently ran the
-    # sales_1 AICall persona.
+    # Sandbox / factory agent leg OR isolated workspace campaign leg:
+    # the campaign/agent's own prompt, RAG, greeting, voice and variables must
+    # win over role defaults so campaigns never bleed into sales_1 or each other.
     camp_entry = _CAMPAIGN_DATA.get(camp_id) if (camp_id and camp_id in _CAMPAIGN_DATA) else {}
+    camp_cid = str(camp_entry.get("_campaign_id") or camp_entry.get("campaign_id") or "").strip()
+    if camp_cid and not (camp_entry.get("prompt") or camp_entry.get("_custom_prompt")):
+        try:
+            from core.storage import get_campaign_state_sync
+            _hc = get_campaign_state_sync(camp_cid)
+            if _hc:
+                camp_entry = {**camp_entry}
+                camp_entry.setdefault("prompt", _hc.get("prompt") or "")
+                camp_entry.setdefault("rag", _hc.get("rag") or "")
+                camp_entry.setdefault("greeting_text", _hc.get("greeting_text") or "")
+                camp_entry.setdefault("inbound_greeting_template", _hc.get("inbound_greeting_template") or "")
+                camp_entry.setdefault("_voice", _hc.get("voice_name") or "")
+                camp_entry.setdefault("_language_code", _hc.get("language") or "en-IN")
+                camp_entry.setdefault("_custom_variables", _hc.get("custom_variables") or {})
+        except Exception:
+            pass
+    is_campaign = bool(camp_cid)
     custom_prompt = (camp_entry.get("prompt") or camp_entry.get("_custom_prompt") or "").strip()
     custom_rag = (camp_entry.get("rag") or camp_entry.get("_custom_rag") or "").strip()
     sandbox_prompt = str(camp_entry.get("_sandbox_prompt") or "").strip()
@@ -418,6 +434,8 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
         prompt = "You are a helpful AI voice agent."
     elif custom_prompt:
         prompt = custom_prompt
+    elif is_campaign:
+        prompt = "You are a helpful AI voice agent."
     else:
         prompt = (state.get("prompt") or "").strip() or (state.get("prompt_parts", {}).get("system") or "").strip() or get_role_prompt_text(role)
 
@@ -434,11 +452,16 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
 
     # RAG knowledge base. Skipped for sandbox agents (their KB is embedded in
     # ``_sandbox_prompt``) and for factory legs (which must never inherit the
-    # AICall KB).
+    # AICall KB). Isolated campaigns read only their own KB (never sales_1).
     rag_text = ""
     if not sandbox_prompt and not is_factory:
         if custom_rag:
             rag_text = custom_rag
+        elif is_campaign:
+            try:
+                rag_text = (get_role_rag_source_text(f"campaign:{camp_cid}") or "").strip()
+            except Exception:
+                rag_text = ""
         else:
             rag_text = (state.get("rag") or "").strip()
             if not rag_text:
@@ -451,7 +474,16 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     from core.opening_line import looks_like_real_name, _interpolate_first_name
 
     g_text = ""
-    if _inbound and not is_factory:
+    if is_campaign:
+        if _inbound:
+            g_text = (
+                camp_entry.get("inbound_greeting_template")
+                or camp_entry.get("greeting_text")
+                or ""
+            ).strip()
+        else:
+            g_text = str(camp_entry.get("greeting_text") or "").strip()
+    elif _inbound and not is_factory:
         try:
             g_text = resolved_inbound_greeting(role).strip()
         except Exception:
@@ -459,7 +491,7 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     elif camp_entry.get("greeting_text"):
         g_text = str(camp_entry.get("greeting_text")).strip()
 
-    if not g_text and not is_factory:
+    if not g_text and not is_factory and not is_campaign:
         try:
             g_text = (resolved_inbound_greeting(role) if _inbound else resolved_greeting_text(role)).strip()
         except Exception:
@@ -468,7 +500,12 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
     if _inbound and not opening_pcm:
         try:
             from core.greeting_pcm import load_recorded_greeting_pcm
-            inbound_pcm = load_recorded_greeting_pcm(role, variant="inbound", greeting_text=g_text)
+            inbound_pcm = load_recorded_greeting_pcm(
+                role,
+                variant="inbound",
+                greeting_text=g_text,
+                campaign_id=camp_cid,
+            )
             if inbound_pcm:
                 opening_pcm = inbound_pcm
         except Exception:
@@ -482,8 +519,25 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
         if looks_like_real_name(cn):
             callee_name = cn
 
-    # ── Inject Lead Metadata & Interpolate Template Variables ({var} and {{var}}) ──
+    # ── Inject Campaign Custom Variables & Lead Metadata for Interpolation ──
     lead_fields: dict[str, str] = {}
+    camp_vars = camp_entry.get("_custom_variables") if isinstance(camp_entry, dict) else None
+    if isinstance(camp_vars, dict):
+        for k, v in camp_vars.items():
+            if v is not None and str(v).strip():
+                val_str = str(v).strip()
+                lead_fields[k] = val_str
+                lead_fields[k.replace(" ", "_")] = val_str
+                lead_fields[k.replace("_", " ")] = val_str
+    elif isinstance(camp_vars, list):
+        for item in camp_vars:
+            if isinstance(item, dict) and item.get("key") and item.get("default") is not None:
+                k = str(item["key"]).strip()
+                val_str = str(item["default"]).strip()
+                if k and val_str:
+                    lead_fields[k] = val_str
+                    lead_fields[k.replace(" ", "_")] = val_str
+                    lead_fields[k.replace("_", " ")] = val_str
     if callee_name:
         lead_fields["Customer Name"] = callee_name
         lead_fields["Customer_Name"] = callee_name
@@ -685,9 +739,9 @@ def _resolve_session_context(camp_id, agent_id, manual_role, lead_name):
 
     try:
         from core.storage import get_live_voice
-        voice = get_live_voice(role)
-        if sandbox_voice:
-            voice = sandbox_voice
+        voice = str(camp_entry.get("_voice") or "").strip() or sandbox_voice or get_live_voice(role, campaign_id=camp_cid)
+        if not voice:
+            voice = "Leda"
     except Exception:
         voice = "Leda"
 
@@ -706,6 +760,7 @@ async def _run_gemini_live(
     on_interrupted: Optional[Any] = None,
     on_caller_speech: Optional[Any] = None,
     session_flags: Optional[Any] = None,
+    language_code: str = "en-IN",
 ):
     """Bridge task: forward caller PCM to Gemini Live and push model audio out.
 
@@ -744,6 +799,7 @@ async def _run_gemini_live(
                         "responseModalities": ["AUDIO"],
                         "speechConfig": {
                             "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}},
+                            **({"languageCode": language_code} if language_code else {}),
                         },
                     },
                     "tools": [
@@ -1605,6 +1661,11 @@ async def handle_vobiz_ws_live(
     # Shared disconnect flags with the Gemini session (lets a caller utterance
     # after the closing cancel the pending hangup).
     session_flags = {"value": False, "closing_done": False}
+    try:
+        from core.state import _CAMPAIGN_DATA
+        _camp_lang = str((_CAMPAIGN_DATA.get(camp_id) or {}).get("_language_code") or "en-IN").strip() or "en-IN"
+    except Exception:
+        _camp_lang = "en-IN"
 
     gemini_task = asyncio.create_task(
         _run_gemini_live(
@@ -1619,6 +1680,7 @@ async def handle_vobiz_ws_live(
             on_interrupted=_handle_barge_in,
             on_caller_speech=_handle_caller_activity,
             session_flags=session_flags,
+            language_code=_camp_lang,
         )
     )
 

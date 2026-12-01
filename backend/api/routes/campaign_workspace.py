@@ -32,17 +32,29 @@ def _conn():
 
 def _campaign_row_to_dict(row) -> dict:
     data = dict(row) if isinstance(row, dict) else {}
-    for key in ("numbers", "column_schema", "settings"):
+    for key in ("numbers", "column_schema", "settings", "prompt_parts", "custom_variables"):
+        if key not in data:
+            continue
         raw = data.get(key) or ""
+        default_val = {} if key in ("settings", "prompt_parts") else []
         try:
-            data[key] = json.loads(raw) if isinstance(raw, str) and raw else (raw or [])
+            data[key] = json.loads(raw) if isinstance(raw, str) and raw else (raw or default_val)
         except Exception:
-            data[key] = []
+            data[key] = default_val
     if isinstance(data.get("settings"), dict):
         data["routing_mode"] = data["settings"].get("routing_mode", "single")
     else:
         data["routing_mode"] = "single"
     return data
+
+
+_CAMPAIGN_COLS = (
+    "id, name, role, status, language_mode, default_language, numbers, "
+    "call_window_start, call_window_end, column_schema, settings, "
+    "prompt, prompt_parts, rag, greeting_text, inbound_greeting_template, "
+    "voice_name, custom_variables, delay_sec, from_number, last_dispatched_at, "
+    "created_at, updated_at"
+)
 
 
 class CampaignCreate(BaseModel):
@@ -56,6 +68,11 @@ class CampaignCreate(BaseModel):
     column_schema: Optional[list] = None
     numbers: Optional[list] = None
     settings: Optional[dict] = None
+    prompt: str = ""
+    rag: str = ""
+    greeting_text: str = ""
+    voice_name: str = ""
+    from_number: str = ""
 
 
 class CampaignUpdate(BaseModel):
@@ -69,6 +86,11 @@ class CampaignUpdate(BaseModel):
     column_schema: Optional[list] = None
     numbers: Optional[list] = None
     settings: Optional[dict] = None
+    prompt: Optional[str] = None
+    rag: Optional[str] = None
+    greeting_text: Optional[str] = None
+    voice_name: Optional[str] = None
+    from_number: Optional[str] = None
 
 
 class CampaignControl(BaseModel):
@@ -79,9 +101,7 @@ class CampaignControl(BaseModel):
 async def list_campaigns(user: dict = Depends(get_current_user)):
     conn = _conn()
     rows = conn.execute(
-        "SELECT id, name, role, status, language_mode, default_language, numbers, "
-        "call_window_start, call_window_end, column_schema, settings, created_at, updated_at "
-        "FROM campaigns ORDER BY created_at DESC"
+        f"SELECT {_CAMPAIGN_COLS} FROM campaigns ORDER BY created_at DESC"
     ).fetchall()
     out = []
     for row in rows:
@@ -96,6 +116,8 @@ async def list_campaigns(user: dict = Depends(get_current_user)):
         item["leads_total"] = int((counts or {}).get("total") or 0) if isinstance(counts, dict) else 0
         item["leads_pending"] = int((counts or {}).get("pending") or 0) if isinstance(counts, dict) else 0
         item["leads_done"] = int((counts or {}).get("done") or 0) if isinstance(counts, dict) else 0
+        item["has_prompt"] = bool((item.get("prompt") or "").strip())
+        item["has_rag"] = bool((item.get("rag") or "").strip())
         out.append(item)
     return {"campaigns": out}
 
@@ -107,28 +129,45 @@ async def create_campaign(data: CampaignCreate, user: dict = Depends(get_current
         raise HTTPException(status_code=400, detail="Give the campaign a name")
     role = normalize_console_role(data.role or "sales_1")
     campaign_id = "cmp_" + uuid.uuid4().hex[:10]
+
+    from core.outbound_numbers import resolve_outbound_from_number
+    from core.storage import get_live_voice
+
+    default_from = (data.from_number or "").strip() or resolve_outbound_from_number(role) or ""
+    default_voice = (data.voice_name or "").strip() or get_live_voice(role) or "Leda"
+
     conn = _conn()
     conn.execute(
         "INSERT INTO campaigns (id, name, role, status, language_mode, default_language, "
-        "numbers, call_window_start, call_window_end, column_schema, settings) "
-        "VALUES (%s,%s,%s,'draft',%s,%s,%s,%s,%s,%s,%s)",
+        "numbers, call_window_start, call_window_end, column_schema, settings, "
+        "prompt, rag, greeting_text, voice_name, from_number) "
+        "VALUES (%s,%s,%s,'draft',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
         (
             campaign_id,
             name,
             role,
             (data.language_mode or "mirror").strip(),
             (data.default_language or "en").strip(),
-            json.dumps(data.numbers or []),
+            json.dumps(data.numbers or ([default_from] if default_from else [])),
             (data.call_window_start or "09:30").strip(),
             (data.call_window_end or "18:30").strip(),
             json.dumps(data.column_schema or []),
             json.dumps(data.settings or {}),
+            data.prompt or "",
+            data.rag or "",
+            data.greeting_text or "",
+            default_voice,
+            default_from,
         ),
     )
+    if (data.rag or "").strip():
+        try:
+            from rag import index_role_rag
+            index_role_rag(f"campaign:{campaign_id}", data.rag)
+        except Exception:
+            pass
     row = conn.execute(
-        "SELECT id, name, role, status, language_mode, default_language, numbers, "
-        "call_window_start, call_window_end, column_schema, settings, created_at, updated_at "
-        "FROM campaigns WHERE id = %s",
+        f"SELECT {_CAMPAIGN_COLS} FROM campaigns WHERE id = %s",
         (campaign_id,),
     ).fetchone()
     return {"status": "created", "campaign": _campaign_row_to_dict(row)}
@@ -138,9 +177,7 @@ async def create_campaign(data: CampaignCreate, user: dict = Depends(get_current
 async def get_campaign(campaign_id: str, user: dict = Depends(get_current_user)):
     conn = _conn()
     row = conn.execute(
-        "SELECT id, name, role, status, language_mode, default_language, numbers, "
-        "call_window_start, call_window_end, column_schema, settings, created_at, updated_at "
-        "FROM campaigns WHERE id = %s",
+        f"SELECT {_CAMPAIGN_COLS} FROM campaigns WHERE id = %s",
         (campaign_id,),
     ).fetchone()
     if not row:
@@ -164,6 +201,11 @@ async def update_campaign(
         ("default_language", data.default_language),
         ("call_window_start", data.call_window_start),
         ("call_window_end", data.call_window_end),
+        ("prompt", data.prompt),
+        ("rag", data.rag),
+        ("greeting_text", data.greeting_text),
+        ("voice_name", data.voice_name),
+        ("from_number", data.from_number),
     ):
         if value is None:
             continue
@@ -193,10 +235,14 @@ async def update_campaign(
             "updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') WHERE id = %s",
             tuple(values),
         )
+    if data.rag is not None:
+        try:
+            from rag import index_role_rag
+            index_role_rag(f"campaign:{campaign_id}", data.rag)
+        except Exception:
+            pass
     updated = conn.execute(
-        "SELECT id, name, role, status, language_mode, default_language, numbers, "
-        "call_window_start, call_window_end, column_schema, settings, created_at, updated_at "
-        "FROM campaigns WHERE id = %s",
+        f"SELECT {_CAMPAIGN_COLS} FROM campaigns WHERE id = %s",
         (campaign_id,),
     ).fetchone()
     return {"status": "saved", "campaign": _campaign_row_to_dict(updated)}
@@ -210,6 +256,17 @@ async def delete_campaign(campaign_id: str, user: dict = Depends(get_current_use
         raise HTTPException(status_code=404, detail="That campaign does not exist")
     conn.execute("DELETE FROM leads WHERE campaign_id = %s", (campaign_id,))
     conn.execute("DELETE FROM campaigns WHERE id = %s", (campaign_id,))
+    try:
+        from rag import index_role_rag
+        index_role_rag(f"campaign:{campaign_id}", "")
+    except Exception:
+        pass
+    try:
+        from core.greeting_pcm import greeting_pcm_paths, _get_greeting_cache_path, _get_greeting_cache_metadata_path
+        for p in (*greeting_pcm_paths("", campaign_id=campaign_id), _get_greeting_cache_path("", campaign_id=campaign_id), _get_greeting_cache_metadata_path("", campaign_id=campaign_id)):
+            p.unlink(missing_ok=True)
+    except Exception:
+        pass
     return {"status": "deleted", "campaign_id": campaign_id}
 
 
@@ -533,7 +590,7 @@ async def update_campaign_schema(
     if not camp:
         raise HTTPException(status_code=404, detail="Campaign not found")
     conn.execute(
-        "UPDATE campaigns SET column_schema = %s, updated_at = now() WHERE id = %s",
+        "UPDATE campaigns SET column_schema = %s, updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') WHERE id = %s",
         (json.dumps(data.column_schema), campaign_id),
     )
     return {"status": "ok", "campaign_id": campaign_id, "column_schema": data.column_schema}
@@ -568,16 +625,11 @@ async def list_campaign_leads(
 async def control_campaign(
     campaign_id: str, data: CampaignControl, user: dict = Depends(get_current_user)
 ):
-    """Start, stop or pause a campaign.
-
-    The dialer runs per agent, so a campaign maps onto the worker of the agent
-    it uses. Without a telephony account the run is refused instead of
-    silently doing nothing.
-    """
+    """Start, stop, pause, or reset an individual campaign workspace without affecting other campaigns."""
     action = (data.action or "start").strip().lower()
     conn = _conn()
     row = conn.execute(
-        "SELECT id, name, role, status FROM campaigns WHERE id = %s", (campaign_id,)
+        "SELECT id, name, role, status, from_number FROM campaigns WHERE id = %s", (campaign_id,)
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="That campaign does not exist")
@@ -592,27 +644,31 @@ async def control_campaign(
                 detail="No telephony account is connected, so no call can be placed. "
                 "Connect one in Telephony first.",
             )
-        from core.storage import set_campaign_want_running
-
-        await set_campaign_want_running(role, True)
         conn.execute(
             "UPDATE campaigns SET status = 'running', updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') "
             "WHERE id = %s",
             (campaign_id,),
         )
+        try:
+            from core.worker import wake_campaign_workspace_runner
+            wake_campaign_workspace_runner()
+        except Exception as exc:
+            logger.warning("Could not wake campaign runner: {}", exc)
         return {"status": "running", "campaign_id": campaign_id, "role": role}
 
     if action in ("stop", "pause"):
-        from core.storage import set_campaign_want_running
-
-        await set_campaign_want_running(role, False)
+        new_status = "paused" if action == "pause" else "stopped"
         conn.execute(
             "UPDATE campaigns SET status = %s, updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') "
             "WHERE id = %s",
-            ("paused" if action == "pause" else "stopped", campaign_id),
+            (new_status, campaign_id),
         )
-        return {"status": "paused" if action == "pause" else "stopped",
-                "campaign_id": campaign_id, "role": role}
+        conn.execute(
+            "UPDATE leads SET status = 'pending', updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') "
+            "WHERE campaign_id = %s AND status = 'dialing'",
+            (campaign_id,),
+        )
+        return {"status": new_status, "campaign_id": campaign_id, "role": role}
 
     if action == "reset":
         conn.execute(
@@ -620,9 +676,370 @@ async def control_campaign(
             "WHERE id = %s",
             (campaign_id,),
         )
+        conn.execute(
+            "UPDATE leads SET status = 'pending', error = NULL, updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS') "
+            "WHERE campaign_id = %s AND status IN ('dialing', 'failed')",
+            (campaign_id,),
+        )
         return {"status": "reset", "campaign_id": campaign_id}
 
     raise HTTPException(status_code=400, detail="Unknown action")
+
+
+class CampaignTuningUpdate(BaseModel):
+    prompt: Optional[str] = None
+    prompt_parts: Optional[dict] = None
+    rag: Optional[str] = None
+    greeting_text: Optional[str] = None
+    inbound_greeting_template: Optional[str] = None
+    voice_name: Optional[str] = None
+    custom_variables: Optional[dict | list] = None
+    delay_sec: Optional[float] = None
+    from_number: Optional[str] = None
+    language_mode: Optional[str] = None
+    default_language: Optional[str] = None
+    language: Optional[str] = None
+    call_window_start: Optional[str] = None
+    call_window_end: Optional[str] = None
+
+
+def _parse_rag_documents(rag_text: str) -> list[dict]:
+    """Split concatenated campaign RAG text into individual document cards."""
+    text = (rag_text or "").strip()
+    if not text:
+        return []
+    docs: list[dict] = []
+    markers = list(re.finditer(r"(?:^|\n)---\s*\[(?:FILE|DOC):\s*([^\]]+)\]\s*---\n", text))
+    if not markers:
+        return [{"name": "Knowledge Base", "chars": len(text), "preview": text[:180], "content": text}]
+    # Optional leading block before first marker
+    if markers[0].start() > 0:
+        head = text[: markers[0].start()].strip()
+        if head:
+            docs.append({"name": "General Notes", "chars": len(head), "preview": head[:180], "content": head})
+    for idx, m in enumerate(markers):
+        start = m.end()
+        end = markers[idx + 1].start() if idx + 1 < len(markers) else len(text)
+        body = text[start:end].strip()
+        name = m.group(1).strip()
+        docs.append({"name": name, "chars": len(body), "preview": body[:180], "content": body})
+    return docs
+
+
+@router.get("/api/campaigns/{campaign_id}/tuning")
+async def get_campaign_tuning(campaign_id: str, user: dict = Depends(get_current_user)):
+    """Return isolated Prompt, RAG, Greeting, Voice, Variables & Calling Number for this campaign."""
+    from core.outbound_numbers import get_all_env_outbound_numbers, resolve_outbound_from_number
+    from core.storage import get_campaign_state_sync, get_live_voice
+
+    camp = get_campaign_state_sync(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    role = normalize_console_role(camp.get("role") or "sales_1")
+    available_numbers = get_all_env_outbound_numbers()
+    default_num = resolve_outbound_from_number(role) or (available_numbers[0] if available_numbers else "")
+    effective_from = (camp.get("from_number") or "").strip() or default_num
+    effective_voice = (camp.get("voice_name") or "").strip() or get_live_voice(role, campaign_id=campaign_id) or "Leda"
+
+    rag_text = camp.get("rag") or ""
+    chunk_count = 0
+    try:
+        from rag import get_rag_store
+        chunk_count = len(get_rag_store().list_chunks(f"campaign:{campaign_id}"))
+    except Exception:
+        pass
+
+    return {
+        "campaign_id": campaign_id,
+        "name": camp.get("name") or "",
+        "role": role,
+        "prompt": camp.get("prompt") or "",
+        "prompt_parts": camp.get("prompt_parts") or {},
+        "rag": rag_text,
+        "rag_documents": _parse_rag_documents(rag_text),
+        "rag_chunks": chunk_count,
+        "greeting_text": camp.get("greeting_text") or "",
+        "inbound_greeting_template": camp.get("inbound_greeting_template") or "",
+        "voice_name": effective_voice,
+        "custom_variables": camp.get("custom_variables") or [],
+        "delay_sec": camp.get("delay_sec") if camp.get("delay_sec") is not None else 5.0,
+        "from_number": effective_from,
+        "available_numbers": available_numbers,
+        "language_mode": camp.get("language_mode") or "mirror",
+        "default_language": camp.get("default_language") or "en",
+        "call_window_start": camp.get("call_window_start") or "09:30",
+        "call_window_end": camp.get("call_window_end") or "18:30",
+        "column_schema": camp.get("column_schema") or [],
+    }
+
+
+@router.post("/api/campaigns/{campaign_id}/tuning")
+async def save_campaign_tuning(
+    campaign_id: str, data: CampaignTuningUpdate, user: dict = Depends(get_current_user)
+):
+    """Save isolated Prompt, RAG, Greeting, Voice, Calling Number & Window for one campaign."""
+    from core.storage import get_campaign_state_sync, save_campaign_state_sync
+
+    existing = get_campaign_state_sync(campaign_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    updated = save_campaign_state_sync(
+        campaign_id,
+        prompt=data.prompt,
+        prompt_parts=data.prompt_parts,
+        rag=data.rag,
+        greeting_text=data.greeting_text,
+        inbound_greeting_template=data.inbound_greeting_template,
+        voice_name=data.voice_name,
+        custom_variables=data.custom_variables,
+        delay_sec=data.delay_sec,
+        from_number=data.from_number,
+        language_mode=data.language_mode,
+        default_language=data.default_language or data.language,
+        call_window_start=data.call_window_start,
+        call_window_end=data.call_window_end,
+    )
+
+    chunks = 0
+    if data.rag is not None:
+        try:
+            from rag import index_role_rag
+            chunks = index_role_rag(f"campaign:{campaign_id}", data.rag or "")
+        except Exception as exc:
+            logger.warning("Failed to re-index RAG for campaign={}: {}", campaign_id, exc)
+
+    if data.greeting_text is not None or data.voice_name is not None:
+        try:
+            from core.greeting_pcm import (
+                greeting_pcm_paths,
+                _get_greeting_cache_path,
+                _get_greeting_cache_metadata_path,
+            )
+            for p in (
+                *greeting_pcm_paths("", campaign_id=campaign_id),
+                _get_greeting_cache_path("", campaign_id=campaign_id),
+                _get_greeting_cache_metadata_path("", campaign_id=campaign_id),
+            ):
+                p.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    return {"status": "saved", "campaign_id": campaign_id, "rag_chunks": chunks, "campaign": updated}
+
+
+@router.get("/api/campaigns/{campaign_id}/rag")
+async def get_campaign_rag(campaign_id: str, user: dict = Depends(get_current_user)):
+    from core.storage import get_campaign_state_sync
+
+    camp = get_campaign_state_sync(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    rag_text = camp.get("rag") or ""
+    return {
+        "campaign_id": campaign_id,
+        "rag": rag_text,
+        "documents": _parse_rag_documents(rag_text),
+    }
+
+
+@router.post("/api/campaigns/{campaign_id}/rag/upload")
+async def upload_campaign_rag_doc(
+    campaign_id: str,
+    file: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    """Upload a TXT/MD/CSV/JSON/PDF/DOCX knowledge doc isolated to this campaign."""
+    import io
+    from core.storage import get_campaign_state_sync, save_campaign_state_sync
+
+    camp = get_campaign_state_sync(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    raw = await file.read()
+    fname = (file.filename or "document.txt").strip()
+    low = fname.lower()
+    extracted = ""
+    try:
+        if low.endswith((".txt", ".md", ".csv", ".json")):
+            extracted = raw.decode("utf-8", errors="replace")
+        elif low.endswith(".pdf"):
+            import PyPDF2
+            reader = PyPDF2.PdfReader(io.BytesIO(raw))
+            extracted = "\n".join((page.extract_text() or "") for page in reader.pages)
+        elif low.endswith(".docx"):
+            import docx
+            doc = docx.Document(io.BytesIO(raw))
+            extracted = "\n".join(p.text for p in doc.paragraphs)
+        else:
+            raise HTTPException(400, "Supported formats: .txt, .md, .csv, .json, .pdf, .docx")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(500, f"Could not extract text from {fname}: {exc}")
+
+    extracted = extracted.strip()
+    if not extracted:
+        raise HTTPException(400, "Uploaded document contained no readable text")
+
+    current_rag = (camp.get("rag") or "").strip()
+    tagged_block = f"--- [FILE: {fname}] ---\n{extracted}"
+    new_rag = f"{current_rag}\n\n{tagged_block}".strip() if current_rag else tagged_block
+    save_campaign_state_sync(campaign_id, rag=new_rag)
+
+    chunks = 0
+    try:
+        from rag import index_role_rag
+        chunks = index_role_rag(f"campaign:{campaign_id}", new_rag)
+    except Exception as exc:
+        logger.warning("RAG index error for campaign={}: {}", campaign_id, exc)
+
+    return {
+        "status": "uploaded",
+        "campaign_id": campaign_id,
+        "filename": fname,
+        "rag": new_rag,
+        "documents": _parse_rag_documents(new_rag),
+        "rag_chunks": chunks,
+    }
+
+
+class CampaignRagDocDelete(BaseModel):
+    name: str
+
+
+@router.delete("/api/campaigns/{campaign_id}/rag/document")
+async def delete_campaign_rag_doc(
+    campaign_id: str, data: CampaignRagDocDelete, user: dict = Depends(get_current_user)
+):
+    """Remove a named document section from this campaign's RAG without affecting others."""
+    from core.storage import get_campaign_state_sync, save_campaign_state_sync
+
+    camp = get_campaign_state_sync(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    docs = _parse_rag_documents(camp.get("rag") or "")
+    target = (data.name or "").strip().lower()
+    remaining = [d for d in docs if d["name"].strip().lower() != target]
+    if len(remaining) == len(docs):
+        raise HTTPException(404, f"Document '{data.name}' not found in campaign RAG")
+
+    new_rag = "\n\n".join(f"--- [FILE: {d['name']}] ---\n{d['content']}" for d in remaining).strip()
+    save_campaign_state_sync(campaign_id, rag=new_rag)
+    try:
+        from rag import index_role_rag
+        index_role_rag(f"campaign:{campaign_id}", new_rag)
+    except Exception:
+        pass
+    return {"status": "deleted", "campaign_id": campaign_id, "rag": new_rag, "documents": _parse_rag_documents(new_rag)}
+
+
+@router.post("/api/campaigns/{campaign_id}/greeting/capture-live")
+async def capture_campaign_greeting(campaign_id: str, request: Request, user: dict = Depends(get_current_user)):
+    """Capture a Gemini Live audio greeting specifically for this campaign using its isolated voice."""
+    from core.greeting_pcm import _write_greeting_cache_files
+    from core.storage import get_campaign_state_sync, get_live_voice, save_campaign_state_sync
+    from services.live_greeting_capture import capture_live_greeting_pcm
+
+    camp = get_campaign_state_sync(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+
+    text = (body.get("greeting_text") or camp.get("greeting_text") or "").strip()
+    if not text:
+        raise HTTPException(400, "Enter an opening greeting line first")
+
+    role = normalize_console_role(camp.get("role") or "sales_1")
+    voice = (body.get("voice_name") or camp.get("voice_name") or "").strip() or get_live_voice(role, campaign_id=campaign_id)
+
+    save_campaign_state_sync(campaign_id, greeting_text=text, voice_name=voice)
+
+    try:
+        pcm, sr = await capture_live_greeting_pcm(role, text, voice_override=voice, campaign_id=campaign_id)
+        if sr != 16000:
+            from services.vobiz_bridge.audio import pcm_resample
+            pcm, _ = pcm_resample(pcm, sr, 16000)
+            sr = 16000
+        _write_greeting_cache_files(
+            role, text, pcm, sr, source="gemini_live_capture", voice=voice, campaign_id=campaign_id
+        )
+    except Exception as exc:
+        raise HTTPException(502, f"Live greeting capture failed: {exc}")
+
+    return {
+        "status": "ok",
+        "campaign_id": campaign_id,
+        "voice": voice,
+        "audio_url": f"/api/campaigns/{campaign_id}/greeting/audio?v={int(__import__('time').time())}",
+    }
+
+
+@router.get("/api/campaigns/{campaign_id}/greeting/audio")
+async def stream_campaign_greeting_audio(campaign_id: str, request: Request):
+    """Stream the cached WAV greeting audio for this campaign."""
+    import io
+    import wave
+    from fastapi.responses import Response
+    from core.auth import AUTH_REQUIRED, _decode_jwt
+    from core.greeting_pcm import greeting_pcm_paths
+
+    if AUTH_REQUIRED:
+        auth = (request.headers.get("Authorization") or "").strip()
+        tok = auth[7:].strip() if auth.startswith("Bearer ") else (
+            request.query_params.get("access_token") or request.query_params.get("token") or ""
+        ).strip()
+        if not tok or not _decode_jwt(tok):
+            raise HTTPException(401, "Not authenticated")
+
+    pcm_path, meta_path = greeting_pcm_paths("", campaign_id=campaign_id)
+    if not pcm_path.is_file():
+        raise HTTPException(404, "No recorded greeting cached for this campaign yet")
+    sr = 16000
+    if meta_path.is_file():
+        try:
+            sr = int(json.loads(meta_path.read_text(encoding="utf-8")).get("sr", 16000))
+        except Exception:
+            pass
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sr)
+        wav.writeframes(pcm_path.read_bytes())
+    return Response(content=buf.getvalue(), media_type="audio/wav")
+
+
+@router.get("/api/campaigns/{campaign_id}/calls")
+async def list_campaign_calls(campaign_id: str, user: dict = Depends(get_current_user), limit: int = 100):
+    """Return all calls/attempts associated strictly with this campaign_id."""
+    conn = _conn()
+    rows = conn.execute(
+        "SELECT id, role, campaign_id, name, phone, email, status, analysis, start_time, _log_id, _call_id, created_at, updated_at, recording_url "
+        "FROM leads WHERE campaign_id = %s AND (status != 'pending' OR start_time IS NOT NULL) "
+        "ORDER BY COALESCE(start_time, 0) DESC, id DESC LIMIT %s",
+        (campaign_id, max(1, min(int(limit), 500))),
+    ).fetchall()
+    out = []
+    for r in rows:
+        item = dict(r)
+        try:
+            an = json.loads(item.get("analysis") or "{}") if isinstance(item.get("analysis"), str) else (item.get("analysis") or {})
+        except Exception:
+            an = {}
+        item["analysis"] = an
+        item["disposition"] = an.get("disposition") or item.get("status") or ""
+        item["summary"] = an.get("summary") or ""
+        item["duration_sec"] = an.get("duration_sec") or 0
+        out.append(item)
+    return {"campaign_id": campaign_id, "calls": out}
 
 
 class LeadUpdate(BaseModel):

@@ -396,7 +396,7 @@ async def release_orphaned_dialing_leads(
 ) -> int:
     """Mark in-flight ``dialing`` rows terminal when the worker is not running (stop / quiet hours)."""
     try:
-        rows = await get_leads(role, status="dialing", limit=10000)
+        rows = await get_leads(role, status="dialing", limit=10000, unassigned_only=True)
     except Exception:
         logger.exception("Failed to release orphaned dialing leads role={}", role)
         return 0
@@ -423,7 +423,7 @@ async def _recover_stale_dialing(role: str) -> int:
     Reset them to ``pending`` so this run can pick them up. Returns count recovered.
     """
     try:
-        rows = await get_leads(role, status="dialing", limit=10000)
+        rows = await get_leads(role, status="dialing", limit=10000, unassigned_only=True)
     except Exception:
         logger.exception("Failed to recover stale dialing leads")
         return 0
@@ -437,12 +437,12 @@ async def _recover_stale_dialing(role: str) -> int:
 
 
 
-async def _prime_opening_audio(call_id: str, role: str, opening: str) -> None:
+async def _prime_opening_audio(call_id: str, role: str, opening: str, *, voice_override: str = "", campaign_id: str = "") -> None:
     """Pre-load (or generate from Gemini 3.1 Flash) the opening greeting PCM before
     dialing, so playback is ready the instant the WebSocket opens.
 
     Uses ``core.greeting_pcm.prewarm_opening`` which loads the cached
-    ``greeting_{role}.pcm`` when the greeting text still matches, otherwise
+    ``greeting_{role}.pcm`` when the greeting text and voice still match, otherwise
     captures it fresh via Gemini 3.1 Flash (same model/voice as the call).
     """
     if call_id not in _CAMPAIGN_DATA:
@@ -450,26 +450,36 @@ async def _prime_opening_audio(call_id: str, role: str, opening: str) -> None:
     # Always record the configured greeting on the leg so the media bridge and
     # the answer XML use the exact same opener (previously ``_build_opening_line``
     # ignored the data and the bridge silently fell back to a hardcoded line).
-    try:
-        from core.state import resolved_greeting_text
+    camp_id_val = (campaign_id or _CAMPAIGN_DATA[call_id].get("_campaign_id") or "").strip()
+    if not camp_id_val:
+        try:
+            from core.state import resolved_greeting_text
 
-        configured = (resolved_greeting_text(role) or "").strip()
-        if configured:
-            _CAMPAIGN_DATA[call_id]["greeting_text"] = configured
-            opening = configured
-    except Exception as exc:
-        logger.debug("Could not resolve configured greeting for {}: {}", call_id, exc)
+            configured = (resolved_greeting_text(role) or "").strip()
+            if configured:
+                _CAMPAIGN_DATA[call_id]["greeting_text"] = configured
+                opening = configured
+        except Exception as exc:
+            logger.debug("Could not resolve configured greeting for {}: {}", call_id, exc)
+    else:
+        g_camp = (_CAMPAIGN_DATA[call_id].get("greeting_text") or opening or "").strip()
+        if g_camp:
+            _CAMPAIGN_DATA[call_id]["greeting_text"] = g_camp
+            opening = g_camp
     # Always try to load a pre-recorded greeting so it plays even in
     # Gemini-first mode. Only capture fresh audio from Gemini Live when the
     # Gemini-first opener is disabled (that capture costs a Live round-trip).
     try:
         from core.greeting_pcm import prewarm_opening
+        from core.storage import get_live_voice
 
+        resolved_voice = (voice_override or get_live_voice(role, campaign_id=camp_id_val) or settings.gemini_live_voice or "Leda").strip()
         await prewarm_opening(
             call_id,
             (opening or "").strip(),
-            (settings.gemini_live_voice or "Leda").strip(),
+            resolved_voice,
             allow_generate=not settings.gemini_live_first_opening,
+            campaign_id=camp_id_val,
         )
     except Exception as exc:
         logger.warning("Opening PCM prime failed for call_id={}: {}", call_id, exc)
@@ -1231,7 +1241,10 @@ async def _analyze_and_update_lead(role: str, lead_id: int, log_id: str, callbac
     # Record this call attempt so the dashboard can show historical retakes.
     try:
         from core.storage import add_call_attempt, get_lead as _ca_get_lead
+        from core.state import _CAMPAIGN_DATA as _CA_DATA
         _ca_lead = await _ca_get_lead(role, lead_id)
+        _ca_entry = _CA_DATA.get(log_id) or {}
+        _ca_camp_id = str((_ca_lead or {}).get("campaign_id") or _ca_entry.get("_campaign_id") or "").strip()
         _ca_attempt_num = int(extra.get("failed_call_retries") or 0) + 1
         await add_call_attempt(
             lead_id=lead_id,
@@ -1244,6 +1257,7 @@ async def _analyze_and_update_lead(role: str, lead_id: int, log_id: str, callbac
             rating=analysis.get("rating"),
             duration_sec=duration_sec,
             callback_scheduled_at=rem_f,
+            campaign_id=_ca_camp_id,
         )
     except Exception as _ca_e:
         logger.warning("Failed to record call attempt for lead {}: {}", lead_id, _ca_e)
@@ -2060,7 +2074,7 @@ async def _campaign_sub_worker_role(role: str, phone_number: str, phone_index: i
                 logger.exception("Immediate callback check failed")
 
             # ── Fetch pending leads partitioned to this worker ──
-            pending = await get_leads(role, status="pending", limit=1000, modulo=modulo, remainder=remainder)
+            pending = await get_leads(role, status="pending", limit=1000, modulo=modulo, remainder=remainder, unassigned_only=True)
 
             # ── Filter out paused upload sources ──
             from core.storage import get_paused_sources_sync
@@ -2787,7 +2801,7 @@ async def _scheduler_loop():
                         await set_campaign_want_running(_role, True)
                         active = _CAMPAIGN_TASKS.get(_role)
                         if not active or active.done():
-                            counts = await get_lead_counts(_role)
+                            counts = await get_lead_counts(_role, unassigned_only=True)
                             pending = int(counts.get("pending", 0) or 0)
                             if pending > 0:
                                 logger.info(
@@ -2834,7 +2848,7 @@ async def _scheduler_loop():
                             if _role not in _MANUALLY_STOPPED_ROLES:
                                 active = _CAMPAIGN_TASKS.get(_role)
                                 if not active or active.done():
-                                    counts = await get_lead_counts(_role)
+                                    counts = await get_lead_counts(_role, unassigned_only=True)
                                     pending = int(counts.get("pending", 0) or 0)
                                     if pending > 0:
                                         logger.info(
@@ -2856,7 +2870,7 @@ async def _scheduler_loop():
                             _last = _LAST_WORKER_ACTIVITY.get(_role, 0.0)
                             if (now - _last) <= _STALL_SEC:
                                 continue
-                            _counts = await get_lead_counts(_role)
+                            _counts = await get_lead_counts(_role, unassigned_only=True)
                             _pending = int(_counts.get("pending", 0) or 0)
                             if _pending <= 0:
                                 continue
@@ -2886,7 +2900,302 @@ async def _scheduler_loop():
             logger.exception("Scheduler loop iteration error")
 
         # Sleep in slices so cancellation is responsive even if poll interval is large.
+        _ensure_campaign_workspace_loop_started()
         slept = 0.0
         while slept < _SCHEDULER_POLL_SEC:
             await asyncio.sleep(min(1.0, _SCHEDULER_POLL_SEC - slept))
             slept += 1.0
+
+
+# ── Isolated Campaign Workspace Runner (multi-campaign round-robin on shared numbers) ──
+
+_CAMPAIGN_WORKSPACE_WAKE: asyncio.Event | None = None
+_CAMPAIGN_WORKSPACE_LOOP_TASK: asyncio.Task | None = None
+_CAMPAIGN_WORKSPACE_ACTIVE_TASKS: dict[str, asyncio.Task] = {}
+_CAMPAIGN_WORKSPACE_LAST_DONE: dict[str, float] = {}
+
+
+def wake_campaign_workspace_runner() -> None:
+    """Wake the isolated campaign workspace runner immediately."""
+    global _CAMPAIGN_WORKSPACE_WAKE
+    try:
+        if _CAMPAIGN_WORKSPACE_WAKE is not None:
+            _CAMPAIGN_WORKSPACE_WAKE.set()
+    except Exception:
+        pass
+
+
+def _ensure_campaign_workspace_loop_started() -> None:
+    global _CAMPAIGN_WORKSPACE_LOOP_TASK
+    try:
+        if _CAMPAIGN_WORKSPACE_LOOP_TASK is None or _CAMPAIGN_WORKSPACE_LOOP_TASK.done():
+            _CAMPAIGN_WORKSPACE_LOOP_TASK = asyncio.create_task(_campaign_workspace_loop())
+    except Exception:
+        logger.debug("Could not start campaign workspace loop")
+
+
+def _is_workspace_campaign_quiet(camp: dict) -> bool:
+    """Evaluate per-campaign calling window (falls back to role quiet rules)."""
+    if not settings.campaign_quiet_hours_enabled:
+        return False
+    start_s = str(camp.get("call_window_start") or "").strip()
+    end_s = str(camp.get("call_window_end") or "").strip()
+    if start_s and end_s:
+        from datetime import datetime
+        from core.campaign_hours import _parse_hhmm, zoneinfo_safe
+        tz = zoneinfo_safe(settings.transcript_callback_tz)
+        now_t = datetime.now(tz).time().replace(second=0, microsecond=0)
+        ws = _parse_hhmm(start_s, 9, 30)
+        we = _parse_hhmm(end_s, 19, 30)
+        if ws <= we:
+            return not (ws <= now_t < we)
+        return not (now_t >= ws or now_t < we)
+    return is_campaign_quiet_hours(role=camp.get("role") or "sales_1")
+
+
+async def _dial_campaign_workspace_lead(camp: dict, lead: dict, phone_number: str) -> None:
+    """Place and track one isolated campaign call end-to-end, releasing phone slot cleanly."""
+    from core.storage import (
+        get_campaign_state_sync,
+        get_lead,
+        get_live_voice,
+        save_campaign_state_sync,
+    )
+    from services.vobiz_bridge import make_vobiz_call, VobizCallError
+
+    camp_id = str(camp.get("id") or "").strip()
+    role = normalize_console_role(camp.get("role") or "sales_1")
+    lead_id = int(lead["id"])
+    lead_phone = str(lead.get("phone") or "").strip()
+    lead_name = str(lead.get("name") or "Unknown").strip()
+    call_id = str(uuid.uuid4())
+    sem_acquired = False
+    phone_slot_acquired = True  # Pre-acquired synchronously in runner tick before spawning task
+    vobiz_slot_acquired = False
+
+    try:
+        state = get_state(role)
+        v_cfg = state.get("vobiz", {}) or {}
+        v_auth_id, v_token, _, v_base = resolve_vobiz_credentials(role, v_cfg)
+        if not v_auth_id or not v_token or not v_base or not phone_number:
+            await update_lead_status(lead_id, "failed", error="Telephony not configured")
+            return
+
+        # Re-read fresh campaign config right before dialing so prompt/RAG/voice edits take effect immediately
+        fresh_camp = await asyncio.to_thread(get_campaign_state_sync, camp_id) or camp
+        camp_voice = (fresh_camp.get("voice_name") or get_live_voice(role, campaign_id=camp_id) or "Leda").strip()
+        camp_prompt = (fresh_camp.get("prompt") or "").strip()
+        camp_rag = (fresh_camp.get("rag") or "").strip()
+        camp_greeting = (fresh_camp.get("greeting_text") or "").strip()
+        camp_lang = (fresh_camp.get("default_language") or fresh_camp.get("language") or "en-IN").strip()
+        camp_vars = fresh_camp.get("custom_variables") or {}
+
+        await update_lead_status(lead_id, "dialing")
+        await update_lead_call_info(lead_id, start_time=time.time(), outbound_phone=phone_number)
+
+        _CAMPAIGN_DATA[call_id] = {
+            **lead,
+            "_lead_id": lead_id,
+            "_leadIndex": -1,
+            "_role": role,
+            "_call_id": call_id,
+            "_campaign_id": camp_id,
+            "campaign_id": camp_id,
+            "prompt": camp_prompt,
+            "rag": camp_rag,
+            "greeting_text": camp_greeting,
+            "_voice": camp_voice,
+            "_language_code": camp_lang,
+            "_custom_variables": camp_vars,
+            "_outbound_phone": phone_number,
+        }
+
+        await _GLOBAL_CALL_SEMAPHORE.acquire()
+        sem_acquired = True
+
+        try:
+            from services.campaign_live import set_active_campaign_call, clear_transcript_session
+            set_active_campaign_call(call_id)
+            clear_transcript_session(call_id)
+        except Exception:
+            pass
+
+        if camp_greeting:
+            await _prime_opening_audio(
+                call_id,
+                role,
+                camp_greeting,
+                voice_override=camp_voice,
+                campaign_id=camp_id,
+            )
+
+        acquire_vobiz_call_slot(role)
+        vobiz_slot_acquired = True
+        logger.info(
+            "Workspace campaign {} dialing lead_id={} ({}) on shared/configured number {} with voice={}",
+            camp_id, lead_id, lead_phone, phone_number, camp_voice,
+        )
+
+        call_placed = False
+        try:
+            await make_vobiz_call(
+                to=lead_phone,
+                from_=phone_number,
+                answer_url=f"{v_base}/vobiz/answer?camp_id={call_id}&role={role}&campaign_id={camp_id}",
+                auth_id=v_auth_id,
+                auth_token=v_token,
+            )
+            call_placed = True
+        except VobizCallError as ve:
+            logger.error("Workspace campaign {} Vobiz error {} -> {}", camp_id, ve.status, ve.message)
+            await update_lead_status(lead_id, "failed", error=f"Vobiz {ve.status}: {ve.message}")
+            return
+
+        if call_placed:
+            answered = False
+            call_started_at = time.time()
+            MAX_RING_WAIT = 45
+            MAX_TOTAL_WAIT = 360
+
+            while True:
+                info = _CAMPAIGN_DATA.get(call_id, {})
+                if not answered and info.get("_call_connected_at"):
+                    answered = True
+                if answered and info.get("_call_ended_at"):
+                    break
+
+                elapsed = time.time() - call_started_at
+                if not answered and elapsed >= MAX_RING_WAIT:
+                    break
+                if elapsed >= MAX_TOTAL_WAIT:
+                    break
+
+                # Stop early if campaign was manually paused mid-ring
+                cur_camp = await asyncio.to_thread(get_campaign_state_sync, camp_id)
+                if cur_camp and cur_camp.get("status") != "running" and not answered:
+                    await update_lead_status(lead_id, "pending", error="Campaign paused before answer")
+                    return
+
+                lead_row = await get_lead(role, lead_id)
+                if lead_row and lead_row.get("status") in ("completed", "not_interested", "failed"):
+                    break
+                await asyncio.sleep(2.0)
+
+            if not answered:
+                lead_row = await get_lead(role, lead_id)
+                if not lead_row or lead_row.get("status") == "dialing":
+                    await update_lead_status(lead_id, "failed", error="No answer / Timeout")
+            else:
+                lead_row = await get_lead(role, lead_id)
+                if lead_row and lead_row.get("status") in ("dialing", "pending"):
+                    await update_lead_status(lead_id, "completed")
+
+            log_id = (_CAMPAIGN_DATA.get(call_id, {}) or {}).get("_log_id")
+            if log_id:
+                await update_lead_call_info(lead_id, log_id=log_id, call_id=call_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.exception("Workspace campaign {} call failed for {}: {}", camp_id, lead_phone, exc)
+        await update_lead_status(lead_id, "failed", error=str(exc)[:300])
+    finally:
+        _CAMPAIGN_WORKSPACE_LAST_DONE[camp_id] = time.time()
+        if phone_slot_acquired:
+            release_phone_slot(phone_number)
+        if vobiz_slot_acquired:
+            release_vobiz_call_slot(role)
+        _CAMPAIGN_DATA.pop(call_id, None)
+        if sem_acquired:
+            await asyncio.sleep(1.0)
+            _GLOBAL_CALL_SEMAPHORE.release()
+        wake_campaign_workspace_runner()
+
+
+async def _campaign_workspace_runner_tick() -> None:
+    """One round-robin dispatch pass across all running workspace campaigns."""
+    from core.storage import (
+        get_leads_for_campaign,
+        get_running_campaigns_sync,
+        save_campaign_state_sync,
+        touch_campaign_dispatched_sync,
+    )
+
+    running = await asyncio.to_thread(get_running_campaigns_sync)
+    if not running:
+        return
+
+    now = time.time()
+    for camp in running:
+        camp_id = str(camp.get("id") or "").strip()
+        if not camp_id:
+            continue
+        active_task = _CAMPAIGN_WORKSPACE_ACTIVE_TASKS.get(camp_id)
+        if active_task and not active_task.done():
+            continue
+
+        delay_sec = float(camp.get("delay_sec") or 0.0)
+        last_done = _CAMPAIGN_WORKSPACE_LAST_DONE.get(camp_id, 0.0)
+        if delay_sec > 0 and last_done and (now - last_done) < delay_sec:
+            continue
+
+        if _is_workspace_campaign_quiet(camp):
+            continue
+
+        pending = await get_leads_for_campaign(camp_id, status="pending", limit=1)
+        if not pending:
+            dialing = await get_leads_for_campaign(camp_id, status="dialing", limit=1)
+            any_leads = await get_leads_for_campaign(camp_id, limit=1)
+            if not dialing and any_leads:
+                await asyncio.to_thread(save_campaign_state_sync, camp_id, status="completed")
+                logger.info("Workspace campaign {} finished all leads -> completed", camp_id)
+            continue
+
+        if total_active_vobiz_calls() >= int(getattr(settings, "vobiz_max_outgoing_calls", 6) or 6):
+            break
+
+        role = normalize_console_role(camp.get("role") or "sales_1")
+        state = get_state(role)
+        v_cfg = state.get("vobiz", {}) or {}
+        _, _, default_from, _ = resolve_vobiz_credentials(role, v_cfg)
+        phone_number = (camp.get("from_number") or "").strip() or default_from
+        if not phone_number or phone_is_busy(phone_number):
+            continue
+
+        lead = pending[0]
+        from core.dnc import is_phone_blocked
+        if is_phone_blocked(str(lead.get("phone") or "")):
+            await update_lead_status(int(lead["id"]), "failed", error="DNC blocked number")
+            continue
+
+        # Acquire shared phone line synchronously before spawning task so no other
+        # campaign sharing this number can double-book it in the same tick.
+        acquire_phone_slot(phone_number)
+        try:
+            await asyncio.to_thread(touch_campaign_dispatched_sync, camp_id)
+            task = asyncio.create_task(_dial_campaign_workspace_lead(camp, lead, phone_number))
+            _CAMPAIGN_WORKSPACE_ACTIVE_TASKS[camp_id] = task
+        except Exception:
+            release_phone_slot(phone_number)
+            raise
+
+
+async def _campaign_workspace_loop() -> None:
+    """Background loop for isolated workspace campaigns (fair round-robin on shared numbers)."""
+    global _CAMPAIGN_WORKSPACE_WAKE
+    if _CAMPAIGN_WORKSPACE_WAKE is None:
+        _CAMPAIGN_WORKSPACE_WAKE = asyncio.Event()
+    logger.info("Isolated campaign workspace runner started.")
+    while True:
+        try:
+            _CAMPAIGN_WORKSPACE_WAKE.clear()
+            await _campaign_workspace_runner_tick()
+        except asyncio.CancelledError:
+            logger.info("Isolated campaign workspace runner cancelled.")
+            raise
+        except Exception:
+            logger.exception("Campaign workspace runner tick error")
+        try:
+            await asyncio.wait_for(_CAMPAIGN_WORKSPACE_WAKE.wait(), timeout=2.0)
+        except asyncio.TimeoutError:
+            pass
+

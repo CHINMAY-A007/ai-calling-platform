@@ -128,7 +128,6 @@ def create_app() -> FastAPI:
     }
     _AUTH_WALL_PUBLIC_PREFIXES = [
         "/static/", "/media/",
-        "/api/settings/voice-samples/",
         "/api/auth/admin/credentials",
     ]
     # AUDIT-FIX: provider callbacks are only public when vendors are actually
