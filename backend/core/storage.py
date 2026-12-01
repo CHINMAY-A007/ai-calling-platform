@@ -419,6 +419,8 @@ def init_db(data_dir: Optional[Path | str] = None) -> str:
                 "ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS matched_lead_id TEXT DEFAULT ''",
                 "ALTER TABLE incoming_calls ADD COLUMN IF NOT EXISTS matched_source TEXT DEFAULT ''",
                 "ALTER TABLE leads ADD COLUMN IF NOT EXISTS recording_url TEXT DEFAULT ''",
+                "ALTER TABLE leads ADD COLUMN IF NOT EXISTS campaign_id TEXT DEFAULT ''",
+                "ALTER TABLE leads ADD COLUMN IF NOT EXISTS last_called_at DOUBLE PRECISION",
             ):
                 try:
                     conn.execute(_mig_sql)

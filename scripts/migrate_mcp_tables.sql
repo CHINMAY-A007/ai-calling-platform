@@ -85,3 +85,9 @@ DO $$ BEGIN
             WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
     END IF;
 END $$;
+
+
+-- Ensure leads table carries campaign_id and last_called_at for Campaign Workspaces
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS campaign_id text DEFAULT '';
+ALTER TABLE public.leads ADD COLUMN IF NOT EXISTS last_called_at double precision;
+CREATE INDEX IF NOT EXISTS idx_leads_campaign_id ON public.leads(campaign_id);
