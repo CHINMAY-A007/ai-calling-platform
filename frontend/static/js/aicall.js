@@ -81,6 +81,7 @@
       { id: 'prompts', label: 'Prompts', icon: 'prompt' },
       { id: 'knowledge', label: 'Knowledge Base', icon: 'book' },
       { id: 'voice', label: 'Voice Settings', icon: 'headset' },
+      { id: 'email_reports', label: 'Email & Reports', icon: 'mail' },
       { id: 'telephony', label: 'Telephony', icon: 'phone' },
       { id: 'llm', label: 'Language', icon: 'lang' },
       { id: 'mcp', label: 'MCP', icon: 'link' }
@@ -5486,6 +5487,494 @@
           toast(String(e.message || e), 'danger');
         });
       };
+    }
+  };
+
+  // ── email & reports automation (AICall) ─────────────────────────────────
+  PAGES.email_reports = {
+    title: 'Email & Reports',
+    sub: 'Generate multi-format AICall call reports and deliver filtered summaries directly by email',
+    render: function () {
+      var roleQ = encodeURIComponent(state.role || 'sales_1');
+      return Promise.all([
+        api('/api/settings/email').catch(function () { return {}; }),
+        api('/api/campaigns?role=' + roleQ).catch(function () { return { campaigns: [] }; }),
+        api('/api/roles').catch(function () { return { roles: [] }; })
+      ]).then(function (all) {
+        var cfg = all[0] || {};
+        var camps = (all[1] && all[1].campaigns) || [];
+        var roles = (all[2] && all[2].roles) || state.roles || [];
+
+        var todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+        window.__er_state = {
+          scope_type: 'all',
+          scope_id: '',
+          date_mode: 'today',
+          date_single: todayIst,
+          date_from: todayIst,
+          date_to: todayIst,
+          outcomes: ['all'],
+          formats: (cfg.default_formats && cfg.default_formats.length) ? cfg.default_formats.slice() : ['excel', 'pdf']
+        };
+
+        var scopeOpts = '<option value="all:">All Calls &amp; Campaigns</option>';
+        if (camps.length) {
+          scopeOpts += '<optgroup label="Campaigns">';
+          camps.forEach(function (c) {
+            scopeOpts += '<option value="campaign:' + esc(c.id) + '">Campaign: ' + esc(c.name || c.id) + '</option>';
+          });
+          scopeOpts += '</optgroup>';
+        }
+        if (roles.length) {
+          scopeOpts += '<optgroup label="Agent Roles">';
+          roles.forEach(function (r) {
+            var rid = typeof r === 'string' ? r : (r.id || r.role || '');
+            var rlabel = typeof r === 'string' ? r : (r.name || r.label || rid);
+            if (rid) scopeOpts += '<option value="role:' + esc(rid) + '">Agent: ' + esc(rlabel) + '</option>';
+          });
+          scopeOpts += '</optgroup>';
+        }
+
+        var dateButtons = [
+          { id: 'today', label: 'Today' },
+          { id: 'yesterday', label: 'Yesterday' },
+          { id: 'last_7d', label: 'Last 7 Days' },
+          { id: 'single_date', label: 'Particular Date' },
+          { id: 'range', label: 'From – Till Date' },
+          { id: 'all', label: 'All Dates' }
+        ];
+
+        var outcomeButtons = [
+          { id: 'all', label: 'All Calls' },
+          { id: 'interested', label: 'Interested' },
+          { id: 'callback', label: 'Call Back' },
+          { id: 'connected', label: 'Connected' },
+          { id: 'no_response', label: 'No Response' },
+          { id: 'failed', label: 'Failed' },
+          { id: 'voice_mail', label: 'Voice Mail' },
+          { id: 'not_interested', label: 'Not Interested' },
+          { id: 'converted', label: 'Converted / Done' }
+        ];
+
+        var formatButtons = [
+          { id: 'excel', label: 'Excel (.xlsx)' },
+          { id: 'pdf', label: 'PDF (.pdf)' },
+          { id: 'csv', label: 'CSV (.csv)' },
+          { id: 'word', label: 'Word (.docx)' }
+        ];
+
+        var badgeHtml = cfg.configured
+          ? '<span class="badge success">Sending from ' + esc(cfg.sender_email) + '</span>'
+          : '<span class="badge warning">Email Delivery Not Configured</span>';
+
+        return '' +
+          '<div class="grid-2" style="gap:16px;align-items:start">' +
+            '<div>' +
+              '<div class="card">' +
+                '<div class="card-head">' +
+                  '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                    icon('send', 16) + '<span>Generate &amp; Send AICall Report</span>' +
+                  '</div>' +
+                  badgeHtml +
+                '</div>' +
+
+                '<div class="field">' +
+                  '<label for="er-rcpts">Recipient Email(s)</label>' +
+                  '<input class="input" id="er-rcpts" type="text" value="' + esc(cfg.default_recipients || '') + '" placeholder="Enter any recipient email, e.g. client@company.com">' +
+                  '<div class="hint">Reports will be sent from <strong>' + esc(cfg.sender_email || 'noreply@example.com') + '</strong> to the email address(es) entered above. Separate multiple emails with commas.</div>' +
+                '</div>' +
+
+                '<div class="field">' +
+                  '<label for="er-scope">Call / Campaign Scope</label>' +
+                  '<div class="select-wrap"><select class="select" id="er-scope">' + scopeOpts + '</select></div>' +
+                '</div>' +
+
+                '<div class="field">' +
+                  '<label>Date Filter</label>' +
+                  '<div class="chips" id="er-date-chips">' +
+                    dateButtons.map(function (b) {
+                      return '<button type="button" class="chip' + (b.id === 'today' ? ' on' : '') + '" data-dmode="' + b.id + '">' + esc(b.label) + '</button>';
+                    }).join('') +
+                  '</div>' +
+                  '<div id="er-date-single-wrap" style="display:none;margin-top:10px">' +
+                    '<label style="font-size:12px;color:var(--muted)" for="er-date-single">Select Particular Date (IST)</label>' +
+                    '<input class="input" type="date" id="er-date-single" value="' + esc(todayIst) + '">' +
+                  '</div>' +
+                  '<div id="er-date-range-wrap" style="display:grid;margin-top:10px;gap:10px;grid-template-columns:1fr 1fr">' +
+                    '<div><label style="font-size:12px;color:var(--muted)" for="er-date-from">From Date</label><input class="input" type="date" id="er-date-from" value="' + esc(todayIst) + '"></div>' +
+                    '<div><label style="font-size:12px;color:var(--muted)" for="er-date-to">Till Date</label><input class="input" type="date" id="er-date-to" value="' + esc(todayIst) + '"></div>' +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="field">' +
+                  '<label>Outcome Filter (Multi-select)</label>' +
+                  '<div class="chips" id="er-outcome-chips">' +
+                    outcomeButtons.map(function (o) {
+                      return '<button type="button" class="chip' + (o.id === 'all' ? ' on' : '') + '" data-outcome="' + o.id + '">' + esc(o.label) + '</button>';
+                    }).join('') +
+                  '</div>' +
+                  '<div class="hint">Select Interested only, Failed, No Response, Call Back, or combine any outcomes from Call History.</div>' +
+                '</div>' +
+
+                '<div class="field">' +
+                  '<label>Attachment Formats (Multi-select)</label>' +
+                  '<div class="chips" id="er-format-chips">' +
+                    formatButtons.map(function (f) {
+                      var active = window.__er_state.formats.indexOf(f.id) >= 0;
+                      return '<button type="button" class="chip' + (active ? ' on' : '') + '" data-fmt="' + f.id + '">' + esc(f.label) + '</button>';
+                    }).join('') +
+                  '</div>' +
+                '</div>' +
+
+                '<div class="grid-2" style="gap:10px">' +
+                  '<div class="field"><label for="er-subject">Custom Subject (optional)</label><input class="input" id="er-subject" placeholder="Auto-generated AICall report subject"></div>' +
+                  '<div class="field"><label for="er-note">Custom Intro Note (optional)</label><input class="input" id="er-note" placeholder="Shown at the top of the email"></div>' +
+                '</div>' +
+
+                '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">' +
+                  '<button type="button" class="btn primary" id="er-send-btn" style="flex:1;min-width:190px">' + icon('send', 15) + ' Send Report Email</button>' +
+                  '<button type="button" class="btn" id="er-preview-btn">' + icon('refresh', 14) + ' Refresh Preview</button>' +
+                '</div>' +
+
+                '<div style="border-top:1px solid var(--border);margin-top:14px;padding-top:12px">' +
+                  '<div style="font-size:12px;font-weight:600;color:var(--muted);margin-bottom:8px">Direct Download (Current Filters)</div>' +
+                  '<div style="display:flex;flex-wrap:wrap;gap:8px" id="er-download-btns">' +
+                    '<button type="button" class="btn sm" data-dl="excel">' + icon('download', 13) + ' Excel</button>' +
+                    '<button type="button" class="btn sm" data-dl="pdf">' + icon('download', 13) + ' PDF</button>' +
+                    '<button type="button" class="btn sm" data-dl="csv">' + icon('download', 13) + ' CSV</button>' +
+                    '<button type="button" class="btn sm" data-dl="word">' + icon('download', 13) + ' Word</button>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+
+            '<div>' +
+              '<div class="card">' +
+                '<div class="card-head">' +
+                  '<div class="card-title" style="display:flex;align-items:center;gap:8px">' +
+                    icon('clock', 16) + '<span>Automated End-of-Day Delivery</span>' +
+                  '</div>' +
+                '</div>' +
+                '<div style="background:#F8FAFC;border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:14px">' +
+                  '<div style="font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:0.04em">Backend Mailer Account</div>' +
+                  '<div style="font-size:14px;font-weight:700;color:#0F172A;margin-top:2px">' + esc(cfg.sender_email || 'noreply@example.com') + '</div>' +
+                  '<div style="font-size:12px;color:' + (cfg.configured ? '#15803D' : '#B45309') + ';margin-top:2px">' +
+                    (cfg.configured ? '✓ Email delivery active' : '⚠ Email delivery credentials pending') +
+                    ' · Branded under <strong>' + esc(cfg.brand_name || 'AICall') + '</strong>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="field">' +
+                  '<label for="er-def-rcpt">Default Auto-Send Recipient(s)</label>' +
+                  '<input class="input" id="er-def-rcpt" value="' + esc(cfg.default_recipients || '') + '" placeholder="e.g. manager@company.com, ops@company.com">' +
+                  '<div class="hint">Pre-fills the To box above and receives scheduled daily reports.</div>' +
+                '</div>' +
+                '<div class="grid-2" style="gap:10px">' +
+                  '<div class="field">' +
+                    '<label for="er-auto-time">Scheduled Send Time (IST)</label>' +
+                    '<input class="input" type="time" id="er-auto-time" value="' + esc(cfg.auto_send_time || '19:30') + '">' +
+                  '</div>' +
+                  '<div class="field">' +
+                    '<label for="er-auto-dmode">Auto-Send Date Range</label>' +
+                    '<div class="select-wrap"><select class="select" id="er-auto-dmode">' +
+                      '<option value="today"' + ((cfg.auto_date_mode || 'today') === 'today' ? ' selected' : '') + '>Today\'s Calls</option>' +
+                      '<option value="yesterday"' + (cfg.auto_date_mode === 'yesterday' ? ' selected' : '') + '>Yesterday\'s Calls</option>' +
+                      '<option value="last_7d"' + (cfg.auto_date_mode === 'last_7d' ? ' selected' : '') + '>Last 7 Days</option>' +
+                      '<option value="all"' + (cfg.auto_date_mode === 'all' ? ' selected' : '') + '>All Dates</option>' +
+                    '</select></div>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="hint" style="margin-top:-6px;margin-bottom:10px">Daily reports automatically use the Scope, Outcomes &amp; Formats active on the left when you click Save.</div>' +
+                '<label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:8px 0 16px;cursor:pointer">' +
+                  '<input type="checkbox" id="er-auto-eod"' + (cfg.auto_eod_enabled ? ' checked' : '') + '>' +
+                  '<span>Send automatically every day at the selected time</span>' +
+                '</label>' +
+                (cfg.last_auto_sent_date ? '<div class="hint" style="margin-bottom:10px">Last auto-sent date: <strong>' + esc(cfg.last_auto_sent_date) + '</strong></div>' : '') +
+                '<div style="display:flex;flex-wrap:wrap;gap:8px">' +
+                  '<button type="button" class="btn primary" id="er-save-cfg">Save Auto-Send Schedule</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="card" style="margin-top:16px">' +
+            '<div class="card-head">' +
+              '<div class="card-title">Live Report Preview</div>' +
+              '<span class="muted" id="er-prev-meta" style="font-size:12px">Loading preview…</span>' +
+            '</div>' +
+            '<div id="er-prev-kpis" class="grid-4" style="gap:10px;margin-bottom:14px"></div>' +
+            '<div id="er-prev-table"></div>' +
+          '</div>';
+      });
+    },
+    after: function () {
+      function readFilters() {
+        var st = window.__er_state || {};
+        var scVal = (el('er-scope') && el('er-scope').value) || 'all:';
+        var parts = scVal.split(':');
+        var scopeType = parts[0] || 'all';
+        var scopeId = parts.slice(1).join(':') || '';
+        var dSingle = (el('er-date-single') && el('er-date-single').value) || '';
+        var dFrom = (el('er-date-from') && el('er-date-from').value) || '';
+        var dTo = (el('er-date-to') && el('er-date-to').value) || '';
+        if (st.date_mode === 'single_date') {
+          dFrom = dSingle;
+          dTo = dSingle;
+        }
+        return {
+          scope_type: scopeType,
+          scope_id: scopeId,
+          date_mode: st.date_mode || 'today',
+          date_from: dFrom,
+          date_to: dTo,
+          outcomes: (st.outcomes && st.outcomes.length) ? st.outcomes : ['all'],
+          formats: (st.formats && st.formats.length) ? st.formats : ['excel', 'pdf']
+        };
+      }
+
+      function refreshPreview() {
+        var body = readFilters();
+        var metaEl = el('er-prev-meta');
+        if (metaEl) metaEl.textContent = 'Calculating AICall metrics…';
+        api('/api/reports/preview', { method: 'POST', body: body }).then(function (data) {
+          var k = data.kpis || {};
+          if (metaEl) {
+            metaEl.textContent = (data.scope_label || 'All') + ' · ' + (data.date_label || '') + ' · ' + (data.total_rows || 0) + ' matching calls';
+          }
+          var kpiEl = el('er-prev-kpis');
+          if (kpiEl) {
+            kpiEl.innerHTML =
+              '<div class="kpi-perf-matte"><div class="perf-label">Total Calls</div><div class="perf-val">' + esc(k.total || 0) + '</div><div class="perf-sub">Filtered window</div></div>' +
+              '<div class="kpi-perf-matte"><div class="perf-label">Connected</div><div class="perf-val">' + esc(k.connected || 0) + '</div><div class="perf-sub">' + esc(k.connect_rate || 0) + '% connect rate</div></div>' +
+              '<div class="kpi-perf-matte"><div class="perf-label">Customer Engaged</div><div class="perf-val">' + esc(k.engaged || 0) + '</div><div class="perf-sub">' + esc(k.converted || 0) + ' converted/done</div></div>' +
+              '<div class="kpi-perf-matte"><div class="perf-label">Interested / Callback</div><div class="perf-val">' + esc(k.interested || 0) + ' / ' + esc(k.callback || 0) + '</div><div class="perf-sub">' + esc(k.failed || 0) + ' failed · ' + esc(k.no_response || 0) + ' no resp</div></div>';
+          }
+          var tblEl = el('er-prev-table');
+          if (tblEl) {
+            var rows = data.rows || [];
+            if (!rows.length) {
+              tblEl.innerHTML = '<div style="padding:18px;text-align:center;color:var(--muted);background:var(--bg);border-radius:8px">No call records match the selected date, scope, and outcome filters.</div>';
+            } else {
+              tblEl.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+                '<th>Customer</th><th>Phone</th><th>Date &amp; Time</th><th>Campaign</th><th>Disposition</th><th>Priority</th><th>Transcript / Summary</th>' +
+                '</tr></thead><tbody>' +
+                rows.slice(0, 30).map(function (r) {
+                  var notes = String(r.summary || r.transcript || r.next_action || '');
+                  if (notes.length > 120) notes = notes.slice(0, 120) + '…';
+                  return '<tr>' +
+                    '<td data-label="Customer"><strong>' + esc(r.name || 'Unknown') + '</strong></td>' +
+                    '<td data-label="Phone"><span class="mono">' + esc(r.phone || '—') + '</span></td>' +
+                    '<td data-label="Date">' + esc(r.call_date || '—') + ' <span class="muted">' + esc(r.call_time || '') + '</span></td>' +
+                    '<td data-label="Campaign">' + esc(r.campaign || '—') + '</td>' +
+                    '<td data-label="Disposition"><span class="badge">' + esc(r.disposition || '—') + '</span></td>' +
+                    '<td data-label="Priority" style="font-size:12px">' + esc(r.followup_priority || '—') + '</td>' +
+                    '<td data-label="Notes" style="font-size:12px;color:var(--muted);max-width:300px">' + esc(notes) + '</td>' +
+                  '</tr>';
+                }).join('') +
+                '</tbody></table></div>' +
+                (rows.length > 30 ? '<div class="hint" style="margin-top:8px">Showing top 30 of ' + esc(data.total_rows) + ' matching records. Full dataset is included in downloaded &amp; emailed reports.</div>' : '');
+            }
+          }
+        }).catch(function (err) {
+          if (metaEl) metaEl.textContent = 'Preview error: ' + String(err.message || err);
+        });
+      }
+
+      // Date mode pills + live From/Till date synchronization
+      function istDateOffset(days) {
+        return new Date(Date.now() + 5.5 * 3600 * 1000 + days * 86400 * 1000).toISOString().slice(0, 10);
+      }
+      var dChips = el('er-date-chips');
+      if (dChips) {
+        dChips.addEventListener('click', function (e) {
+          var b = e.target.closest('[data-dmode]');
+          if (!b) return;
+          Array.prototype.forEach.call(dChips.querySelectorAll('.chip'), function (c) { c.classList.remove('on'); });
+          b.classList.add('on');
+          var mode = b.getAttribute('data-dmode');
+          window.__er_state.date_mode = mode;
+          var sWrap = el('er-date-single-wrap');
+          var rWrap = el('er-date-range-wrap');
+          var dFrom = el('er-date-from');
+          var dTo = el('er-date-to');
+          if (mode === 'today') {
+            if (dFrom) dFrom.value = istDateOffset(0);
+            if (dTo) dTo.value = istDateOffset(0);
+          } else if (mode === 'yesterday') {
+            if (dFrom) dFrom.value = istDateOffset(-1);
+            if (dTo) dTo.value = istDateOffset(-1);
+          } else if (mode === 'last_7d') {
+            if (dFrom) dFrom.value = istDateOffset(-6);
+            if (dTo) dTo.value = istDateOffset(0);
+          }
+          if (sWrap) sWrap.style.display = mode === 'single_date' ? 'block' : 'none';
+          if (rWrap) rWrap.style.display = (mode === 'single_date' || mode === 'all') ? 'none' : 'grid';
+          refreshPreview();
+        });
+      }
+
+      ['er-date-from', 'er-date-to'].forEach(function (id) {
+        var node = el(id);
+        if (node) {
+          node.addEventListener('change', function () {
+            window.__er_state.date_mode = 'range';
+            if (dChips) {
+              Array.prototype.forEach.call(dChips.querySelectorAll('.chip'), function (c) {
+                c.classList.toggle('on', c.getAttribute('data-dmode') === 'range');
+              });
+            }
+            var sWrap = el('er-date-single-wrap');
+            var rWrap = el('er-date-range-wrap');
+            if (sWrap) sWrap.style.display = 'none';
+            if (rWrap) rWrap.style.display = 'grid';
+            refreshPreview();
+          });
+        }
+      });
+
+      ['er-scope', 'er-date-single'].forEach(function (id) {
+        var node = el(id);
+        if (node) node.addEventListener('change', refreshPreview);
+      });
+
+      // Outcome pills
+      var oChips = el('er-outcome-chips');
+      if (oChips) {
+        oChips.addEventListener('click', function (e) {
+          var b = e.target.closest('[data-outcome]');
+          if (!b) return;
+          var val = b.getAttribute('data-outcome');
+          if (val === 'all') {
+            Array.prototype.forEach.call(oChips.querySelectorAll('.chip'), function (c) {
+              c.classList.toggle('on', c.getAttribute('data-outcome') === 'all');
+            });
+            window.__er_state.outcomes = ['all'];
+          } else {
+            b.classList.toggle('on');
+            var allBtn = oChips.querySelector('[data-outcome="all"]');
+            if (allBtn) allBtn.classList.remove('on');
+            var picked = [];
+            Array.prototype.forEach.call(oChips.querySelectorAll('.chip.on'), function (c) {
+              var k = c.getAttribute('data-outcome');
+              if (k && k !== 'all') picked.push(k);
+            });
+            if (!picked.length) {
+              if (allBtn) allBtn.classList.add('on');
+              picked = ['all'];
+            }
+            window.__er_state.outcomes = picked;
+          }
+          refreshPreview();
+        });
+      }
+
+      // Format pills
+      var fChips = el('er-format-chips');
+      if (fChips) {
+        fChips.addEventListener('click', function (e) {
+          var b = e.target.closest('[data-fmt]');
+          if (!b) return;
+          b.classList.toggle('on');
+          var fmts = [];
+          Array.prototype.forEach.call(fChips.querySelectorAll('.chip.on'), function (c) {
+            fmts.push(c.getAttribute('data-fmt'));
+          });
+          window.__er_state.formats = fmts;
+        });
+      }
+
+      if (el('er-preview-btn')) el('er-preview-btn').onclick = refreshPreview;
+
+      // Direct downloads
+      var dlWrap = el('er-download-btns');
+      if (dlWrap) {
+        dlWrap.addEventListener('click', function (e) {
+          var b = e.target.closest('[data-dl]');
+          if (!b) return;
+          var fmt = b.getAttribute('data-dl');
+          var f = readFilters();
+          var qs = 'format=' + encodeURIComponent(fmt) +
+            '&scope_type=' + encodeURIComponent(f.scope_type) +
+            '&scope_id=' + encodeURIComponent(f.scope_id) +
+            '&date_mode=' + encodeURIComponent(f.date_mode) +
+            '&date_from=' + encodeURIComponent(f.date_from) +
+            '&date_to=' + encodeURIComponent(f.date_to) +
+            '&outcomes=' + encodeURIComponent(f.outcomes.join(',')) +
+            (token() ? ('&access_token=' + encodeURIComponent(token())) : '');
+          window.open('/api/reports/download?' + qs, '_blank');
+        });
+      }
+
+      // Send email button
+      var sendBtn = el('er-send-btn');
+      if (sendBtn) {
+        sendBtn.onclick = function () {
+          var rcpts = (el('er-rcpts') && el('er-rcpts').value || '').trim();
+          var f = readFilters();
+          if (!f.formats.length) {
+            toast('Select at least one attachment format (Excel, PDF, CSV, or Word).', 'warning');
+            return;
+          }
+          sendBtn.disabled = true;
+          sendBtn.textContent = 'Generating & Sending…';
+          api('/api/reports/send', {
+            method: 'POST',
+            body: {
+              recipients: rcpts,
+              scope_type: f.scope_type,
+              scope_id: f.scope_id,
+              date_mode: f.date_mode,
+              date_from: f.date_from,
+              date_to: f.date_to,
+              outcomes: f.outcomes,
+              formats: f.formats,
+              subject: (el('er-subject') && el('er-subject').value) || '',
+              custom_note: (el('er-note') && el('er-note').value) || ''
+            }
+          }).then(function (res) {
+            toast('AICall report emailed to ' + (res.recipients || []).join(', ') + ' (' + (res.attachments || []).join(', ') + ')', 'success');
+          }).catch(function (err) {
+            toast(String(err.message || err), 'danger');
+          }).finally(function () {
+            sendBtn.disabled = false;
+            sendBtn.innerHTML = icon('send', 15) + ' Send Report Email';
+          });
+        };
+      }
+
+      // Save EOD Auto-Send schedule
+      var saveCfg = el('er-save-cfg');
+      if (saveCfg) {
+        saveCfg.onclick = function () {
+          saveCfg.disabled = true;
+          saveCfg.textContent = 'Saving…';
+          var f = readFilters();
+          api('/api/settings/email', {
+            method: 'POST',
+            body: {
+              default_recipients: el('er-def-rcpt').value.trim(),
+              auto_send_time: (el('er-auto-time') && el('er-auto-time').value) || '19:30',
+              auto_date_mode: (el('er-auto-dmode') && el('er-auto-dmode').value) || 'today',
+              auto_eod_enabled: !!(el('er-auto-eod') && el('er-auto-eod').checked),
+              auto_scope_type: f.scope_type,
+              auto_scope_id: f.scope_id,
+              auto_outcomes: f.outcomes,
+              default_formats: f.formats
+            }
+          }).then(function () {
+            if (el('er-rcpts') && !el('er-rcpts').value.trim()) {
+              el('er-rcpts').value = el('er-def-rcpt').value.trim();
+            }
+            toast('Recipient email & auto-send schedule saved! Daily reports will use your selected Scope, Outcomes & Formats.', 'success');
+            go('email_reports');
+          }).catch(function (err) {
+            toast(String(err.message || err), 'danger');
+            saveCfg.disabled = false;
+            saveCfg.textContent = 'Save Auto-Send Schedule';
+          });
+        };
+      }
+
+      refreshPreview();
     }
   };
 

@@ -20,6 +20,9 @@ psycopg2-binary==2.9.9
 cryptography>=42.0.0
 openpyxl
 xlrd
+python-docx
+matplotlib
+weasyprint
 # Real-speech fallback for voice-sample previews when Gemini TTS is unavailable
 edge-tts
 tzdata; platform_system == "Windows"

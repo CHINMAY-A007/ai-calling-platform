@@ -2826,13 +2826,14 @@ async def _scheduler_loop():
                             to_status="pending",
                             error="Campaign paused: quiet hours (7:30 PM – 9:30 AM IST) reached.",
                         )
-                    # ── Send EOD report email ──
-                    try:
-                        from services.email_leads import send_report_email
-                        report_result = await send_report_email()
-                        logger.info("EOD report email result: {}", report_result)
-                    except Exception as e:
-                        logger.exception("Failed to send EOD report email: {}", e)
+                    # ── Quiet hours EOD check handled by minute-precise scheduled report runner below ──
+
+                # Check scheduled daily AICall report (fires once/day at configured IST HH:MM)
+                try:
+                    from services.email_leads import maybe_run_scheduled_email_report
+                    await maybe_run_scheduled_email_report()
+                except Exception as e:
+                    logger.warning("Scheduled daily report check failed: {}", e)
 
                 # Track state & run normal loop checks
                 _last_quiet_hours_state = current_quiet_hours

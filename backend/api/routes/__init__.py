@@ -20,4 +20,5 @@ from .campaign_workspace import router as campaign_workspace_router
 from .mcp import router as mcp_router
 from .llm import router as llm_router
 from .voice_settings import router as voice_settings_router
+from .email_reports import router as email_reports_router
 
