@@ -5,11 +5,6 @@ from __future__ import annotations
 import os
 import secrets
 import time
-import base64
-import json
-import hashlib
-import hmac
-from pathlib import Path
 from typing import Optional
 
 import jwt
@@ -21,50 +16,18 @@ from core.rate_limit import limiter
 
 
 def _resolve_jwt_secret() -> str:
-    """Prefer ``JWT_SECRET_KEY`` env; otherwise persist ``backend/data/.jwt_secret``.
-    Restarting systemd/uvicorn used to regenerate a secret from `time`+pid, invalidating every
-    Bearer token (`Invalid or expired token` on `/api/manual/call`, etc.)."""
+    """JWT signing secret, from ``JWT_SECRET_KEY`` only (report A3).
+
+    No file or time-based fallback: a deployment without the secret must fail
+    at startup instead of signing tokens with a guessable or per-worker key.
+    """
     raw = os.getenv("JWT_SECRET_KEY", "").strip()
-    if raw:
-        return raw
-
-    secrets_path = Path(__file__).resolve().parent.parent / "data" / ".jwt_secret"
-    secrets_path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        if secrets_path.is_file():
-            txt = secrets_path.read_text(encoding="utf-8").strip()
-            if txt:
-                return txt
-        new_secret = secrets.token_hex(32)
-        fd = os.open(secrets_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        try:
-            os.write(fd, (new_secret + "\n").encode("utf-8"))
-        finally:
-            os.close(fd)
-        logger.warning(
-            "JWT_SECRET_KEY unset — wrote persistent secret {} (restart-safe; "
-            "set JWT_SECRET_KEY in .env if you replicate servers).",
-            secrets_path,
+    if len(raw) < 32:
+        raise RuntimeError(
+            "JWT_SECRET_KEY must be set to at least 32 random bytes. "
+            "Generate one with: python -c \"import secrets; print(secrets.token_hex(32))\""
         )
-        return new_secret
-    except FileExistsError:
-        txt = secrets_path.read_text(encoding="utf-8").strip()
-        if txt:
-            return txt
-    except OSError as e:
-        ephemeral = hashlib.sha256(f"AICALL_JWT_EPHEMERAL-{time.time()}".encode()).hexdigest()
-        logger.error(
-            "JWT_SECRET_KEY unset and cannot write {}; using ephemeral JWT secret (tokens break on restart): {}",
-            secrets_path,
-            e,
-        )
-        return ephemeral
-
-    ephemeral = hashlib.sha256(f"AICALL_JWT_EPHEMERAL-{time.time()}".encode()).hexdigest()
-    logger.error(
-        ".jwt_secret empty after race — using ephemeral JWT secret; set JWT_SECRET_KEY or retry."
-    )
-    return ephemeral
+    return raw
 
 
 SECRET_KEY = _resolve_jwt_secret()
@@ -75,11 +38,12 @@ TOKEN_EXPIRY_HOURS = 24
 security = HTTPBearer(auto_error=False)
 
 # --- Open-access mode -------------------------------------------------------
-# AUTH_REQUIRED=false (default): the console is open to anyone who has the URL.
+# AUTH_REQUIRED=false: the console is open to anyone who has the URL. The
+# default is true (report A2); open mode must now be chosen explicitly.
 # The full JWT/bcrypt machinery below is kept intact and is re-enabled simply by
 # setting AUTH_REQUIRED=true in .env.production. In open mode every request is
 # attributed to a default operator account so role scoping keeps working.
-AUTH_REQUIRED = os.getenv("AUTH_REQUIRED", "false").strip().lower() in (
+AUTH_REQUIRED = os.getenv("AUTH_REQUIRED", "true").strip().lower() in (
     "1",
     "true",
     "yes",
@@ -183,39 +147,10 @@ def _encode_jwt(payload: dict) -> str:
 
 
 def _decode_jwt(token: str) -> Optional[dict]:
-    """Decode and verify a JWT; fallback to legacy hand-rolled decoder for compatibility."""
+    """Decode and verify a JWT with PyJWT (pinned algorithm)."""
     try:
         return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
-        pass
-
-    # Fallback: legacy hand-rolled HMAC decoder
-    try:
-        parts = token.split(".")
-        if len(parts) != 3:
-            return None
-
-        header_b64, payload_b64, signature_b64 = parts
-
-        signature_input = f"{header_b64}.{payload_b64}".encode()
-        expected_sig = hmac.new(
-            SECRET_KEY.encode(), signature_input, hashlib.sha256
-        ).digest()
-
-        sig_padded = signature_b64 + "=" * (4 - len(signature_b64) % 4)
-        provided_sig = base64.urlsafe_b64decode(sig_padded)
-
-        if not hmac.compare_digest(expected_sig, provided_sig):
-            return None
-
-        payload_padded = payload_b64 + "=" * (4 - len(payload_b64) % 4)
-        payload_data = json.loads(base64.urlsafe_b64decode(payload_padded))
-
-        if payload_data.get("exp", 0) < time.time():
-            return None
-
-        return payload_data
-    except Exception:
         return None
 
 
@@ -429,3 +364,4 @@ def require_role(role: str):
         }
 
     return _require_role
+

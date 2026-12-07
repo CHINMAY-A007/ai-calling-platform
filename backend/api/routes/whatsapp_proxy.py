@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hmac
+
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import Response
@@ -27,10 +29,14 @@ class ProxyInboundMessage(BaseModel):
 
 
 def _verify_proxy_secret(x_proxy_secret: str | None) -> None:
+    """Fail closed (report T5): the proxy secret must be configured and match."""
     expected = (settings.whatsapp_proxy_secret or "").strip()
     if not expected:
-        return
-    if (x_proxy_secret or "").strip() != expected:
+        raise HTTPException(
+            status_code=503,
+            detail="WHATSAPP_PROXY_SECRET not configured on the server",
+        )
+    if not hmac.compare_digest((x_proxy_secret or "").strip(), expected):
         raise HTTPException(status_code=403, detail="Invalid proxy secret")
 
 
@@ -244,3 +250,4 @@ async def whatsapp_proxy_send(request: Request):
     if not result.get("sent"):
         raise HTTPException(status_code=502, detail=result.get("error", "send failed"))
     return result
+

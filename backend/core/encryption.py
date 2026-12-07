@@ -26,7 +26,6 @@ except ImportError:
     _HAS_CRYPTOGRAPHY = False
 
 _MAGIC_PREFIX = "enc:v1:"
-_DEFAULT_FALLBACK_KEY = "aicall-vault-telephony-credential-key-2026-secure"
 
 
 def _get_all_keys() -> List[str]:
@@ -66,10 +65,8 @@ def _get_all_keys() -> List[str]:
             if c and c not in keys:
                 keys.append(c)
 
-    # 3. Always include stable default fallback key so system never breaks
-    if _DEFAULT_FALLBACK_KEY not in keys:
-        keys.append(_DEFAULT_FALLBACK_KEY)
-
+    # No repo-known fallback key: if nothing is configured, callers must fail
+    # closed instead of silently encrypting under a key anyone with the repo has.
     return keys
 
 
@@ -77,7 +74,7 @@ def _derive_fernet_key(raw_key: str) -> bytes:
     """Derive a valid 32-byte urlsafe-base64 encoded key for Fernet from any key string."""
     k = (raw_key or "").strip()
     if not k:
-        k = _DEFAULT_FALLBACK_KEY
+        raise ValueError("empty encryption key")
 
     # Check if raw_key is already a valid 32-byte Fernet key (44 base64 chars)
     if len(k) == 44 and _HAS_CRYPTOGRAPHY:
@@ -105,7 +102,7 @@ def _get_multi_fernet() -> Optional[MultiFernet]:
         except Exception as e:
             logger.warning("Failed to initialize Fernet key {}: {}", k[:6], e)
     if not fernet_instances:
-        fernet_instances.append(Fernet(_derive_fernet_key(_DEFAULT_FALLBACK_KEY)))
+        return None
     return MultiFernet(fernet_instances)
 
 
@@ -169,30 +166,19 @@ def encrypt_secret(plaintext: Optional[str], *, force: bool = False) -> str:
     if not force and plaintext_str.startswith(_MAGIC_PREFIX):
         return plaintext_str
 
-    # 1. Prefer Fernet AES authenticated encryption
+    if not _HAS_CRYPTOGRAPHY:
+        raise RuntimeError(
+            "The 'cryptography' package is required to encrypt secrets; "
+            "the unreviewed pure-Python stream cipher was removed."
+        )
     mf = _get_multi_fernet()
-    if mf is not None:
-        try:
-            token_bytes = mf.encrypt(plaintext_str.encode("utf-8"))
-            return f"{_MAGIC_PREFIX}{token_bytes.decode('ascii')}"
-        except Exception as e:
-            logger.warning("Fernet encryption failed, falling back to HMAC stream: {}", e)
-
-    # 2. Pure-python authenticated stream fallback
-    keys = _get_all_keys()
-    master_key = hashlib.sha256(keys[0].encode("utf-8")).digest()
-    salt = secrets.token_bytes(16)
-    enc_key = hashlib.sha256(master_key + salt + b"enc").digest()
-    mac_key = hashlib.sha256(master_key + salt + b"mac").digest()
-    iv = secrets.token_bytes(16)
-    data_bytes = plaintext_str.encode("utf-8")
-    ks = _keystream(enc_key, iv, len(data_bytes))
-    ciphertext = bytes(a ^ b for a, b in zip(data_bytes, ks))
-    payload_to_mac = salt + iv + ciphertext
-    tag = hmac.new(mac_key, payload_to_mac, hashlib.sha256).digest()
-    bundle = salt + iv + ciphertext + tag
-    b64 = base64.urlsafe_b64encode(bundle).decode("ascii")
-    return f"{_MAGIC_PREFIX}{b64}"
+    if mf is None:
+        raise RuntimeError(
+            "No encryption key configured. Set TELEPHONY_ENCRYPTION_KEY or "
+            "AICALL_ENCRYPTION_KEY; refusing to encrypt under a repo-known key."
+        )
+    token_bytes = mf.encrypt(plaintext_str.encode("utf-8"))
+    return f"{_MAGIC_PREFIX}{token_bytes.decode('ascii')}"
 
 
 def decrypt_secret(ciphertext: Optional[str]) -> str:
@@ -218,6 +204,13 @@ def decrypt_secret(ciphertext: Optional[str]) -> str:
 
     # Strip prefix if present
     token_str = cipher_str[len(_MAGIC_PREFIX):] if cipher_str.startswith(_MAGIC_PREFIX) else cipher_str
+
+    if not _get_all_keys():
+        logger.error(
+            "Decryption requested but no encryption key is configured "
+            "(TELEPHONY_ENCRYPTION_KEY / AICALL_ENCRYPTION_KEY)."
+        )
+        return ""
 
     # 1. Try Fernet MultiFernet across all configured keys
     mf = _get_multi_fernet()
@@ -257,6 +250,20 @@ def rotate_secret(ciphertext: Optional[str]) -> str:
     return encrypt_secret(plain, force=True)
 
 
+def encryption_key_configured() -> bool:
+    """True when at least one real (env/config) encryption key is set."""
+    return bool(_get_all_keys())
+
+
+def require_encryption_key() -> None:
+    """Fail fast at startup when no encryption key is configured."""
+    if not encryption_key_configured():
+        raise RuntimeError(
+            "No encryption key configured. Set TELEPHONY_ENCRYPTION_KEY or "
+            "AICALL_ENCRYPTION_KEY before storing or reading secrets."
+        )
+
+
 def mask_secret(secret: Optional[str], prefix_len: int = 4, suffix_len: int = 4) -> str:
     """Mask a sensitive credential for display in UI or logs.
 
@@ -273,3 +280,4 @@ def mask_secret(secret: Optional[str], prefix_len: int = 4, suffix_len: int = 4)
     if n <= (prefix_len + suffix_len):
         return "•" * n
     return raw[:prefix_len] + "•" * max(4, n - prefix_len - suffix_len) + raw[-suffix_len:]
+

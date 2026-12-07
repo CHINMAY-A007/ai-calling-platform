@@ -18,6 +18,7 @@ from loguru import logger
 
 from core.auth import get_current_user_optional
 from core.state import normalize_console_role
+from core.webhook_security import is_allowed_recording_url
 from config import settings
 
 router = APIRouter(tags=["vobiz-recordings"])
@@ -79,6 +80,12 @@ async def stream_vobiz_audio_url(
     Handles authentication headers and passes HTTP 206 Range headers so the
     HTML5 audio player can play and scrub without errors.
     """
+    # Host allowlist (report T2): only Vobiz hosts may be fetched with our
+    # credentials; a stored attacker URL must never see them.
+    if not is_allowed_recording_url(recording_url):
+        logger.warning("Recording stream refused: URL host not allowlisted")
+        raise HTTPException(400, "Recording URL host not allowed")
+
     cred_pairs = []
     if auth_id and auth_token:
         cred_pairs.append((auth_id, auth_token))
@@ -104,11 +111,18 @@ async def stream_vobiz_audio_url(
             headers["Range"] = range_header
 
         try:
-            client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
+            # follow_redirects=False: a redirect target would receive these
+            # credentials (report T2). Redirects are treated as a failure.
+            client = httpx.AsyncClient(timeout=60.0, follow_redirects=False)
             candidate_resp = await client.send(
                 client.build_request("GET", recording_url, headers=headers),
                 stream=True,
             )
+            if 300 <= candidate_resp.status_code < 400:
+                await candidate_resp.aclose()
+                await client.aclose()
+                logger.warning("Recording stream refused redirect from Vobiz URL")
+                raise HTTPException(502, "Recording server tried to redirect; refused")
             if candidate_resp.status_code in (401, 403):
                 await candidate_resp.aclose()
                 await client.aclose()
@@ -699,3 +713,4 @@ async def _match_recording_to_call(call_uuid: str) -> dict:
     except Exception as exc:
         logger.debug("Recording match query failed for call_uuid={}: {}", call_uuid, exc)
     return {}
+

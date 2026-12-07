@@ -3,12 +3,13 @@ services:
     image: postgres:16-alpine
     container_name: aicall-postgres
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: aicall
+      POSTGRES_USER: ${POSTGRES_USER:-aicall_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
+      POSTGRES_DB: ${POSTGRES_DB:-aicall}
     restart: unless-stopped
     ports:
-      - "5433:5432"
+      # Localhost only (report T10): the database must not be publicly reachable.
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -25,7 +26,7 @@ services:
     env_file:
       - .env.production
     environment:
-      DATABASE_URL: postgresql://aicall_app:aicall_app@db:5432/aicall
+      DATABASE_URL: postgresql://${POSTGRES_USER:-aicall_app}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aicall}
       HOST: 0.0.0.0
       PORT: 8000
     volumes:
@@ -44,8 +45,9 @@ services:
     ports:
       - "127.0.0.1:2785:2785"
     environment:
-      - OPENWA_API_KEY=REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-      - OPENWA_SESSION_ID=00000000-0000-0000-0000-000000000001
+      # No committed keys (report T10): pass both via the environment.
+      - OPENWA_API_KEY=${OPENWA_API_KEY:?Set OPENWA_API_KEY in the environment}
+      - OPENWA_SESSION_ID=${OPENWA_SESSION_ID:-}
     volumes:
       - openwa_data:/app/data
     restart: unless-stopped

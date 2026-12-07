@@ -1086,8 +1086,9 @@ async def api_call_download(call_id: str, request: Request):
         from fastapi.responses import RedirectResponse
         return RedirectResponse(url=rec_url + ("&" if "?" in rec_url else "?") + f"download=1&filename={filename}")
 
-    # Direct Vobiz media URL
-    if "media.vobiz.ai" in rec_url or "vobiz.ai" in rec_url:
+    # Direct Vobiz media URL (report T2: exact host allowlist, not substring)
+    from core.webhook_security import is_allowed_recording_url
+    if is_allowed_recording_url(rec_url):
         from api.routes.vobiz_recordings import stream_vobiz_audio_url, _vobiz_creds_global
         auth_id, auth_token = _vobiz_creds_global()
         resp = await stream_vobiz_audio_url(
@@ -1852,3 +1853,4 @@ async def api_get_autonomous_insights(request: Request):
     role = _role_from_request(request)
     from services.prompt_evolution import get_autonomous_insights
     return get_autonomous_insights(role)
+

@@ -185,8 +185,9 @@ BEGIN
     ON CONFLICT (email) DO UPDATE
        SET password_hash = EXCLUDED.password_hash,
            name = coalesce(nullif(EXCLUDED.name, ''), public.tenant_users.name),
-           role = coalesce(nullif(EXCLUDED.role, ''), public.tenant_users.role),
-           tenant_id = EXCLUDED.tenant_id
+           role = coalesce(nullif(EXCLUDED.role, ''), public.tenant_users.role)
+       -- tenant_id is deliberately NOT updated: an upsert must never move an
+       -- existing user into a different tenant (cross-tenant takeover).
     RETURNING id, public.tenant_users.tenant_id, public.tenant_users.email, public.tenant_users.role;
 END;
 $$;
@@ -499,3 +500,4 @@ def sync_backend_credentials_on_startup() -> int:
         synced += 1
 
     return synced
+
