@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 from urllib.parse import quote
 
 import httpx
@@ -34,7 +37,7 @@ async def whatsapp_webhook_verify(
             status_code=503,
             detail="WHATSAPP_VERIFY_TOKEN not set on server — add it to .env first",
         )
-    if hub_mode == "subscribe" and hub_verify_token == expected:
+    if hub_mode == "subscribe" and hmac.compare_digest(hub_verify_token or "", expected):
         logger.info("WhatsApp webhook verified")
         return PlainTextResponse(content=hub_challenge)
     raise HTTPException(status_code=403, detail="Invalid verify token")
@@ -46,8 +49,23 @@ async def whatsapp_webhook_events(request: Request):
     if not settings.whatsapp_inbound_leads_enabled:
         return {"status": "ignored", "reason": "WHATSAPP_INBOUND_LEADS_ENABLED=0"}
 
+    # Verify X-Hub-Signature-256 over the raw body (report T5). Meta signs with
+    # the app secret; fail closed when it is not configured.
+    app_secret = (getattr(settings, "whatsapp_app_secret", "") or "").strip()
+    if not app_secret:
+        logger.critical(
+            "WHATSAPP_APP_SECRET not configured; rejecting webhook (fail closed)"
+        )
+        raise HTTPException(status_code=503, detail="Webhook signature verification not configured")
+    raw = await request.body()
+    supplied_sig = (request.headers.get("X-Hub-Signature-256") or "").strip()
+    expected_sig = "sha256=" + hmac.new(app_secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+    if not supplied_sig or not hmac.compare_digest(supplied_sig, expected_sig):
+        logger.warning("WhatsApp webhook rejected: invalid X-Hub-Signature-256")
+        raise HTTPException(status_code=403, detail="Invalid webhook signature")
+
     try:
-        body = await request.json()
+        body = json.loads(raw.decode("utf-8"))
     except Exception:
         return {"status": "ignored", "reason": "invalid json"}
 
@@ -273,3 +291,4 @@ async def whatsapp_send_message(payload: dict):
     if not result.get("sent"):
         raise HTTPException(status_code=502, detail=result.get("error", "send failed"))
     return {"status": "ok", "result": result}
+

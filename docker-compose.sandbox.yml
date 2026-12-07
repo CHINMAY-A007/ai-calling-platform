@@ -36,7 +36,7 @@ services:
       - aicall_sandbox_net
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-aicall_app}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-REMOVED-SECRET-xxxxxxxx}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment}
       POSTGRES_DB: ${POSTGRES_DB:-aicall}
     volumes:
       - aicall_pgdata:/var/lib/postgresql/data
@@ -61,13 +61,13 @@ services:
     env_file:
       - .env.production
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-aicall_app}:${POSTGRES_PASSWORD:-REMOVED-SECRET-xxxxxxxx}@db:5432/${POSTGRES_DB:-aicall}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-aicall_app}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-aicall}
       HOST: 0.0.0.0
       PORT: 8000
-      JWT_SECRET: ${JWT_SECRET:-REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxx}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in the environment}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       OPENWA_BASE_URL: http://openwa:2785
-      OPENWA_API_KEY: ${OPENWA_API_KEY:-REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
+      OPENWA_API_KEY: ${OPENWA_API_KEY:?Set OPENWA_API_KEY in the environment}
       RAG_DB_PATH: /app/backend/data/rag.db
       CALL_RECORDINGS_DIR: /app/backend/data/call_recordings
     volumes:
@@ -93,7 +93,7 @@ services:
     networks:
       - aicall_sandbox_net
     environment:
-      - OPENWA_API_KEY=${OPENWA_API_KEY:-REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
+      - OPENWA_API_KEY=${OPENWA_API_KEY:?Set OPENWA_API_KEY in the environment}
       - OPENWA_SESSION_ID=00000000-0000-0000-0000-000000000001
     volumes:
       - aicall_openwa_data:/app/data
@@ -102,3 +102,4 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+

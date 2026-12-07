@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field
 
 from core.auth import (
     AUTH_REQUIRED,
-    SECRET_KEY,
     _CONSOLE_ADMIN_ROLES,
     _decode_jwt,
     authenticate_backend_user,
@@ -172,10 +171,8 @@ async def forgot_password(request: Request, data: ForgotRequest):
     if email and "@" in email:
         token = issue_reset_token(email)
         if token:
-            logger.info("Password reset requested for {}", email)
-            logger.info(
-                "Reset token (development delivery): {}", token
-            )
+            # Never log the token itself; deliver it by email instead.
+            logger.info("Password reset requested for {} (token issued, not logged)", email)
     return {
         "status": "sent",
         "message": "If that address is registered, a reset link is on its way.",
@@ -290,15 +287,26 @@ class CredentialsUploadRequest(BaseModel):
 
 
 def _require_admin_access(request: Request) -> dict:
-    """Validate backend admin access via X-Admin-Key header or admin Bearer JWT."""
+    """Validate platform-operator access for the credential admin routes.
+
+    Two ways in, both fail closed:
+    1. ``X-Admin-Key`` matching the dedicated ``ADMIN_API_KEY`` env var. The
+       JWT signing secret is NOT accepted here (it is not an admin key).
+    2. A Bearer JWT that carries an explicit ``operator: true`` claim AND an
+       owner/admin role. Ordinary tenant logins (sales_1, etc.) never qualify:
+       a tenant user must not be able to list, overwrite or delete other
+       tenants' credentials.
+    """
     admin_key = (request.headers.get("X-Admin-Key") or "").strip()
     if admin_key:
-        expected_keys = [
-            k for k in ((os.getenv("ADMIN_API_KEY") or "").strip(), SECRET_KEY) if k
-        ]
-        for expected in expected_keys:
-            if hmac.compare_digest(admin_key, expected):
-                return {"auth": "admin_key", "role": "sales_1"}
+        expected = (os.getenv("ADMIN_API_KEY") or "").strip()
+        if not expected:
+            raise HTTPException(
+                status_code=503,
+                detail="ADMIN_API_KEY is not configured on the server",
+            )
+        if hmac.compare_digest(admin_key, expected):
+            return {"auth": "admin_key", "role": "operator"}
         raise HTTPException(status_code=401, detail="Invalid admin key")
 
     auth_header = (request.headers.get("Authorization") or "").strip()
@@ -308,9 +316,9 @@ def _require_admin_access(request: Request) -> dict:
         if not payload:
             raise HTTPException(status_code=401, detail="Invalid or expired token")
         role = (payload.get("role") or "").strip().lower()
-        if role not in _CONSOLE_ADMIN_ROLES:
-            raise HTTPException(status_code=403, detail="Admin access required")
-        return payload
+        if role in ("owner", "admin") and payload.get("operator") is True:
+            return payload
+        raise HTTPException(status_code=403, detail="Platform operator access required")
 
     raise HTTPException(status_code=401, detail="Admin authentication required")
 
@@ -399,3 +407,4 @@ async def delete_credential(request: Request, email: str):
     ok = delete_tenant_user(clean_email)
     remove_from_credentials_file(clean_email)
     return {"status": "deleted", "email": clean_email, "deleted": ok}
+

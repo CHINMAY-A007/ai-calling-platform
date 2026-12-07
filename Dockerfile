@@ -30,9 +30,16 @@ COPY tests /app/tests
 
 WORKDIR /app/backend
 
+# Run as an unprivileged user (report T9). Writable data dirs stay owned by it.
+RUN useradd --system --uid 10001 --home /app aicall \
+    && mkdir -p /app/backend/data \
+    && chown -R aicall:aicall /app
+USER aicall
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8000/health >/dev/null || exit 1
 
 CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+

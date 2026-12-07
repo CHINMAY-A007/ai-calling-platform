@@ -1,8 +1,10 @@
 """Encrypted settings for the model key and the telephony account.
 
-Secrets are encrypted in the database with pgcrypto, keyed by a passphrase
-that never leaves the server. The browser only ever receives the last four
-characters.
+Secrets are encrypted at rest with authenticated Fernet encryption via
+``core.encryption`` (AES-128-CBC + HMAC-SHA256). Legacy rows written with
+pgcrypto's ``pgp_sym_encrypt`` can still be read, but only when the operator
+configures a real passphrase (AICALL_ENCRYPTION_KEY). There is no hard-coded
+fallback key. The browser never receives any part of a secret.
 """
 
 from __future__ import annotations
@@ -17,14 +19,27 @@ TELEPHONY_TABLE = "telephony_settings"
 
 
 def _passphrase() -> str:
-    """The encryption passphrase. Never leaves the server."""
-    from config import settings
+    """The legacy pgcrypto passphrase. Never leaves the server.
 
+    Requires an operator-configured key; there is no repo-known default.
+    """
     raw = (
         os.getenv("AICALL_ENCRYPTION_KEY")
-        or getattr(settings, "jwt_secret_key", "")
-        or "aicall-local-encryption-key"
-    )
+        or os.getenv("TELEPHONY_ENCRYPTION_KEY")
+        or ""
+    ).strip()
+    if not raw:
+        try:
+            from config import settings
+
+            raw = (getattr(settings, "aicall_encryption_key", "") or "").strip()
+        except Exception:
+            raw = ""
+    if not raw:
+        raise RuntimeError(
+            "AICALL_ENCRYPTION_KEY is not configured; cannot read legacy "
+            "pgcrypto-encrypted rows. Set it in the environment."
+        )
     return raw
 
 
@@ -114,7 +129,9 @@ def get_llm_settings() -> dict:
     conn = _conn()
     row = conn.execute(
         f"SELECT api_key_enc, live_model, transcription_model, analysis_model, voice, "
-        f"language_mode, allowed_languages, models_cache FROM public.{LLM_TABLE} LIMIT 1"
+        f"language_mode, allowed_languages, models_cache FROM public.{LLM_TABLE} "
+        f"WHERE tenant_id = %s LIMIT 1",
+        (_effective_tenant_id(),),
     ).fetchone()
     if not row:
         return {
@@ -162,7 +179,8 @@ def save_llm_settings(
     if not cipher:
         # Keep the key that is already stored.
         row = conn.execute(
-            f"SELECT api_key_enc FROM public.{LLM_TABLE} LIMIT 1"
+            f"SELECT api_key_enc FROM public.{LLM_TABLE} WHERE tenant_id = %s LIMIT 1",
+            (_effective_tenant_id(),),
         ).fetchone()
         cipher = (row["api_key_enc"] if isinstance(row, dict) else row[0]) if row else ""
     conn.execute(
@@ -183,7 +201,7 @@ def save_llm_settings(
             updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
         """,
         (
-            current.get("tenant_id") or _tenant_id(),
+            _effective_tenant_id(),
             cipher,
             live_model if live_model is not None else current.get("live_model", ""),
             transcription_model if transcription_model is not None else current.get("transcription_model", ""),
@@ -203,12 +221,28 @@ def _tenant_id() -> str:
     return current_tenant_id()
 
 
+def _effective_tenant_id() -> str:
+    """Tenant for every settings read/write (report I1).
+
+    Settings rows are per-tenant; a query without a tenant filter would read
+    whichever row comes first and bleed one tenant's keys into another.
+    Background work with no request context uses the default tenant.
+    """
+    tid = _tenant_id()
+    if not tid:
+        from core.tenancy import default_tenant_id
+
+        tid = default_tenant_id()
+    return tid
+
+
 def get_telephony_settings() -> dict:
     _ensure_tables()
     conn = _conn()
     row = conn.execute(
         f"SELECT provider, auth_id_enc, auth_token_enc, from_number, numbers, "
-        f"recording_enabled FROM public.{TELEPHONY_TABLE} LIMIT 1"
+        f"recording_enabled FROM public.{TELEPHONY_TABLE} WHERE tenant_id = %s LIMIT 1",
+        (_effective_tenant_id(),),
     ).fetchone()
     if not row:
         return {
@@ -250,13 +284,17 @@ def save_telephony_settings(
     auth_cipher = encrypt(auth_id) if auth_id else ""
     if not auth_cipher:
         row = conn.execute(
-            f"SELECT auth_id_enc, auth_token_enc FROM public.{TELEPHONY_TABLE} LIMIT 1"
+            f"SELECT auth_id_enc, auth_token_enc FROM public.{TELEPHONY_TABLE} "
+            f"WHERE tenant_id = %s LIMIT 1",
+            (_effective_tenant_id(),),
         ).fetchone()
         auth_cipher = (row["auth_id_enc"] if isinstance(row, dict) else row[0]) if row else ""
     token_cipher = encrypt(auth_token) if auth_token else ""
     if not token_cipher:
         row = conn.execute(
-            f"SELECT auth_token_enc FROM public.{TELEPHONY_TABLE} LIMIT 1"
+            f"SELECT auth_token_enc FROM public.{TELEPHONY_TABLE} "
+            f"WHERE tenant_id = %s LIMIT 1",
+            (_effective_tenant_id(),),
         ).fetchone()
         token_cipher = (row["auth_token_enc"] if isinstance(row, dict) else row[0]) if row else ""
 
@@ -275,7 +313,7 @@ def save_telephony_settings(
             updated_at = to_char(now(), 'YYYY-MM-DD HH24:MI:SS')
         """,
         (
-            _tenant_id(),
+            _effective_tenant_id(),
             provider or current.get("provider", "vobiz"),
             auth_cipher,
             token_cipher,
@@ -285,3 +323,4 @@ def save_telephony_settings(
         ),
     )
     return get_telephony_settings()
+

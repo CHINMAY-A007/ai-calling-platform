@@ -14,6 +14,8 @@ from __future__ import annotations
 import contextvars
 import threading
 
+from loguru import logger
+
 TENANT_GUC = "app.tenant_id"
 
 _tenant_id: contextvars.ContextVar[str] = contextvars.ContextVar(
@@ -51,14 +53,17 @@ def apply_to_connection(conn) -> None:
     tid = current_tenant_id()
     if not tid:
         tid = default_tenant_id()
-    if not tid:
-        return
     try:
-        conn.execute("SELECT set_config('app.tenant_id', %s, false)", (tid,))
+        # Always (re)set the value, even to empty: a pooled connection must
+        # never keep the previous request's tenant (report I2).
+        conn.execute("SELECT set_config('app.tenant_id', %s, false)", (tid or "",))
     except Exception:
-        # A failure here means the row level security policies will treat the
-        # request as having no tenant, which fails closed.
-        pass
+        # Fail closed: try to clear the tenant so RLS policies see no tenant.
+        logger.error("Failed to set tenant on connection; clearing it to fail closed")
+        try:
+            conn.execute("SELECT set_config('app.tenant_id', '', false)")
+        except Exception:
+            pass
 
 
 _default_tenant_cache: list = []
@@ -87,3 +92,4 @@ def ensure_tenant_context() -> str:
     if tid:
         set_context(tid, {"tenant_id": tid})
     return tid
+

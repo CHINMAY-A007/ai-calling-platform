@@ -9,11 +9,19 @@ from collections import deque
 from typing import Optional
 from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Request, Response, WebSocket
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
 from fastapi.responses import StreamingResponse
 from loguru import logger
 
 from config import settings
+from core.webhook_security import (
+    is_allowed_recording_url,
+    mint_stream_token,
+    sanitize_camp_id,
+    verify_stream_token,
+    verify_vobiz_webhook,
+    vobiz_webhook_secret_configured,
+)
 from core.outbound_numbers import build_phone_to_role_map
 from core.state import (
     role_has_active_vobiz_call,
@@ -235,6 +243,12 @@ async def _vobiz_answer_impl(
     if use_ws:
         params.append("use_ws=true")
 
+    # Authenticate the media WebSocket: mint a short-lived HMAC token bound to
+    # this call (verified in the /ws/vobiz endpoint before accepting).
+    _st, _se = mint_stream_token(camp_id or "", agent_id or "")
+    params.append(f"st={_st}")
+    params.append(f"se={_se}")
+
     if params:
         wss_url += "?" + "&".join(params)
 
@@ -410,6 +424,19 @@ async def vobiz_ws_endpoint(
         "Vobiz WS connect: camp_id={} agent_id={} manual_role={} lead_name={}",
         camp_id, agent_id, manual_role, lead_name,
     )
+    # Authenticate before accepting: the stream token is minted into the
+    # <Stream> URL when we answer the call, bound to this camp_id/agent_id and
+    # valid for 120s. Without it anyone could open Gemini Live sessions on our
+    # key and steer the agent (report T3).
+    _st = websocket.query_params.get("st")
+    _se = websocket.query_params.get("se")
+    if not verify_stream_token(_st, camp_id or "", agent_id or "", _se):
+        logger.warning(
+            "Rejected unauthenticated /ws/vobiz connection: camp_id={} agent_id={}",
+            camp_id, agent_id,
+        )
+        await websocket.close(code=4403)
+        return
     if camp_id:
         _mark_ws_seen(camp_id)
         if camp_id in _CAMPAIGN_DATA:
@@ -430,23 +457,21 @@ async def vobiz_incoming(request: Request):
     Vobiz Application answer URL for incoming calls.
     Called when someone dials one of our phone numbers.
     """
-    # Verify inbound webhook signature / token if configured
-    webhook_secret = getattr(settings, "inbound_webhook_secret", "").strip()
-    if webhook_secret:
-        token_hdr = (
-            request.headers.get("X-Vobiz-Signature")
-            or request.headers.get("X-Auth-Token")
-            or request.headers.get("X-Webhook-Secret")
-            or request.query_params.get("token", "")
-        ).strip()
-        vobiz_token = getattr(settings, "vobiz_auth_token", "").strip()
-        if token_hdr and token_hdr != webhook_secret and token_hdr != vobiz_token:
-            logger.warning("Inbound webhook authentication failed: invalid token")
+    # Verify the inbound webhook shared secret when configured (report T4).
+    # Constant-time compare; the Vobiz account auth token is NOT accepted as a
+    # webhook credential, and a missing token no longer skips the check.
+    if vobiz_webhook_secret_configured():
+        if not verify_vobiz_webhook(request):
+            logger.warning("Inbound webhook authentication failed: invalid or missing token")
             return Response(
                 content='<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="busy"/></Response>',
                 media_type="application/xml",
                 status_code=401,
             )
+    else:
+        logger.warning(
+            "VOBIZ_WEBHOOK_SECRET not configured: /vobiz/incoming is unauthenticated"
+        )
 
     # Check global combined concurrency limit (3 calls) & inbound limit (1 call)
     from core.state import can_accept_incoming_call, is_system_at_call_capacity
@@ -590,7 +615,8 @@ async def vobiz_incoming(request: Request):
             _CAMPAIGN_DATA[camp_id]["greeting_text"] = (inbound_gt or resolved_greeting_text(role) or "").strip()
     except Exception:
         pass
-    wss_url += f"?camp_id={quote(camp_id, safe='')}"
+    _st, _se = mint_stream_token(camp_id, "")
+    wss_url += f"?camp_id={quote(camp_id, safe='')}&st={_st}&se={_se}"
     if lead_name:
         wss_url += f"&lead_name={quote(lead_name, safe='')}"
 
@@ -712,6 +738,22 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
     The file is downloaded and stored OVER the local WS mix so the UI serves
     the canonical Vobiz-side recording. The local mix is kept as fallback.
     """
+    # Authentication first (report T1): this endpoint fetches a URL while
+    # holding every configured Vobiz credential pair, so an unauthenticated
+    # caller could leak them via a redirect to their own host. The callback is
+    # rejected until VOBIZ_WEBHOOK_SECRET is configured, and every call must
+    # then carry the secret (X-Webhook-Secret header or ?token= query param,
+    # as registered in the Vobiz dashboard).
+    if not vobiz_webhook_secret_configured():
+        logger.critical(
+            "Recording callback rejected: VOBIZ_WEBHOOK_SECRET is not configured. "
+            "Set it and add ?token=<secret> to the recording callback URL in Vobiz."
+        )
+        raise HTTPException(status_code=503, detail="Webhook authentication not configured")
+    if not verify_vobiz_webhook(request, fail_closed_when_unconfigured=True):
+        logger.warning("Recording callback rejected: invalid or missing webhook token")
+        raise HTTPException(status_code=401, detail="Invalid webhook token")
+
     data: dict = {}
     try:
         body = await request.json()
@@ -747,6 +789,10 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
         or str(data.get("camp_id") or "").strip()
         or (qp.get("camp_id") or "").strip()
     )
+    # Path safety (report T1): cid is used in file names below; reject anything
+    # that is not a plain call id so it cannot traverse directories.
+    if cid:
+        cid = sanitize_camp_id(cid)
     call_uuid = str(
         data.get("CallUUID")
         or data.get("call_uuid")
@@ -765,6 +811,15 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
                 cid = await _resolve_camp_id_from_call_uuid(call_uuid) or ""
             except Exception:
                 cid = ""
+
+    # Only Vobiz's own hosts may be fetched or stored (report T1): an attacker
+    # URL here would receive our X-Auth-ID / X-Auth-Token credentials.
+    if rec_url and not is_allowed_recording_url(rec_url):
+        logger.warning(
+            "Recording callback rejected: recording URL host not allowlisted: {}",
+            rec_url.split("://", 1)[-1].split("/", 1)[0],
+        )
+        raise HTTPException(status_code=400, detail="Recording URL host not allowed")
 
     if not rec_url or (not cid and not call_uuid):
         if "response" in data and not rec_url:
@@ -852,7 +907,9 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
     pairs.append((None, None))
 
     saved = False
-    async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+    # follow_redirects=False: a redirect target would receive these credentials
+    # (report T1). A redirect is treated as a failed attempt.
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=False) as client:
         for aid, tok in pairs:
             headers = {}
             if aid and tok:
@@ -862,6 +919,12 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
                 }
             try:
                 resp = await client.get(rec_url, headers=headers)
+                if 300 <= resp.status_code < 400:
+                    logger.warning(
+                        "Vobiz recording download refused redirect to {}",
+                        resp.headers.get("location", "")[:120],
+                    )
+                    continue
                 # Ensure response is valid MP3 audio (>1 KB) and not an HTTP error page
                 if resp.status_code == 200 and resp.content and len(resp.content) >= 1000:
                     if dest.exists() and not dest.with_suffix(".local.mp3").exists():
@@ -901,6 +964,9 @@ async def vobiz_recording_callback(request: Request, camp_id: Optional[str] = No
 @router.post("/vobiz/hangup")
 async def vobiz_hangup(request: Request):
     """Vobiz Hangup URL — triggered when a call ends."""
+    if vobiz_webhook_secret_configured() and not verify_vobiz_webhook(request):
+        logger.warning("Hangup webhook rejected: invalid or missing token")
+        raise HTTPException(status_code=401, detail="Invalid webhook token")
     try:
         form = await request.form()
     except Exception:
@@ -1210,3 +1276,4 @@ async def vobiz_hangup_get(request: Request):
     role = normalize_console_role(request.query_params.get("role") or request.query_params.get("manual_role") or "sales_1")
     asyncio.create_task(_trigger_queue_processing(role))
     return Response(content="OK", status_code=200)
+

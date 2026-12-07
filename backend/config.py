@@ -209,6 +209,7 @@ class Settings:
     max_concurrent_outgoing: int = int(os.getenv("MAX_CONCURRENT_OUTGOING", "1"))
 
     # Vobiz Telephony — Global Fallback
+    vobiz_webhook_secret: str = os.getenv("VOBIZ_WEBHOOK_SECRET", "").strip()
     vobiz_auth_id: str = os.getenv("VOBIZ_AUTH_ID", "").strip()
     vobiz_auth_token: str = os.getenv("VOBIZ_AUTH_TOKEN", "").strip()
     vobiz_from_number: str = os.getenv("VOBIZ_FROM_NUMBER", "+918000000013").strip()
@@ -265,6 +266,7 @@ class Settings:
     whatsapp_access_token: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "").strip()
     whatsapp_phone_number_id: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip()
     whatsapp_verify_token: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "").strip()
+    whatsapp_app_secret: str = os.getenv("WHATSAPP_APP_SECRET", "").strip()
     whatsapp_inbound_leads_enabled: bool = _b("WHATSAPP_INBOUND_LEADS_ENABLED", True)
     whatsapp_auto_dial_demo: bool = _b("WHATSAPP_AUTO_DIAL_DEMO", False)
 
@@ -325,3 +327,4 @@ def validate_critical_config() -> list[str]:
             "if needed, or switch fully to a stable domain."
         )
     return problems
+
