@@ -16,6 +16,22 @@ window), **Prompts** (System, Greeting, Fallback, Escalation, Closing, Complianc
 History), **MCP** (expose AICall to other CRMs, and pull leads from theirs). The layout is fully
 responsive and works on a 390px phone screen.
 
+| | |
+|---|---|
+| ![AICall console](docs/images/dashboard.png) | ![Campaigns](docs/images/campaigns.png) |
+| **Dashboard** — live and performance metrics, four charts, recent activity, callback queue | **Campaigns** — one workspace with its own leads, fields, agent and calling window |
+
+| | |
+|---|---|
+| ![Prompts](docs/images/prompts.png) | ![MCP](docs/images/mcp.png) |
+| **Prompts** — System, Greeting, Fallback, Escalation, Closing, Compliance, Variables, History | **MCP** — expose AICall to other CRMs, and pull leads from theirs |
+
+Mobile layout, 390px:
+
+<p align="center">
+  <img src="docs/images/mobile.png" width="300" alt="AICall console on mobile">
+</p>
+
 ---
 
 ## Features
