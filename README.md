@@ -468,6 +468,39 @@ The full brief is in [docs/DESIGN_BRIEF.md](docs/DESIGN_BRIEF.md) and the full s
 
 ---
 
+## Security features (December 2026 hardening)
+
+Verified by an automated security test suite (40 tests) that runs against the code on every change.
+
+**Accounts and access**
+- Sign-in is required by default across the API.
+- Sessions use signed, expiring tokens; the signing secret is mandatory and its strength is enforced at startup.
+- Administrative actions use a separate, dedicated admin credential, never the same secret as user sessions.
+- Password-reset tokens are never written to logs.
+
+**Multi-tenant isolation**
+- Every settings read and write is scoped to the tenant, so one customer cannot see or change another customer's configuration.
+- Database sessions are bound to the active tenant and refuse to run when the tenant cannot be established; a migration adds row-level security enforced by the database itself.
+- An existing user's credentials can never be moved to another tenant on re-registration.
+
+**Secrets and encryption**
+- No encryption keys or provider secrets live in the codebase; every secret comes from the environment and the app refuses to fall back to built-in keys.
+- Telephony and model credentials are encrypted at rest with a deployment-specific key.
+
+**Webhooks and live media**
+- Every inbound provider webhook is authenticated with a signature or shared secret, compared in constant time, and refuses requests when not configured.
+- Live call-audio streams require a short-lived, per-call signed token.
+- Recording downloads are restricted to the provider's own hosts over HTTPS, and credentials are never forwarded through redirects.
+
+**Deployment**
+- Containers run as a non-root user, HTTPS responses carry strict-transport-security, and the database binds to localhost only.
+- Docker and environment template files contain no secrets, only required-variable placeholders.
+
+**Roadmap (not yet built)**
+- Envelope encryption for recordings and transcripts at rest, short-lived session tokens with rotation, Argon2id password hashing, a stricter content security policy for the console, and per-tenant access checks on recording playback endpoints.
+
+---
+
 ## License
 
 Private.

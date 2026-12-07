@@ -1,6 +1,6 @@
-import urllib.request, json
+import os, urllib.request, json
 
-api_key = "REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+api_key = os.environ["OPENWA_API_KEY"]  # required: set in the environment, never commit a key
 session_id = "00000000-0000-0000-0000-000000000001"
 
 # Test send-image with base64 (tiny 1x1 red pixel PNG)

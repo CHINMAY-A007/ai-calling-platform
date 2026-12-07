@@ -122,12 +122,13 @@ class TestTransportAndSecrets:
 
     def test_no_committed_secrets_in_compose(self):
         leaked = (
-            "REMOVED-SECRET-",
+            "owa_k1_",
             "REMOVED-SECRET-xxxxxxxx",
             "REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxx",
             "REMOVED-SECRET-xxxxxxxxx",
         )
-        for f in ("docker-compose.yml", "docker-compose.sandbox.yml", ".env.sandbox.example"):
+        for f in ("docker-compose.yml", "docker-compose.sandbox.yml", ".env.sandbox.example",
+                  "scripts/test_img.py", "scripts/get_qr.py"):
             src = _read(f)
             for lit in leaked:
                 assert lit not in src, f"{lit} still in {f}"
