@@ -1,7 +1,7 @@
-import urllib.request, json, base64, os
+import os, urllib.request, json, base64, os
 
 # Get QR from OpenWA
-api_key = "REMOVED-SECRET-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+api_key = os.environ["OPENWA_API_KEY"]  # required: set in the environment, never commit a key
 session_id = "00000000-0000-0000-0000-000000000002"
 out_dir = "/opt/data-edge/AICall/frontend/static"
 
